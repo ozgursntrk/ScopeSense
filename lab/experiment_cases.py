@@ -36,6 +36,8 @@ def normal_net(raw):
         if not parts or parts[0].startswith(("*", "'", "`")):
             continue
         kind = parts[0][0].upper()
+        if len(parts[0]) == 1 and kind in "RLCVIDQME":
+            parts[0] = kind + "AUTO" + str(len(result) + 1)
         if kind in "RCLVI" and len(parts) >= 3:
             val = " ".join(parts[3:])
             if kind in "VI":
@@ -55,6 +57,19 @@ def normal_net(raw):
     return "\n".join(result)[:6000]
 
 
+def probe_choices(net):
+    sources = []
+    nodes = set()
+    for line in net.splitlines():
+        p = line.split()
+        if len(p) < 4:
+            continue
+        if p[0][0].upper() == "V":
+            sources.append(p[0])
+        nodes.update(p[1:-1])
+    return {"source": sources, "output": sorted(nodes - {"0"})}
+
+
 def unknowns(net, cfg):
     missing = []
     for line in net.splitlines():
@@ -64,6 +79,10 @@ def unknowns(net, cfg):
     for k in ("frequency", "amplitude"):
         if k in cfg and str(cfg[k]).lower() in MISSING:
             missing.append("@" + k)
+    for k, choices in probe_choices(net).items():
+        name = str(cfg.get(k, "V1" if k == "source" else "out")).lower()
+        if choices and name not in {str(option).lower() for option in choices}:
+            missing.append("@" + k)
     return list(dict.fromkeys(missing))
 
 
@@ -71,6 +90,12 @@ def fill(net, cfg, answers):
     net = normal_net(net)
     cfg = {k: v for k, v in cfg.items() if k in DRIVE}
     for name in unknowns(net, cfg):
+        if name in ("@source", "@output"):
+            value = str(answers.get(name, ""))
+            if value not in probe_choices(net)[name[1:]]:
+                raise ValueError("Select the source and output shown in the diagram.")
+            cfg[name[1:]] = value
+            continue
         val = clean_value(answers.get(name, "?"))
         if val == "?":
             raise ValueError(f"Enter a value for {name.lstrip('@')}.")
@@ -141,6 +166,42 @@ def rails(net, cfg, notes):
     return "\n".join(" ".join(r) for r in rows)
 
 
+def signal_inputs(net, cfg, notes):
+    """Provide an explicit reviewable single-ended stimulus for a two-input pair."""
+    from collections import Counter
+
+    rows = [line.split() for line in net.splitlines() if line.strip()]
+    q = [r for r in rows if len(r) == 5 and r[0].upper().startswith("Q")]
+    pins = Counter(n.lower() for r in rows for n in r[1:-1])
+    names = {r[0].upper() for r in rows}
+    for a in q:
+        for b in q:
+            if a == b or a[3] != b[3] or a[3] == "0" or a[2] == b[2] or a[-1] != b[-1]:
+                continue
+            left, right = a[2].lower(), b[2].lower()
+            if pins[right] != 1 or "VREFIN" in names:
+                continue
+            requested = str(cfg.get("source", "")).lower().replace(" ", "").split(",")
+            if pins[left] == 1 and requested == [left, right] and "VSIGNAL" not in names:
+                rows.append(["VSIGNAL", left, "0", "0"])
+                cfg["source"] = "VSIGNAL"
+            elif pins[left] != 2 or not any(
+                r[0].lower() == requested[0]
+                and len(r) == 4
+                and r[1].lower() == left
+                and r[2] == "0"
+                and scalar_or_none(r[-1]) == 0
+                for r in rows
+            ):
+                continue
+            rows.append(["VREFIN", right, "0", "0"])
+            notes.append(
+                f"Inferred single-ended drive at {left}, with {right} held at zero. Confirm the input mode."
+            )
+            return "\n".join(" ".join(r) for r in rows)
+    return net
+
+
 def scalar_or_none(value):
     try:
         return scalar(value)
@@ -162,6 +223,7 @@ def prepare(raw):
     c["config"] = cfg
     c["uncertainties"] = [str(s)[:350] for s in seq(c.get("uncertainties"))[:8]]
     c["netlist"] = rails(c["netlist"], cfg, c["uncertainties"])
+    c["netlist"] = signal_inputs(c["netlist"], cfg, c["uncertainties"])
     if cfg.get("waveform") == "dc" or (cfg.get("frequency") == 0 and cfg.get("amplitude") == 0):
         cfg.update(amplitude=0, frequency=1000, waveform="sine")
         c["uncertainties"].append(
@@ -179,7 +241,11 @@ def prepare(raw):
         ]
     c["questions"] = [{"text": q} if isinstance(q, str) else q for q in seq(c.get("questions"))]
     c["variants"] = seq(c.get("variants")).copy()
-    if "phase" in str(c.get("metrics")) and cfg.get("waveform") == "square":
+    if (
+        "phase" in str(c.get("metrics"))
+        and cfg.get("waveform") == "square"
+        and not any("small-signal AC" in note for note in c["uncertainties"])
+    ):
         c["uncertainties"].append("Phase is for small-signal AC analysis.")
     return c
 
@@ -264,22 +330,30 @@ def settings(net, variants):
     return results
 
 
-def run_variants(net, cfg, variants):
+def run_variants(net, cfg, variants, *, warnings=None):
     """Recompute the targets locally. Never accept expected numbers from a client."""
     validated = settings(net, variants)
     if not validated:
         return []
     rows = parse(net)
     engine = SpiceRunner()
+    successful = []
     for step in validated:
         changed = "\n".join(
             " ".join([key, *nodes, step["values"].get(key, val)]) for key, nodes, val in rows
         )
-        sim = engine.run(changed, cfg)
+        try:
+            sim = engine.run(changed, cfg)
+        except ValueError as ex:
+            if warnings is None:
+                raise
+            warnings.append(f"Setting {step['label']} could not be simulated: {ex}")
+            continue
+        successful.append(step)
         step["simulation"] = {
             k: sim[k] for k in [*UNITS, "amplitude", "waveform", "ac"] if k in sim
         }
-    return validated
+    return successful
 
 
 def target(sim, reading):

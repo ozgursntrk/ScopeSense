@@ -12,6 +12,7 @@ async function importHandout(file){
  const provider=val('batchProvider'),fresh=$('freshImport').checked;
  const input=$('batchUpload');input.value='';
  if(provider==='gemini'&&!confirm('Send the entire file, including all pages and diagrams, to Google Gemini? This may use your API quota.'))return;
+ imported=null;
  const token=++importToken;
  input.disabled=true;
  writeStatus('Opening '+file.name+'…');
@@ -55,6 +56,14 @@ function offerResume(){
  };
  $('importStatus').append(resume)
 }
+function missingControl(d,i,key,j){
+ const id='miss'+i+'_'+j;
+ const options=d.choices?.[key.slice(1)];
+ if(key.startsWith('@')&&options?.length){
+  return '<label>'+esc(key==='@source'?'Drive source':'Output node')+'<select id="'+id+'"><option value="">Select from the diagram</option>'+options.map(n=>'<option>'+esc(n)+'</option>').join('')+'</select></label>'
+ }
+ return field(key==='@frequency'?'Drive frequency (Hz)':key==='@amplitude'?'Peak amplitude (V)':key,id,d.values?.[key]||'')
+}
 function reviewCard(d,i){
  const missing=d.missing||[], opts=d.config||{};
  const title=esc(d.title||d.figure||'Circuit');
@@ -68,7 +77,7 @@ function reviewCard(d,i){
  ${d.ok?tiles(d.simulation,['dc','vpp','gain','phase']):''}
  <div class="pair"><div class="schematic">${d.svg||'<p>Verify missing values and connections before simulating.</p>'}</div>
  <div><pre>${esc(d.netlist)}</pre>
- ${missing.length?`<div class="pair">${missing.map((name,j)=>field(name==='@frequency'?'Drive frequency (Hz)':name==='@amplitude'?'Peak amplitude (V)':name,'miss'+i+'_'+j,d.values?.[name]||'')).join('')}</div>
+ ${missing.length?`<div class="pair">${missing.map((name,j)=>missingControl(d,i,name,j)).join('')}</div>
  <button class="small" onclick="resolveCard(${i})">Apply & simulate locally</button>`:''}</div></div>
  ${variants?`<div class="table"><table><tr><th>Setting</th><th>DC (V)</th><th>Vpp</th><th>Gain (dB)</th></tr>${variants}</table></div>`:''}
  ${opts.discussion?.length?'<details><summary>Discussion questions</summary>'+list(opts.discussion)+'</details>':''}
@@ -80,7 +89,7 @@ function showImport(){
  const ready=c.filter(d=>d.ok).length;
  const plan=steps.map(s=>`<tr><td>${esc(s.page||'—')}</td><td>${esc(s.title)}</td><td>${s.circuit?'<a href="#review'+Number(s.circuit)+'">Circuit '+Number(s.circuit)+'</a>':'Needs review'}</td></tr>`).join('');
  $('main').innerHTML=`<button class="text" onclick="home()">← All experiments</button>
- <h1>Circuits in ${esc(imported.name)}</h1><p>${esc(imported.method)} · ${imported.cached?'Recent result · ':''}${imported.elapsed} s · ${ready} of ${c.length} simulated</p>
+ <h1>Circuits in ${esc(imported.name)}</h1><p id="batchCount">${esc(imported.method)} · ${imported.cached?'Recent result · ':''}${imported.elapsed} s · ${ready} of ${c.length} simulated</p>
  <p>Compare each connection and drive setting with the original. A simulation can run with incorrect wiring.</p>
  ${plan?section('Lab steps',`<div class="table"><table><tr><th>Page</th><th>Task</th><th>Review</th></tr>${plan}</table></div>`):''}
  ${imported.warnings.length?'<div class="note warn">'+list(imported.warnings)+'</div>':''}
@@ -96,6 +105,7 @@ async function resolveCard(i){
  if(imported?.circuits[i]!==d||!$('wrap'+i))return;
  imported.circuits[i]=result;
  $('wrap'+i).innerHTML=reviewCard(result,i);
+ $('batchCount').textContent=imported.method+' · '+imported.circuits.filter(c=>c.ok).length+' of '+imported.circuits.length+' simulated';
  for(const [name,value] of Object.entries(values)){
   if(name.startsWith('@'))continue;
   imported.circuits.forEach((other,n)=>{

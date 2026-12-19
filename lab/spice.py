@@ -226,6 +226,8 @@ class SpiceRunner:
                 t, y, vin = np.loadtxt(root / "tran.tsv", ndmin=2).T
                 if (
                     len(t) < 128
+                    or np.max(np.abs(y)) > 1e12
+                    or np.max(np.abs(vin)) > 1e12
                     or (t[-1] - t[0]) * f < 3.9
                     or len(freq) < 90
                     or not all(np.isfinite(v).all() for v in (t, y, vin, freq, re_, im, nodevals))

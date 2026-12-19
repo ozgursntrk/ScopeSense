@@ -175,7 +175,9 @@ class AdvancedApiTests(APITestCase):
 
     def test_sweep(self):
         url = self.url("ku", "sweep")
-        for bad in (["3k"] * 8, ["0"], ["xyz"]):
+        short = self.client.post(url, {"name": "R1", "values": ["0"]}, format="json")
+        self.assertEqual(short.status_code, 200)
+        for bad in (["3k"] * 8, ["-1"], ["xyz"]):
             self.assertEqual(
                 self.client.post(url, {"name": "R1", "values": bad}, format="json").status_code, 400
             )

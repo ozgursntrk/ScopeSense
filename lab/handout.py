@@ -77,7 +77,12 @@ def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):
         raise ValueError(
             "No complete circuit found. Read a smaller range or enter a netlist manually."
         )
-    for heading in outline(pages):
+    headings = outline(pages)
+    for heading in headings:
+        if heading["title"].startswith("Experiment ") and any(
+            s["title"].startswith("Procedure ") for s in headings
+        ):
+            continue
         if not any(s["page"] == heading["page"] for s in steps) and not any(
             c.get("page") == heading["page"] for c in groups
         ):
@@ -105,7 +110,7 @@ def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):
 
 
 def review(item):
-    from .experiment_cases import prepare, run_variants, seq, unknowns
+    from .experiment_cases import prepare, probe_choices, run_variants, seq, unknowns
 
     item = prepare(item)
     missing = unknowns(item["netlist"], item["config"])
@@ -125,6 +130,7 @@ def review(item):
             "warnings": ["Incomplete model output. Review the component rows."],
         }
     result["missing"] = missing
+    result["choices"] = probe_choices(item["netlist"])
     result["input"] = {
         k: item[k]
         for k in (
@@ -145,8 +151,10 @@ def review(item):
     if missing:
         result["ok"] = False
         result["config"] = item["config"]
+        result.pop("simulation", None)
+        result.pop("svg", None)
         result["warnings"] = [
-            "Enter the missing values to run the circuit.",
+            "Not simulated. Enter missing values and verify the probes.",
             *item["uncertainties"],
         ]
     if not result["ok"]:
@@ -155,7 +163,7 @@ def review(item):
     from .experiment_cases import diagnostics
 
     issues = diagnostics(result["netlist"], cfg)
-    if issues or any(str(n).startswith(("Inferred", "DC supply")) for n in result["warnings"]):
+    if issues or result["warnings"]:
         result["check"] = True
         result["warnings"].extend(issues)
     cfg["steps"] = [
@@ -171,7 +179,12 @@ def review(item):
     ][:25]
     if item["variants"]:
         try:
-            variants = run_variants(result["netlist"], cfg, item["variants"])
+            prior = len(result["warnings"])
+            variants = run_variants(
+                result["netlist"], cfg, item["variants"], warnings=result["warnings"]
+            )
+            if len(result["warnings"]) != prior:
+                result["check"] = True
             cfg["variants"] = [{"label": v["label"], "values": v["values"]} for v in variants]
             result["comparisons"] = [
                 {

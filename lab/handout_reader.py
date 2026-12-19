@@ -32,7 +32,7 @@ sources for both bases as distinct V rows. Select exactly one voltage source ID 
 For current mirrors check the diode-connected device, shared bases and load current path.
 For op amps connect the feedback to the inverting input. Use one unique name per element.
 Never leave unused terminal nodes or reuse a power supply as a signal source. Omit disconnected parts, don't ground open terminals.
-If a pot is used include both ends as variants. For a DC bias stage use its DC supply as source
+If a pot is used include both ends as variants. Always specify config.source and config.output as SINGLE names of existing components and nodes. Give every required voltage and current path a return. For a DC bias stage use its DC supply as source
 and amplitude 0. Use different input nodes for distinct signal sources. Check polarities.
 No unsupported devices or guesses. If no safe model, keep a step with circuit=0 and a reason.
 config uses peak volts (half Vpp), Hz, sine/square/triangle. Use ? for unknown required drive.
