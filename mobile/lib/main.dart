@@ -441,7 +441,7 @@ class _WorkspaceState extends State<Workspace> {
     return card([
       heading(f['label']),
       Text(
-        "Expected ${numText(d['simulation'][key])} ${units[key]}  ·  ±${f['tolerance']}%",
+        "Expected ${numText(f['expected'] ?? d['simulation'][key])} ${units[key]}  ·  ±${f['tolerance']}%",
       ),
       input('v$i', 'Reading (${units[key]})', initial: m?['value']),
       button('Check reading', () async {

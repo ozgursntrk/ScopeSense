@@ -19,7 +19,7 @@ from .analytics import latest, stats, weekly
 from .exchange import read_circuit
 from .models import Experiment, Measurement, Session
 from .schematic import asc, svg
-from .spice import UNITS, SpiceRunner, bounded, change, compare, deck, quantity
+from .spice import UNITS, SpiceRunner, bounded, change, compare, deck, expected, quantity
 
 
 class Login(APIView):
@@ -175,7 +175,7 @@ def detail(req, pk):
         **summary(lab),
         "netlist": lab.netlist,
         "config": lab.config,
-        "readings": lab.readings,
+        "readings": with_expected(lab),
         "simulation": lab.simulation,
         "svg": svg(lab.netlist),
         "source": lab.source,
@@ -191,27 +191,50 @@ def detail(req, pk):
     return Response(result)
 
 
-def validate(data):
+def validate(data, sim):
+    """Clean the measurement form and pre-lab questions. Expected values always come from SPICE."""
     fields = []
     for item in data["readings"]:
         key = item["metric"]
-        fields.append(
-            dict(
-                metric=key,
-                label=str(item["label"])[:90],
-                unit=UNITS[key],
-                tolerance=bounded(item.get("tolerance", 5), 0.01, 100),
-                absolute=bounded(item.get("absolute", 0), 0, 1e6),
-            )
+        field = dict(
+            metric=key,
+            label=str(item["label"])[:90],
+            unit=UNITS[key],
+            tolerance=bounded(item.get("tolerance", 5), 0.01, 100),
+            absolute=bounded(item.get("absolute", 0), 0, 1e6),
         )
+        if item.get("frequency") not in (None, ""):
+            field["frequency"] = bounded(item["frequency"], 1e-3, 1e9)
+            expected(sim, key, field["frequency"])
+        fields.append(field)
     questions = []
     for q in data.get("questions", []):
-        item = {k: str(q[k])[:900] for k in ("text", "unit", "hint1", "hint2", "solution")}
-        item["answer"] = bounded(q["answer"], -1e12, 1e12)
+        item = {
+            k: str(q.get(k) or "")[:900] for k in ("text", "unit", "hint1", "hint2", "solution")
+        }
+        if q.get("metric") in UNITS:
+            # The answer is simulated, never taken from the model or typed by hand.
+            item["metric"] = q["metric"]
+            if q.get("frequency") not in (None, ""):
+                item["frequency"] = bounded(q["frequency"], 1e-3, 1e9)
+            item["answer"] = expected(sim, item["metric"], item.get("frequency"))
+            item["unit"] = item["unit"] or UNITS[item["metric"]]
+        else:
+            item["answer"] = bounded(q["answer"], -1e12, 1e12)
+        if not item["text"].strip():
+            raise ValueError("Every pre-lab question needs text.")
         questions.append(item)
     if not 1 <= len(fields) <= 30 or len(questions) > 25 or not data["title"].strip():
         raise ValueError("Give the experiment a title and 1–30 measurements.")
     return fields, questions
+
+
+def with_expected(lab):
+    """Readings with their simulated target, so clients never recompute it."""
+    return [
+        {**f, "expected": expected(lab.simulation, f["metric"], f.get("frequency"))}
+        for f in lab.readings
+    ]
 
 
 @api_view(["POST"])
@@ -242,7 +265,7 @@ def studio(req, action):
         return Response({"simulation": result, "svg": drawing})
     if d.get("published") and d.get("confirmed") is not True:
         raise ValueError("Review the drawing and approve all connections first.")
-    fields, questions = validate(d)
+    fields, questions = validate(d, result)
     if d.get("id"):
         lab = get_object_or_404(allowed(req.user), pk=d["id"])
         if lab.sessions.exists():
@@ -374,7 +397,8 @@ def act(req, pk, action):
         field = lab.readings[i]
         k = field["metric"]
         v = quantity(d["value"], UNITS[k])
-        r = compare(v, ref[k], field["tolerance"], field.get("absolute", 0), phase=k == "phase")
+        target = expected(ref, k, field.get("frequency"))
+        r = compare(v, target, field["tolerance"], field.get("absolute", 0), phase=k == "phase")
         with transaction.atomic():
             Measurement.objects.create(
                 session=s,
