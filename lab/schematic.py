@@ -40,9 +40,10 @@ def svg(net):
     import schemdraw.elements as elm
 
     rows = parse(net)
+    from .ladder import svg as wired
     from .layouts import connected
 
-    drawing = connected(rows)
+    drawing = connected(rows) or wired(rows)
     if drawing:
         return drawing
     with LOCK:
