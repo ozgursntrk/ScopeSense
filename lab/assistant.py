@@ -132,16 +132,20 @@ def cloud(prompt, images=(), structured=False, files=(), timeout=150, *, quick=F
             "Gemini timed out. No automatic retry was made. Try a smaller page range."
         ) from ex
     except (requests.RequestException, KeyError, IndexError, ValueError) as ex:
-        detail = ""
-        if isinstance(ex, requests.HTTPError) and ex.response is not None:
-            try:
-                detail = ex.response.json()["error"]["message"][:240]
-            except (ValueError, KeyError, TypeError):
-                detail = ex.response.text[:240]
-            detail = f" HTTP {ex.response.status_code}: {detail}"
+        status = (
+            ex.response.status_code
+            if isinstance(ex, requests.HTTPError) and ex.response is not None
+            else None
+        )
+        if status == 429:
+            raise ValueError(
+                "Gemini quota or rate limit reached. Try later or choose offline import."
+            ) from ex
+        setting = "GEMINI_HANDOUT_MODEL" if quick else "GEMINI_MODEL"
+        detail = f" HTTP {status}." if status else ""
         raise ValueError(
             "Cloud vision model unavailable or response incomplete. Check GEMINI_API_KEY and "
-            f"GEMINI_MODEL, or edit the draft manually.{detail}"
+            f"{setting}, or edit the draft manually.{detail}"
         ) from ex
 
 

@@ -111,6 +111,17 @@ class CircuitReviewTests(SimpleTestCase):
         self.assertEqual(d["questions"], [])
         self.assertEqual(d["config"]["discussion"], ["Why is the gain low?"])
 
+    def test_discard_unrelated_model_grading_metrics(self):
+        discussion = [
+            "Is it inverting?",
+            "Is common mode gain high or low?",
+            "What is the advantage of a capacitor?",
+        ]
+        questions = [{"text": s, "metric": "gain"} for s in [*discussion, "Gain in dB?"]]
+        d = review({**BASE, "questions": questions})
+        self.assertEqual(d["config"]["discussion"], discussion)
+        self.assertEqual([q["text"] for q in d["questions"]], ["Gain in dB?"])
+
     def test_floating_probe_flagged_even_if_solver_succeeds(self):
         d = review({**BASE, "netlist": POT.replace("out", "n") + "\nR3 n out 1k"})
         self.assertTrue(d["check"])
