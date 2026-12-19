@@ -294,6 +294,41 @@ def change(net, name, value, cfg):
     return SpiceRunner().run(new, cfg)
 
 
+AT_FREQUENCY = ("gain", "phase", "vpp", "rms")
+
+
+def expected(sim, metric, frequency=None):
+    """Simulated target for a reading or question.
+
+    Without a frequency the value comes from the drive frequency. With a frequency, gain and
+    phase are interpolated on a log-frequency axis from the stored AC sweep. Vpp and RMS at
+    another frequency assume a sine drive and a linear circuit: amplitude times the AC gain.
+    """
+    if frequency in (None, ""):
+        return float(sim[metric])
+    if metric not in AT_FREQUENCY:
+        raise ValueError(f"A frequency can only be set for {', '.join(AT_FREQUENCY)}.")
+    f = float(frequency)
+    ac = np.asarray(sim["ac"], dtype=float)
+    lo, hi = ac[0, 0], ac[-1, 0]
+    if not lo <= f <= hi:
+        raise ValueError(
+            f"{f:g} Hz is outside the simulated sweep ({lo:.3g}–{hi:.3g} Hz). "
+            "Move the source frequency closer to the measured band."
+        )
+    x = np.log10(ac[:, 0])
+    gain = float(np.interp(math.log10(f), x, ac[:, 1]))
+    if metric == "gain":
+        return gain
+    if metric == "phase":
+        unwrapped = np.degrees(np.unwrap(np.radians(ac[:, 2])))
+        return float((np.interp(math.log10(f), x, unwrapped) + 180) % 360 - 180)
+    if sim.get("waveform", "sine") != "sine":
+        raise ValueError("Vpp and RMS at another frequency need a sine drive.")
+    peak = float(sim["amplitude"]) * 10 ** (gain / 20)
+    return 2 * peak if metric == "vpp" else peak / math.sqrt(2)
+
+
 def compare(v, target, tolerance, absolute=0, *, phase=False):
     delta = abs((v - target + 180) % 360 - 180) if phase else abs(v - target)
     limit = max(abs(target) * tolerance / 100, absolute)
