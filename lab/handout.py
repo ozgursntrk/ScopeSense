@@ -36,6 +36,21 @@ def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):
     from .experiment_cases import group, seq
     from .handout_reader import outline
 
+    if isinstance(data, list):
+        # Some models wrap one or more sections in an array.
+        merged = {"steps": [], "circuits": []}
+        for block in data:
+            if not isinstance(block, dict):
+                continue
+            offset = len(merged["circuits"])
+            for step in seq(block.get("steps")):
+                if isinstance(step, dict):
+                    ref = step.get("circuit")
+                    merged["steps"].append(
+                        {**step, "circuit": offset + ref if type(ref) is int and ref > 0 else 0}
+                    )
+            merged["circuits"].extend([block] if "netlist" in block else seq(block.get("circuits")))
+        data = merged
     if not isinstance(data, dict):
         raise ValueError("No readable response. Try a smaller page range.")
     found = seq(data.get("circuits"))
@@ -137,6 +152,12 @@ def review(item):
     if not result["ok"]:
         return result
     cfg = result["config"]
+    from .experiment_cases import diagnostics
+
+    issues = diagnostics(result["netlist"], cfg)
+    if issues or any(str(n).startswith(("Inferred", "DC supply")) for n in result["warnings"]):
+        result["check"] = True
+        result["warnings"].extend(issues)
     cfg["steps"] = [
         {"page": s.get("page"), "title": text(s.get("title"), 160)}
         for s in seq(item.get("steps"))
@@ -301,7 +322,14 @@ def clean_question(q, sim):
     if not isinstance(q, dict) or not text(q.get("text"), 900).strip():
         return None
     item = {k: text(q.get(k), 900) for k in ("text", "unit", "hint1", "hint2", "solution")}
-    if q.get("metric") in UNITS:
+    import re
+
+    if re.search(
+        r"(?i)\b(why|compare|describe|explain|discuss|qualitatively|higher|lower|sketch|derive|how does|how would)\b",
+        item["text"],
+    ):
+        return None
+    if isinstance(q.get("metric"), str) and q.get("metric") in UNITS:
         item["metric"] = q["metric"]
         f = number(q.get("frequency"))
         if f:

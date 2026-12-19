@@ -27,7 +27,11 @@ For ideal op amps use Ename out 0 plus minus 100k and flag the approximation. Ke
 Check that every supply has a V row (use vcc, vee for nodes) and that every internal node
 connects to at least two components. For series resistors between a supply and the output,
 use an intermediate node and attach both the probe and the actual device to the output.
-Check collector, base, emitter order explicitly. Omit disconnected parts, don't ground open terminals.
+Check collector, base, emitter order explicitly. In differential pairs create input voltage
+sources for both bases as distinct V rows. Select exactly one voltage source ID for source.
+For current mirrors check the diode-connected device, shared bases and load current path.
+For op amps connect the feedback to the inverting input. Use one unique name per element.
+Never leave unused terminal nodes or reuse a power supply as a signal source. Omit disconnected parts, don't ground open terminals.
 If a pot is used include both ends as variants. For a DC bias stage use its DC supply as source
 and amplitude 0. Use different input nodes for distinct signal sources. Check polarities.
 No unsupported devices or guesses. If no safe model, keep a step with circuit=0 and a reason.
@@ -36,6 +40,7 @@ metrics are only requested measurements from vpp rms dc offset frequency gain (d
 frequencies only for an explicit sweep. Do not enumerate individual table cells.
 Keep actual prelab and discussion questions concise. Include metric only when the answer really
 is that simulated quantity in the same units, otherwise text only. Never compute answers.
+Questions asking why, how, whether, or comparing two designs have text only, no metric.
 Include at least one actual discussion question per procedure where provided. Write each briefly.
 Avoid lengthy prose, repeated circuits, or copying paragraphs. Omit empty arrays.
 """

@@ -268,6 +268,17 @@ def studio(req, action):
                 use_cloud=d.get("provider") == "gemini",
             )
         )
+    if action == "import-start":
+        from .import_jobs import submit
+
+        return Response(
+            submit(req.user.pk, filedata(req), d.get("provider", "local"), d.get("refresh") == "1"),
+            status=202,
+        )
+    if action == "import-status":
+        from .import_jobs import status
+
+        return Response(status(req.user.pk, d.get("id")))
     if action == "import":
         from .handout import import_handout
         from .local_import import local_handout

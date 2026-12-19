@@ -33,7 +33,7 @@ def normal_net(raw):
     result = []
     for line in rows[:100]:
         parts = str(line).strip().split()
-        if not parts or parts[0].startswith(("*", "'", "" + chr(96))):
+        if not parts or parts[0].startswith(("*", "'", "`")):
             continue
         kind = parts[0][0].upper()
         if kind in "RCLVI" and len(parts) >= 3:
@@ -87,6 +87,67 @@ def fill(net, cfg, answers):
     return net, cfg
 
 
+def diagnostics(net, cfg):
+    """Warn on common transcription mistakes even when SPICE can find a solution."""
+    from collections import Counter
+
+    rows = parse(net)
+    counts = Counter(n for _, nodes, _ in rows for n in nodes)
+    issues = []
+    lone = [n for n, k in counts.items() if n != "0" and k == 1]
+    if lone:
+        issues.append(
+            "Check single-ended wires at " + ", ".join(lone) + ". Each appears on only one pin."
+        )
+    out = str(cfg.get("output", "out")).lower()
+    if any(name.startswith("V") and set(nodes) == {out, "0"} for name, nodes, _ in rows):
+        issues.append(
+            "The output is fixed by an ideal voltage source. Check the probe and current measurement."
+        )
+    if any(name.startswith("V") and nodes[0] == nodes[1] for name, nodes, _ in rows):
+        issues.append("A voltage source is shorted.")
+    return issues
+
+
+def rails(net, cfg, notes):
+    """Canonicalize explicit numeric rail labels. Leave unnamed supplies for review."""
+    rows = [line.split() for line in net.splitlines() if line.strip()]
+    replacements = {}
+    for row in rows:
+        for i, node in enumerate(row[1:-1], 1):
+            if node.lower() in ("gnd", "ground"):
+                row[i] = "0"
+            elif re.fullmatch(r"[-+]?\d+(?:\.\d+)?[vV]", node):
+                alias = "rail_" + node[:-1].replace("-", "n").replace("+", "p").replace(".", "_")
+                replacements[alias] = node[:-1]
+                row[i] = alias
+    supplies = [r for r in rows if r[0][0].upper() == "V" and len(r) == 4]
+    for node, value in replacements.items():
+        if not any(node in r[1:3] for r in supplies):
+            name = "VRAIL" + str(len(supplies) + 1)
+            while any(name == r[0].upper() for r in rows):
+                name += "A"
+            supply = [name, node, "0", value]
+            supplies.append(supply)
+            rows.append(supply)
+            notes.append(
+                f"Inferred {value} V from a printed rail label. Verify supply and polarity."
+            )
+    if not cfg.get("source") and len(supplies) == 1:
+        cfg["source"] = supplies[0][0]
+        if scalar_or_none(supplies[0][-1]) not in (None, 0):
+            cfg.setdefault("amplitude", 0)
+            notes.append("DC supply selected. Check the intended excitation.")
+    return "\n".join(" ".join(r) for r in rows)
+
+
+def scalar_or_none(value):
+    try:
+        return scalar(value)
+    except ValueError:
+        return None
+
+
 def prepare(raw):
     c = dict(raw)
     c["netlist"] = normal_net(c.get("netlist"))
@@ -100,6 +161,14 @@ def prepare(raw):
                 cfg[key] = "?"
     c["config"] = cfg
     c["uncertainties"] = [str(s)[:350] for s in seq(c.get("uncertainties"))[:8]]
+    c["netlist"] = rails(c["netlist"], cfg, c["uncertainties"])
+    if cfg.get("waveform") == "dc" or (cfg.get("frequency") == 0 and cfg.get("amplitude") == 0):
+        cfg.update(amplitude=0, frequency=1000, waveform="sine")
+        c["uncertainties"].append(
+            "DC only. The AC probe uses 1 kHz and the transient input amplitude is zero."
+        )
+    if not isinstance(c.get("readings"), list):
+        c["readings"] = []
     if not c.get("readings"):
         freqs = seq(c.get("frequencies"))
         metrics = [m for m in seq(c.get("metrics")) if isinstance(m, str) and m in UNITS]
@@ -110,6 +179,8 @@ def prepare(raw):
         ]
     c["questions"] = [{"text": q} if isinstance(q, str) else q for q in seq(c.get("questions"))]
     c["variants"] = seq(c.get("variants")).copy()
+    if "phase" in str(c.get("metrics")) and cfg.get("waveform") == "square":
+        c["uncertainties"].append("Phase is for small-signal AC analysis.")
     return c
 
 

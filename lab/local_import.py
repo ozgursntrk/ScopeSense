@@ -6,7 +6,7 @@ from hashlib import sha256
 from . import assistant
 from .bjt_layout import from_page
 from .catalog import REPORT, match
-from .handout import MAX_BYTES, MAX_CIRCUITS, draft
+from .handout import MAX_BYTES, MAX_CIRCUITS
 from .spice import parse
 
 DAVIS = "ad9568239054f643001367d3958083b0bb23d5bb76949bbc72000cfc907206b1"
@@ -75,14 +75,16 @@ def literal_blocks(text):
         group = []
 
 
-def local_handout(raw):
+def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
     if len(raw) > MAX_BYTES or not raw.startswith(b"%PDF"):
         raise ValueError("Choose a PDF of 12 MB or less. Use the single-page reader for images.")
     digest = sha256(raw).hexdigest()
     if digest == REPORT:
         raise ValueError("Choose a circuit handout instead of a solution report.")
     pages, _ = assistant.document(raw)
-    found = reviewed(raw, digest)
+    found = reviewed(raw, digest) if reviewed_only else []
+    if reviewed_only and not found:
+        raise ValueError("No reviewed edition found. Choose offline extraction or Gemini.")
     method = "Reviewed edition · offline"
     warnings = [
         "Only the listed teaching adaptations are included. Check each circuit and its drive settings."
@@ -107,14 +109,50 @@ def local_handout(raw):
             if len(found) > MAX_CIRCUITS:
                 warnings.append(f"Only the first {MAX_CIRCUITS} circuits are shown.")
                 break
+    if vision:
+        method = "Local vision and printed netlists · no catalog"
+        from .experiment_cases import seq
+        from .handout_reader import PROMPT
+
+        matched = {item["page"] for item in found}
+        candidates = [i for i in range(1, len(pages) + 1) if i not in matched]
+        candidates.sort(
+            key=lambda i: len(
+                re.findall(r"(?i)fig(?:ure)?\.?\s*\d|schematic|\b[RCLQ]\d+\b|[ΩΩ]", pages[i - 1])
+            ),
+            reverse=True,
+        )
+        if len(candidates) > 6:
+            warnings.append(
+                "Vision checks up to six likely pages. Use the single-page reader for other diagrams."
+            )
+        for i, n in enumerate(candidates[:6]):
+            if progress:
+                progress(f"Reading page {n} locally · {i + 1} of {min(6, len(candidates))}")
+            try:
+                data = assistant.local(
+                    PROMPT
+                    + "\nOne page only. Return at most two circuits.\n"
+                    + pages[n - 1][:1400],
+                    assistant.document(raw, n)[1],
+                    True,
+                )
+                if isinstance(data, dict):
+                    found.extend(
+                        {**c, "page": n}
+                        for c in seq(data.get("circuits"))[:2]
+                        if isinstance(c, dict) and c.get("netlist")
+                    )
+            except ValueError:
+                warnings.append(f"Vision unavailable on page {n}.")
+                break
+        found.sort(key=lambda c: c["page"])
     if not found:
         raise ValueError(
             "No supported circuit found offline. Choose a figure in the local single-page reader or enter its netlist."
         )
-    return {
-        "method": method,
-        "warnings": warnings,
-        "pages": pages,
-        "source": "\n".join(pages)[:60000],
-        "circuits": [draft(item, "", [], [], repair=False) for item in found[:MAX_CIRCUITS]],
-    }
+    from .handout import assemble
+
+    result = assemble({"circuits": found}, pages, progress, method)
+    result["warnings"].extend(warnings)
+    return result

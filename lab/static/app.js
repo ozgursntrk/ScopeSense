@@ -48,7 +48,7 @@ function login(){
  plot('hero',line(.84673,-.561),line(1,0))
 }
 function selectWorkspace(r){$('username').value=r;for(let n of ['student','instructor'])$(n).classList.toggle('active',n===r)}
-function logout(){sessionStorage.removeItem('account');user=null;lab=null;login()}
+function logout(){clearImportSession();sessionStorage.removeItem('account');user=null;lab=null;login()}
 async function start(){
  if(!user)return login();
  $('header').innerHTML=`<div class="top"><div class="spread"><button class="brand" onclick="home()">${brand}</button><div class="row"><span class="sub">${esc(user.name)}</span><span class="pill">${user.staff?'Instructor':'Student'}</span><button class="alt small" onclick="logout()">Sign out</button></div></div></div>`;
