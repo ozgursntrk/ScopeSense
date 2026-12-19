@@ -86,11 +86,19 @@ def json_text(text):
     return json.loads(text)
 
 
-def cloud(prompt, images=(), structured=False):
-    """Opt-in Gemini call. Sends the prompt and the page images to Google."""
-    parts = [{"text": prompt}] + [
-        {"inline_data": {"mime_type": "image/png", "data": encode(i)}} for i in images
-    ]
+def cloud(prompt, images=(), structured=False, files=(), timeout=150):
+    """Opt-in Gemini call. Sends the prompt, page images and files to Google.
+
+    files holds (mime_type, bytes) pairs, for example a whole handout as application/pdf.
+    """
+    parts = (
+        [{"text": prompt}]
+        + [{"inline_data": {"mime_type": "image/png", "data": encode(i)}} for i in images]
+        + [
+            {"inline_data": {"mime_type": mime, "data": base64.b64encode(raw).decode()}}
+            for mime, raw in files
+        ]
+    )
     config = {"temperature": 0}
     if structured:
         config["responseMimeType"] = "application/json"
@@ -99,7 +107,7 @@ def cloud(prompt, images=(), structured=False):
             GEMINI_URL.format(os.getenv("GEMINI_MODEL", "gemini-flash-latest")),
             headers={"x-goog-api-key": os.getenv("GEMINI_API_KEY", "")},
             json={"contents": [{"role": "user", "parts": parts}], "generationConfig": config},
-            timeout=(5, 150),
+            timeout=(5, timeout),
         )
         response.raise_for_status()
         answer = "".join(
@@ -122,9 +130,11 @@ def cloud(prompt, images=(), structured=False):
         ) from ex
 
 
-def vision(prompt, images=(), structured=False):
-    """Gemini when enabled, otherwise the local Ollama model."""
-    return cloud(prompt, images, structured) if cloud_enabled() else local(prompt, images, structured)
+def vision(prompt, images=(), structured=False, files=()):
+    """Gemini when enabled, otherwise the local Ollama model, which only reads images."""
+    if cloud_enabled():
+        return cloud(prompt, images, structured, files)
+    return local(prompt, images, structured)
 
 
 def review_readout(s, data):
@@ -226,7 +236,7 @@ def document(raw, number=1, size=1550):
         raise ValueError("Could not read this PDF. Check for encryption or damage.") from ex
 
 
-def self_check(prompt, images, data, notes):
+def self_check(prompt, images, data, notes, files=()):
     """Give the model one chance to repair a netlist that the SPICE parser rejects."""
     from .spice import circuit
 
@@ -246,6 +256,7 @@ def self_check(prompt, images, data, notes):
             "with the same keys.",
             images,
             True,
+            files,
         )
     except ValueError:
         return data

@@ -245,6 +245,10 @@ def studio(req, action):
     d = req.data
     if action == "extract":
         return Response(assistant.extract(filedata(req), d.get("page"), d.get("automatic") == "1"))
+    if action == "import":
+        from .handout import import_handout
+
+        return Response(import_handout(filedata(req)))
     if action == "asc":
         return Response(read_circuit(filedata(req), Path(req.FILES["file"].name).suffix.lower()))
     if action == "notes":
