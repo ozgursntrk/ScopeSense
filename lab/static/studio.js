@@ -12,7 +12,7 @@ function studio(d={}){
  draft=structuredClone(d);approvedNet=null;
  const cfg=d.config||{},newlab=!d.id;
  const html=`<div class="pair"><div>${section('1 · Source material',`<p>Upload a handout or a diagram. Leave the page blank for a reviewed match or page 1. Choose a different page to examine another figure.</p><div class="pair">${field('PDF page','sourcePage',d.page||'','number','min="1" max="50"')}<label>Extraction<select id="method"><option value="0">Match reference pages</option><option value="1" ${d.method?.startsWith('Automatic draft')?'selected':''}>Automatic only</option></select></label></div><p></p><input type="file" accept=".pdf,image/*" onchange="extract(this.files[0])">${d.preview&&sourceFile?'<button class="text" onclick="extract(sourceFile)">Read selected page again</button>':''}<div id="preview"></div>
- <details><summary>Attach course notes</summary><input class="gap" type="file" accept=".pdf" onchange="notesPDF(this.files[0])"></details>${field('Title','title',d.title||'')}<label>Overview<textarea id="summary">${esc(d.summary)}</textarea></label><details><summary>Source text</summary><textarea id="source" rows="6">${esc(d.source)}</textarea></details>`)}
+ <details><summary>Import whole handout (Gemini)</summary><p class="sm">Finds every circuit, measurement table and pre-lab question in the PDF. Expected values are simulated when you save.</p><input class="gap" type="file" accept=".pdf,image/*" onchange="importHandout(this.files[0])"></details><details><summary>Attach course notes</summary><input class="gap" type="file" accept=".pdf" onchange="notesPDF(this.files[0])"></details>${field('Title','title',d.title||'')}<label>Overview<textarea id="summary">${esc(d.summary)}</textarea></label><details><summary>Source text</summary><textarea id="source" rows="6">${esc(d.source)}</textarea></details>`)}
  ${section('3 · Measurement form',`<p>Choose the simulated metric, relative tolerance (%) and minimum absolute tolerance. Set a frequency to read gain, phase, Vpp or RMS from the AC sweep at that frequency.</p><div class="formrow sm"><b>Label</b><b>Metric</b><b>± %</b><b>± abs.</b><b>f (Hz)</b></div><div id="fields"></div><button class="text" onclick="addField()">＋ Add reading</button><div class="line"></div><h3>Pre-lab questions</h3><div id="questions"></div><button class="text" onclick="addQuestion()">＋ Add question</button>`)}</div>
  <div>${section('2 · Circuit review',`<label>Component netlist<textarea rows="6" class="code" id="net">${esc(d.netlist||'')}</textarea></label>
  <details><summary>Syntax & LTspice import</summary><p class="sm">One component per line. Node 0 is ground. Use a numeric DC value for the source. Models: D1N4148, DGEN, DRECT, QNPN, QPNP, Q200, Q300, MN, MP, MEE, MSW. Use 1meg for 1 MΩ.</p><pre>V1 in 0 0\nR1 in out 1k\nC1 out 0 100n</pre><input type="file" accept=".asc,.net,.cir" onchange="ascFile(this.files[0])"></details>
@@ -45,4 +45,21 @@ async function saveLab(published){
  questions=Array.from($('questions').children,row=>Object.fromEntries([...row.querySelectorAll('input')].map(e=>[e.dataset.key,e.value])));
  let d=await api('studio/save',{...netData(),id:draft.stats?.students.length?null:draft.id,title:val('title'),summary:val('summary'),source:val('source'),pages:draft.pages||[],positions:draft.positions||draft.config?.positions||{},readings,questions,published,confirmed:$('approved').checked});
  await openLab(d.id);toast(published?'Published to student workspace':'Draft saved')
+}
+let imported;
+async function importHandout(file){if(!file)return;toast('Reading the whole handout. This can take a minute.');imported={...await api('studio/import',formData(file)),name:file.name};showImport()}
+function showImport(){
+ const c=imported.circuits;
+ $('main').innerHTML=`<button class="text" onclick="home()">← All experiments</button><h1>Circuits in ${esc(imported.name)}</h1><p>${esc(imported.method)} · ${c.length} circuit(s). Expected values come from ngspice when a draft is saved. Check every drawing against the handout.</p>${imported.warnings.length?'<div class="note warn">'+list(imported.warnings)+'</div>':''}<div class="gap">${c.map((d,i)=>section(`${i+1} · ${esc(d.title||d.figure||'Circuit')}`,`<label class="row"><input type="checkbox" id="pick${i}" ${d.ok?'checked':''}>Create a draft</label><small>${esc(d.figure)}${d.page?' · p. '+d.page:''} · ${d.readings.length} readings · ${d.questions.length} questions</small><div class="pair"><div class="schematic">${d.svg||'<p>Not simulated. Open it in the editor to fix the netlist.</p>'}</div><pre>${esc(d.netlist)}</pre></div>${d.warnings.length?'<div class="note warn">'+list(d.warnings)+'</div>':''}<button class="text small" onclick="editImported(${i})">Open in editor</button>`)).join('')}</div><div class="actions"><button onclick="createDrafts()">Create selected drafts</button><button class="alt" onclick="home()">Cancel</button></div>`
+}
+function editImported(i){studio({...imported.circuits[i],svg:null,source:imported.source,pages:imported.pages,method:imported.method});simulate()}
+async function createDrafts(){
+ let made=0,failed=[];
+ for(let [i,d] of imported.circuits.entries()){
+  if(!$('pick'+i)?.checked)continue;
+  try{await api('studio/save',{netlist:d.netlist,config:d.config,title:(d.title||d.figure||'Imported circuit').slice(0,120),summary:d.summary,source:imported.source,pages:imported.pages,readings:d.readings,questions:d.questions,published:false});made++}
+  catch(e){failed.push(`${d.title||d.figure}: ${e.message}`)}
+ }
+ toast(`${made} draft(s) created`+(failed.length?`, ${failed.length} failed`:''));
+ if(failed.length)alert(failed.join('\n'));else home()
 }
