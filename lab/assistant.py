@@ -86,7 +86,7 @@ def json_text(text):
     return json.loads(text)
 
 
-def cloud(prompt, images=(), structured=False, files=(), timeout=150):
+def cloud(prompt, images=(), structured=False, files=(), timeout=150, *, quick=False):
     """Opt-in Gemini call. Sends the prompt, page images and files to Google.
 
     files holds (mime_type, bytes) pairs, for example a whole handout as application/pdf.
@@ -100,14 +100,25 @@ def cloud(prompt, images=(), structured=False, files=(), timeout=150):
         ]
     )
     config = {"temperature": 0}
+    model = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
+    if quick:
+        model = os.getenv("GEMINI_HANDOUT_MODEL", "gemini-3.1-flash-lite")
+        if model.startswith("gemini-2.5-flash"):
+            config["thinkingConfig"] = {"thinkingBudget": 0}
+        elif model.startswith("gemini-3") or model == "gemini-flash-latest":
+            config["thinkingConfig"] = {
+                "thinkingLevel": "MINIMAL" if "flash-lite" in model else "LOW"
+            }
+        config["maxOutputTokens"] = 12000
     if structured:
         config["responseMimeType"] = "application/json"
     try:
         response = requests.post(
-            GEMINI_URL.format(os.getenv("GEMINI_MODEL", "gemini-flash-latest")),
+            GEMINI_URL.format(model),
             headers={"x-goog-api-key": os.getenv("GEMINI_API_KEY", "")},
             json={"contents": [{"role": "user", "parts": parts}], "generationConfig": config},
             timeout=(5, timeout),
+            allow_redirects=False,
         )
         response.raise_for_status()
         answer = "".join(
@@ -116,6 +127,10 @@ def cloud(prompt, images=(), structured=False, files=(), timeout=150):
         if not answer:
             raise ValueError()
         return json_text(answer) if structured else answer
+    except requests.Timeout as ex:
+        raise ValueError(
+            "Gemini timed out. No automatic retry was made. Try a smaller page range."
+        ) from ex
     except (requests.RequestException, KeyError, IndexError, ValueError) as ex:
         detail = ""
         if isinstance(ex, requests.HTTPError) and ex.response is not None:

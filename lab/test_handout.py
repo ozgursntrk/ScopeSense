@@ -105,15 +105,12 @@ class HandoutImportTests(APITestCase):
         self.assertFalse(Experiment.objects.get(pk=saved.data["id"]).published)
 
     @patch.dict(os.environ, GEMINI)
-    def test_broken_netlist_repaired_once(self):
+    def test_broken_netlist_never_resends_document(self):
         broken = {"circuits": [entry("Fig. 1", "V1 in 0 0\nR1 in")]}
-        fixed = {"circuits": [entry("Fig. 1", "V1 in 0 0\nR1 in out 1k\nC1 out 0 100n")]}
-        with patch("lab.assistant.cloud", side_effect=[broken, fixed]) as cloud:
+        with patch("lab.assistant.cloud", return_value=broken) as cloud:
             r = self.upload()
-        self.assertEqual(cloud.call_count, 2)
-        c = r.data["circuits"][0]
-        self.assertTrue(c["ok"])
-        self.assertIn("C1 out 0 100n", c["netlist"])
+        self.assertEqual(cloud.call_count, 1)
+        self.assertFalse(r.data["circuits"][0]["ok"])
 
     @patch.dict(os.environ, GEMINI)
     def test_unsolvable_circuit_is_kept_unchecked(self):
@@ -149,7 +146,7 @@ class HandoutImportTests(APITestCase):
         self.assertEqual(r.status_code, 400)
         parts = post.call_args.kwargs["json"]["contents"][0]["parts"]
         self.assertEqual(parts[-1]["inline_data"]["mime_type"], "application/pdf")
-        self.assertEqual(post.call_args.kwargs["timeout"], (5, 240))
+        self.assertEqual(post.call_args.kwargs["timeout"], (5, 110))
 
     def test_students_cannot_import(self):
         self.client.force_authenticate(User.objects.get(username="student"))

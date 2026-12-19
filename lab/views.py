@@ -17,6 +17,8 @@ from rest_framework_simplejwt.tokens import AccessToken
 from . import assistant, signals
 from .analytics import latest, stats, weekly
 from .exchange import read_circuit
+from .experiment_cases import run_variants
+from .experiment_cases import target as reading_target
 from .models import Experiment, Measurement, Session
 from .schematic import asc, svg
 from .spice import UNITS, SpiceRunner, bounded, change, compare, deck, expected, quantity
@@ -214,7 +216,9 @@ def validate(data, sim):
         )
         if item.get("frequency") not in (None, ""):
             field["frequency"] = bounded(item["frequency"], 1e-3, 1e9)
-            expected(sim, key, field["frequency"])
+        if item.get("setting"):
+            field["setting"] = int(item["setting"])
+        reading_target(sim, field)
         fields.append(field)
     questions = []
     for q in data.get("questions", []):
@@ -246,10 +250,7 @@ def validate(data, sim):
 
 def with_expected(lab):
     """Readings with their simulated target, so clients never recompute it."""
-    return [
-        {**f, "expected": expected(lab.simulation, f["metric"], f.get("frequency"))}
-        for f in lab.readings
-    ]
+    return [{**f, "expected": reading_target(lab.simulation, f)} for f in lab.readings]
 
 
 @api_view(["POST"])
@@ -273,6 +274,13 @@ def studio(req, action):
 
         reader = import_handout if d.get("provider") == "gemini" else local_handout
         return Response(reader(filedata(req)))
+    if action == "resolve":
+        from .experiment_cases import fill
+        from .handout import review
+
+        item = d["input"]
+        net, cfg = fill(item["netlist"], item.get("config", {}), d.get("values", {}))
+        return Response(review({**item, "netlist": net, "config": cfg}))
     if action == "asc":
         return Response(read_circuit(filedata(req), Path(req.FILES["file"].name).suffix.lower()))
     if action == "notes":
@@ -288,6 +296,8 @@ def studio(req, action):
     net = d["netlist"][:6000]
     config = d["config"]
     result = SpiceRunner().run(net, config)
+    result["variants"] = run_variants(net, config, config.get("variants", []))
+    config["variants"] = [{"label": v["label"], "values": v["values"]} for v in result["variants"]]
     drawing = svg(net)
     if action == "simulate":
         return Response({"simulation": result, "svg": drawing})
@@ -426,7 +436,7 @@ def act(req, pk, action):
         field = lab.readings[i]
         k = field["metric"]
         v = quantity(d["value"], UNITS[k])
-        target = expected(ref, k, field.get("frequency"))
+        target = reading_target(ref, field)
         r = compare(v, target, field["tolerance"], field.get("absolute", 0), phase=k == "phase")
         with transaction.atomic():
             Measurement.objects.create(

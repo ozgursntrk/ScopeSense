@@ -19,7 +19,8 @@ from reportlab.platypus import (
 )
 
 from .analytics import latest
-from .spice import UNITS, expected
+from .experiment_cases import target
+from .spice import UNITS
 
 
 def font():
@@ -128,7 +129,7 @@ def report(lab, s):
         rows.append(
             [
                 p(f["label"] + (f" at {f['frequency']:g} Hz" if f.get("frequency") else ""), 9),
-                f"{expected(lab.simulation, key, f.get('frequency')):.5g}" + unit,
+                f"{target(lab.simulation, f):.5g}" + unit,
                 f"{v['value']:.5g}" + unit if v else "—",
                 f"{v['error']:.2f}%" if v and v["error"] is not None else "—",
                 v["status"] if v else "pending",
