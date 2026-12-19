@@ -1,10 +1,13 @@
 """Seeded, bounded ngspice tolerance runs on the approved reference only."""
-from pathlib import Path
 import re
 import subprocess
 import tempfile
+from pathlib import Path
+
 import numpy as np
-from .spice import MODELS,SpiceRunner,bounded,scalar,parse,circuit
+
+from .spice import MODELS, SpiceRunner, bounded, circuit, parse, scalar
+
 
 def study(net,cfg,options):
     count=int(bounded(options.get("count",32),4,64))
@@ -49,10 +52,12 @@ def study(net,cfg,options):
                 dc=float(np.loadtxt(path/f"op{k}.tsv",ndmin=2)[0,-1])
                 _,real,imag=np.loadtxt(path/f"ac{k}.tsv",ndmin=2)[0]
                 t,y=np.loadtxt(path/f"tr{k}.tsv",ndmin=2).T
-                if len(t)<128 or (t[-1]-t[0])*f<3.9:raise ValueError()
+                if len(t)<128 or (t[-1]-t[0])*f<3.9:
+                    raise ValueError()
                 wave=np.interp((8+np.arange(1024)/256)/f,t,y)
                 data.append([dc,float(np.ptp(wave)),float(20*np.log10(max(1e-12,np.hypot(real,imag))))])
-            if not np.isfinite(data).all():raise ValueError()
+            if not np.isfinite(data).all():
+                raise ValueError()
         except (ValueError,IndexError,OSError,subprocess.TimeoutExpired) as e:
             raise ValueError("One or more ngspice samples failed. Try smaller spreads or fewer samples.") from e
     summaries={}
