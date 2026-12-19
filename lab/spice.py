@@ -67,7 +67,7 @@ def bounded(v, lo, hi):
     return x
 
 
-def parse(net):
+def parse(net, *, allow_missing=False):
     rows = []
     names = set()
     for line in net.splitlines():
@@ -89,7 +89,7 @@ def parse(net):
             val = val.upper()
             if val not in MODELS or not val.startswith(k):
                 raise ValueError("Use a supported model: " + ", ".join(MODELS))
-        else:
+        elif not (allow_missing and val == "?"):
             n = scalar(val)
             if (k == "R" and n < 0) or (k in "LC" and n <= 0):
                 raise ValueError(

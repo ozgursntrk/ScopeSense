@@ -251,12 +251,12 @@ def prepare(raw):
 
 
 def signature(c):
-    rows = parse(c["netlist"])
+    rows = parse(c["netlist"], allow_missing=True)
     pins = []
     for name, nodes, val in rows:
         if name[0] in "RLC":
             nodes = sorted(nodes)
-        pins.append((name, tuple(nodes), val if name[0] in "QDMVI" else ""))
+        pins.append((name, tuple(nodes), val if name[0] in "QDMVI" or val == "?" else ""))
     return (tuple(sorted(pins)), tuple(str(c["config"].get(k, "")).lower() for k in DRIVE))
 
 
@@ -278,11 +278,11 @@ def group(circuits):
             groups.append(c)
         else:
             base = groups[keys[key]]
-            orig = {name: val for name, _, val in parse(base["netlist"])}
+            orig = {name: val for name, _, val in parse(base["netlist"], allow_missing=True)}
             changes = {
                 name: val
-                for name, _, val in parse(c["netlist"])
-                if name[0] in "RLCE" and scalar(val) != scalar(orig[name])
+                for name, _, val in parse(c["netlist"], allow_missing=True)
+                if name[0] in "RLCE" and val != "?" and scalar(val) != scalar(orig[name])
             }
             if changes:
                 base["variants"].append(

@@ -40,10 +40,10 @@ function addSweep(){
  toast('Added '+(freqs.length*2)+' readings')
 }
 function addQuestion(q={}){$('questions').insertAdjacentHTML('beforeend',`<details open><summary>Question ${$('questions').children.length+1}</summary>${['text','answer','unit','metric','frequency','hint1','hint2','solution'].map(k=>`<label>${k}${k==='metric'?' <small>(optional: simulated answer)</small>':''}<input data-key="${k}" value="${esc(q[k]??'')}"></label>`).join('')}<button class="alt small" onclick="this.parentNode.remove()">Remove</button></details>`)}
-function expandSource(){
+function expandSource(preview=draft.preview){
  const box=document.createElement('dialog');document.body.append(box);
  const close=document.createElement('button');close.textContent='Close';close.onclick=()=>box.close();
- let page=new Image();page.src='data:image/png;base64,'+draft.preview;page.alt='Original page';page.style.width='100%';
+ let page=new Image();page.src='data:image/png;base64,'+preview;page.alt='Original page';page.style.width='100%';
  box.append(close,page);box.onclose=()=>box.remove();box.showModal()
 }
 async function extract(file){

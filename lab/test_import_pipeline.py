@@ -43,6 +43,34 @@ class CircuitReviewTests(SimpleTestCase):
         self.assertEqual(d["readings"][1]["setting"], 1)
         self.assertAlmostEqual(d["comparisons"][0]["vpp"], 2, places=3)
 
+    def test_unknown_resistance_survives_grouping_and_validation(self):
+        from .local_import import literal_blocks
+
+        row = POT.replace("1k", "?", 1)
+        self.assertEqual(list(literal_blocks(row)), [row])
+        with self.assertRaises(ValueError):
+            parse(row)
+        other = row.replace("out 0 1k", "out 0 2k")
+        results = assemble({"circuits": [{"netlist": n} for n in (row, other)]}, [""])
+        self.assertEqual(len(results["circuits"]), 1)
+        result = results["circuits"][0]
+        self.assertEqual(result["missing"], ["R1"])
+        net, cfg = fill(result["netlist"], result["config"], {"R1": "1k"})
+        solved = review({**result["input"], "netlist": net, "config": cfg})
+        self.assertAlmostEqual(solved["comparisons"][0]["vpp"], 4 / 3, places=3)
+
+    def test_explicit_count_mismatch_does_not_create_a_false_step_link(self):
+        r = assemble(
+            {
+                "circuits": [BASE],
+                "steps": [{"title": "Build a two-transistor pair", "circuit": 1, "page": 1}],
+            },
+            [""],
+        )
+        self.assertIsNone(r["steps"][0]["circuit"])
+        self.assertTrue(r["circuits"][0]["check"])
+        self.assertIn("transistor count", str(r["warnings"]))
+
     def test_polarity_and_probe_changes_remain_separate(self):
         net = "V1 in 0 0\nR1 in out 1k\nD1 out 0 DGEN"
         cs = [{**BASE, "netlist": s} for s in (net, net.replace("D1 out 0", "D1 0 out"))]
@@ -153,6 +181,16 @@ class ImportFlowTests(APITestCase):
         self.assertTrue(
             self.client.post(url + "report/", {}, format="json").content.startswith(b"%PDF")
         )
+
+    @patch("lab.assistant.requests.post", side_effect=AssertionError("Unexpected network"))
+    def test_source_preview_and_recheck_need_no_model(self, network):
+        f = SimpleUploadedFile("example.pdf", (EX / "RC-handout.pdf").read_bytes())
+        res = self.client.post("/api/studio/preview/", {"file": f, "page": 1})
+        self.assertTrue(res.data["preview"].startswith("iVBOR"))
+        raw = {**BASE, "netlist": POT.replace("1k", "?", 1)}
+        check = self.post("resolve", {"input": raw, "recheck": True})
+        self.assertEqual(check.data["missing"], ["R1"])
+        network.assert_not_called()
 
     @patch("lab.assistant.requests.post", side_effect=AssertionError("Unexpected network"))
     def test_resolve_is_local(self, network):

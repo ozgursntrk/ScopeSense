@@ -1,7 +1,7 @@
-let imported, importToken=0;
+let imported, importSource, importToken=0;
 const jobStorage='scope-import-job';
 function clearImportSession(){
- importToken++;imported=null;sessionStorage.removeItem(jobStorage);
+ importToken++;imported=null;importSource=null;sessionStorage.removeItem(jobStorage);
 }
 function writeStatus(message,warning=false){
  const el=$('importStatus');
@@ -12,7 +12,7 @@ async function importHandout(file){
  const provider=val('batchProvider'),fresh=$('freshImport').checked;
  const input=$('batchUpload');input.value='';
  if(provider==='gemini'&&!confirm('Send the entire file, including all pages and diagrams, to Google Gemini? This may use your API quota.'))return;
- imported=null;
+ imported=null;importSource=file;sessionStorage.removeItem(jobStorage);
  const token=++importToken;
  input.disabled=true;
  writeStatus('Opening '+file.name+'…');
@@ -56,6 +56,17 @@ function offerResume(){
  };
  $('importStatus').append(resume)
 }
+async function inspectPage(n){
+ if(!importSource)return toast('Select the same document again to preview pages.');
+ const current=imported;
+ const data=await api('studio/preview',formData(importSource,{page:n}));
+ if(current===imported&&$('batchCount'))expandSource(data.preview)
+}
+function pageButton(page){
+ return importSource&&Number.isInteger(page)&&page>0&&page<=Math.max(imported.pages.length,1)
+  ?'<button type="button" class="text small" onclick="inspectPage('+page+')">View p. '+page+'</button>'
+  :esc(page||'—')
+}
 function missingControl(d,i,key,j){
  const id='miss'+i+'_'+j;
  const options=d.choices?.[key.slice(1)];
@@ -73,12 +84,17 @@ function reviewCard(d,i){
  return section((i+1)+' · '+title,`<div id="review${i}" class="spread">
  <label class="row"><input type="checkbox" id="pick${i}" ${d.saved||!d.ok?'disabled':!d.check?'checked':''}>Create a draft</label>
  <span class="pill">${status}</span></div>
- <small>${esc(d.figure)}${d.page?' · p. '+esc(d.page):''} · ${d.readings.length} readings · ${d.questions.length} graded · ${opts.discussion?.length||0} discussion</small>
+ <small>${esc(d.figure)}${d.page?' · '+pageButton(d.page):''} · ${d.readings.length} readings · ${d.questions.length} graded · ${opts.discussion?.length||0} discussion</small>
  ${d.ok?tiles(d.simulation,['dc','vpp','gain','phase']):''}
  <div class="pair"><div class="schematic">${d.svg||'<p>Verify missing values and connections before simulating.</p>'}</div>
  <div><pre>${esc(d.netlist)}</pre>
  ${missing.length?`<div class="pair">${missing.map((name,j)=>missingControl(d,i,name,j)).join('')}</div>
  <button class="small" onclick="resolveCard(${i})">Apply & simulate locally</button>`:''}</div></div>
+ ${!d.saved&&d.input?`<details><summary>Correct wiring and drive</summary>
+ <label>Component rows · use ? for unknown values<textarea id="wiring${i}" rows="8" spellcheck="false">${esc(d.netlist)}</textarea></label>
+ <div class="pair">${field('Drive source','drive'+i,opts.source??'V1')}${field('Output node','output'+i,opts.output??'out')}
+ ${field('Drive frequency (Hz)','freq'+i,opts.frequency??1000)}${field('Peak amplitude (V)','peak'+i,opts.amplitude??1)}</div>
+ <button class="small" onclick="resolveCard(${i},true)">Recheck locally</button></details>`:''}
  ${variants?`<div class="table"><table><tr><th>Setting</th><th>DC (V)</th><th>Vpp</th><th>Gain (dB)</th></tr>${variants}</table></div>`:''}
  ${opts.discussion?.length?'<details><summary>Discussion questions</summary>'+list(opts.discussion)+'</details>':''}
  ${warnings.length?'<div class="note warn">'+list(warnings)+'</div>':''}
@@ -87,7 +103,7 @@ function reviewCard(d,i){
 function showImport(){
  const c=imported.circuits,steps=imported.steps||[];
  const ready=c.filter(d=>d.ok).length;
- const plan=steps.map(s=>`<tr><td>${esc(s.page||'—')}</td><td>${esc(s.title)}</td><td>${s.circuit?'<a href="#review'+Number(s.circuit)+'">Circuit '+Number(s.circuit)+'</a>':'Needs review'}</td></tr>`).join('');
+ const plan=steps.map(s=>`<tr><td>${pageButton(s.page)}</td><td>${esc(s.title)}</td><td>${s.circuit?'<a href="#review'+Number(s.circuit)+'">Circuit '+Number(s.circuit)+'</a>':'Needs review'}</td></tr>`).join('');
  $('main').innerHTML=`<button class="text" onclick="home()">← All experiments</button>
  <h1>Circuits in ${esc(imported.name)}</h1><p id="batchCount">${esc(imported.method)} · ${imported.cached?'Recent result · ':''}${imported.elapsed} s · ${ready} of ${c.length} simulated</p>
  <p>Compare each connection and drive setting with the original. A simulation can run with incorrect wiring.</p>
@@ -97,11 +113,12 @@ function showImport(){
  <div class="actions"><button id="createBatch" onclick="createDrafts()">Create selected drafts</button><button class="alt" onclick="clearImportSession();home()">Close review</button></div>`;
  window.scrollTo(0,0)
 }
-async function resolveCard(i){
+async function resolveCard(i,recheck=false){
  const d=imported.circuits[i];
- const values=Object.fromEntries(d.missing.map((k,j)=>[k,val('miss'+i+'_'+j).trim()]));
+ const values=recheck?{}:Object.fromEntries(d.missing.map((k,j)=>[k,val('miss'+i+'_'+j).trim()]));
  if(Object.values(values).some(v=>!v))return toast('Fill in each missing value. Use 1k for 1000 and 10u for 10 micro.');
- const result=await api('studio/resolve',{input:d.input,values});
+ const input=recheck?{...d.input,netlist:val('wiring'+i),config:{...d.config,source:val('drive'+i).trim(),output:val('output'+i).trim(),frequency:val('freq'+i),amplitude:val('peak'+i)}}:d.input;
+ const result=await api('studio/resolve',{input,values,recheck});
  if(imported?.circuits[i]!==d||!$('wrap'+i))return;
  imported.circuits[i]=result;
  $('wrap'+i).innerHTML=reviewCard(result,i);
@@ -113,7 +130,7 @@ async function resolveCard(i){
    if(j>=0&&n!==i&&$('miss'+n+'_'+j))$('miss'+n+'_'+j).placeholder='Previous '+name+' = '+value
   })
  }
- toast(result.ok?'Simulation complete. Review the new settings.':'Check the circuit in the editor.')
+ toast(result.ok?'Simulation complete. Review the new settings.':result.missing?.length?'Fill in the missing values.':'Check the wiring and drive settings.')
 }
 function editImported(i){
  const c=imported.circuits[i];
@@ -136,7 +153,7 @@ async function createDrafts(){
  }
  if(!user?.staff||!$('createBatch'))return;
  showImport();
- sessionStorage.removeItem(jobStorage);
+ if(imported.circuits.every(d=>d.saved))sessionStorage.removeItem(jobStorage);
  const notice=document.createElement('div');
  notice.className=failed.length?'note warn':'note';
  notice.textContent=made+' draft(s) saved to All experiments. '+failed.join(' • ');

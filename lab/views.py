@@ -268,6 +268,13 @@ def studio(req, action):
                 use_cloud=d.get("provider") == "gemini",
             )
         )
+    if action == "preview":
+        raw = filedata(req)
+        page = int(d.get("page", 1))
+        image = (
+            assistant.render_page(raw, page) if raw.startswith(b"%PDF") else assistant.picture(raw)
+        )
+        return Response({"preview": assistant.encode(image)})
     if action == "import-start":
         from .import_jobs import submit
 
@@ -290,12 +297,14 @@ def studio(req, action):
         from .handout import review
 
         item = d["input"]
+        if d.get("recheck") is True:
+            return Response(review(item))
         net, cfg = fill(item["netlist"], item.get("config", {}), d.get("values", {}))
         return Response(review({**item, "netlist": net, "config": cfg}))
     if action == "asc":
         return Response(read_circuit(filedata(req), Path(req.FILES["file"].name).suffix.lower()))
     if action == "notes":
-        pages, _ = assistant.document(filedata(req))
+        pages = assistant.page_text(filedata(req))
         return Response({"pages": pages})
     if action == "archive":
         lab = get_object_or_404(allowed(req.user), pk=d["id"])

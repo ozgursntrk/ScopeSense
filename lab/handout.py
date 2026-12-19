@@ -21,7 +21,7 @@ def import_handout(raw, progress=None):
         raise ValueError("This option needs Gemini. Choose offline import or configure Gemini.")
     if len(raw) > MAX_BYTES:
         raise ValueError("Upload a handout of 12 MB or less.")
-    pages = assistant.document(raw)[0] if raw.startswith(b"%PDF") else []
+    pages = assistant.page_text(raw) if raw.startswith(b"%PDF") else []
     if progress:
         progress(
             f"Reading {len(pages)} pages with Gemini" if pages else "Reading image with Gemini"
@@ -34,7 +34,7 @@ def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):
     from concurrent.futures import ThreadPoolExecutor
 
     from .experiment_cases import group, seq
-    from .handout_reader import outline
+    from .handout_reader import count_mismatch, outline
 
     if isinstance(data, list):
         # Some models wrap one or more sections in an array.
@@ -66,9 +66,15 @@ def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):
             continue
         n = task.get("page")
         idx = indices.get(task.get("circuit")) if type(task.get("circuit")) is int else None
+        title = text(task.get("title"), 160)
+        if idx and count_mismatch(title, groups[idx - 1]["netlist"]):
+            msg = f"Check the transistor count for “{title}”. The proposed circuit does not match."
+            warnings.append(msg)
+            groups[idx - 1]["uncertainties"].insert(0, msg)
+            idx = None
         steps.append(
             {
-                "title": text(task.get("title"), 160),
+                "title": title,
                 "page": n if type(n) is int and 1 <= n <= len(pages) else None,
                 "circuit": idx,
             }
@@ -83,9 +89,7 @@ def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):
             s["title"].startswith("Procedure ") for s in headings
         ):
             continue
-        if not any(s["page"] == heading["page"] for s in steps) and not any(
-            c.get("page") == heading["page"] for c in groups
-        ):
+        if not any(s["page"] == heading["page"] for s in steps):
             steps.append({**heading, "circuit": None})
     steps.sort(key=lambda s: s.get("page") or 999)
     for i, c in enumerate(groups, 1):

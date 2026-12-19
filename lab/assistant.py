@@ -232,23 +232,44 @@ def screen(raw):
     }
 
 
-def document(raw, number=1, size=1550):
-    import pypdfium2 as pdfium
+def page_text(raw):
     from pypdf import PdfReader
 
     try:
         doc = PdfReader(io.BytesIO(raw))
-        if len(doc.pages) > 50 or not 1 <= number <= len(doc.pages):
-            raise ValueError("Check the selected page. Handouts support 1–50 pages.")
-        pages = [p.extract_text()[:6000] for p in doc.pages]
-        with PDF_LOCK, pdfium.PdfDocument(raw) as pdf:
-            page = pdf[number - 1]
-            image = page.render(scale=size / max(page.get_size())).to_pil().convert("RGB")
-        return pages, [image]
+        if not 1 <= len(doc.pages) <= 50:
+            raise ValueError("Handouts support 1–50 pages.")
+        pages = []
+        for page in doc.pages:
+            try:
+                pages.append((page.extract_text() or "")[:6000])
+            except Exception:
+                # A damaged font map must not block visual inspection of the rest of the PDF.
+                pages.append("")
+        return pages
     except ValueError:
         raise
     except Exception as ex:
         raise ValueError("Could not read this PDF. Check for encryption or damage.") from ex
+
+
+def render_page(raw, number, size=1550):
+    import pypdfium2 as pdfium
+
+    try:
+        with PDF_LOCK, pdfium.PdfDocument(raw) as pdf:
+            if len(pdf) > 50 or not 1 <= number <= len(pdf):
+                raise ValueError("Check the selected page. Handouts support 1–50 pages.")
+            page = pdf[number - 1]
+            return page.render(scale=size / max(page.get_size())).to_pil().convert("RGB")
+    except ValueError:
+        raise
+    except Exception as ex:
+        raise ValueError("Could not render this page. Check for encryption or damage.") from ex
+
+
+def document(raw, number=1, size=1550):
+    return page_text(raw), [render_page(raw, number, size)]
 
 
 def self_check(prompt, images, data, notes, files=()):

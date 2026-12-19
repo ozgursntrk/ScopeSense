@@ -66,7 +66,7 @@ def literal_blocks(text):
         if len(group) >= 2:
             net = "\n".join(group)
             try:
-                parts = parse(net)
+                parts = parse(net, allow_missing=True)
             except ValueError:
                 pass
             else:
@@ -81,7 +81,7 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
     digest = sha256(raw).hexdigest()
     if digest == REPORT:
         raise ValueError("Choose a circuit handout instead of a solution report.")
-    pages, _ = assistant.document(raw)
+    pages = assistant.page_text(raw)
     found = reviewed(raw, digest) if reviewed_only else []
     if reviewed_only and not found:
         raise ValueError("No reviewed edition found. Choose offline extraction or Gemini.")
@@ -134,7 +134,7 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
                     PROMPT
                     + "\nOne page only. Return at most two circuits.\n"
                     + pages[n - 1][:1400],
-                    assistant.document(raw, n)[1],
+                    [assistant.render_page(raw, n)],
                     True,
                 )
                 if isinstance(data, dict):

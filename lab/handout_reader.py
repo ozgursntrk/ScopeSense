@@ -46,6 +46,20 @@ Avoid lengthy prose, repeated circuits, or copying paragraphs. Omit empty arrays
 """
 
 
+def count_mismatch(title, net):
+    """Use explicit device counts as a reason to withhold a proposed link."""
+    counts = {"one": 1, "single": 1, "two": 2, "three": 3, "four": 4, "five": 5}
+    match = re.search(
+        r"(?i)\b(one|single|two|three|four|five|[1-9])[\s\-–]+(?:transistors?|bjts?|mosfets?)\b",
+        title,
+    )
+    if not match:
+        return False
+    word = match[1].lower()
+    actual = len(re.findall(r"(?im)^[QM]\w+\s", net))
+    return actual != (int(word) if word.isdigit() else counts[word])
+
+
 def outline(pages):
     """Find explicit task headings independently of model coverage."""
     found = []
