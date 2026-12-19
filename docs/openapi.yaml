@@ -1,0 +1,126 @@
+openapi: 3.0.3
+info:
+  title: ScopeSense local lab API
+  version: 1.1.0
+servers:
+  - url: http://127.0.0.1:8471/api
+security:
+  - bearer: []
+paths:
+  /login/:
+    post:
+      security: []
+      summary: Sign in to a student or instructor account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+      responses:
+        '200':
+          description: Access token and role
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: {type: string}
+                  staff: {type: boolean}
+                  name: {type: string}
+        '401': {description: Invalid credentials}
+  /validation/:
+    get:
+      summary: Read aggregated photo counts and archived simulation comparisons
+      responses:
+        '200': {description: Anonymous validation metrics}
+  /labs/:
+    get:
+      summary: List published experiments or the instructor's own experiments
+      responses:
+        '200': {description: Summaries and role-specific progress}
+  /labs/{id}/:
+    parameters:
+      - $ref: '#/components/parameters/LabId'
+    get:
+      summary: Get configuration, simulation, questions and private progress
+      responses:
+        '200': {description: Experiment and session}
+        '404': {description: Unavailable experiment}
+  /labs/{id}/{action}/:
+    parameters:
+      - $ref: '#/components/parameters/LabId'
+      - in: path
+        name: action
+        required: true
+        schema:
+          type: string
+          enum: [answer, hint, measure, csv, read, confirm, trace, transfer, diagram, tolerances, sweep, bode, whatif, drawing, rebuild, uploadasc, ltspice, asc, cir, ask, voice, speak, notes, feedback, report]
+    post:
+      summary: Perform one laboratory action
+      requestBody:
+        $ref: '#/components/requestBodies/Action'
+      responses:
+        '200': {description: 'Computed JSON or downloadable PDF, PNG, ASC, CIR or audio'}
+        '400': {description: Check the input and units}
+        '403': {description: Student account required for private data}
+  /studio/{action}/:
+    post:
+      summary: Import, simulate or publish as the instructor
+      parameters:
+        - in: path
+          name: action
+          required: true
+          schema: {type: string, enum: [extract, notes, asc, simulate, save, archive]}
+      requestBody:
+        $ref: '#/components/requestBodies/Action'
+      responses:
+        '200': {description: Draft or experiment result}
+        '400': {description: Invalid draft or missing confirmation}
+        '403': {description: Instructor role required}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    LabId:
+      in: path
+      name: id
+      required: true
+      schema: {type: integer, minimum: 1}
+  requestBodies:
+    Action:
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: true
+          examples:
+            measure:
+              value: {idx: 0, value: 1690 mV}
+            sweep:
+              value: {name: RC2, values: [3k, 3.9k, 4.3k]}
+            tolerances:
+              value: {resistors: 5, beta: 20, count: 32, seed: 471}
+            whatif:
+              value: {name: R1, value: 2.2k}
+            bode:
+              value: {frequency: 1000, gain: -1.46}
+            ask:
+              value: {text: Where should I probe?}
+            simulate:
+              value:
+                netlist: "V1 in 0 0\nR1 in out 1k\nC1 out 0 100n"
+                config: {source: V1, output: out, frequency: 1000, amplitude: 1}
+        multipart/form-data:
+          schema:
+            type: object
+            required: [file]
+            properties:
+              file: {type: string, format: binary}
+              options: {type: string, description: 'JSON with vdiv, sdiv and optional crop, zero, grounded, divx and divy. For transfer include vdiv2 and input color.'}
+              page: {type: integer, minimum: 1, maximum: 50}
+              automatic: {type: string, enum: ['0', '1']}

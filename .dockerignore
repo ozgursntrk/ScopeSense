@@ -1,0 +1,10 @@
+.git
+.env
+.venv
+tmp
+mobile
+**/__pycache__
+*.apk
+*.zip
+*.sqlite3
+staticfiles

@@ -1,0 +1,8 @@
+build:
+  gpu: false
+  python_version: "3.12"
+  python_packages:
+    - "torch>=2.5"
+    - "numpy>=2.1"
+    - "scipy>=1.15"
+predict: "predict.py:Predictor"
