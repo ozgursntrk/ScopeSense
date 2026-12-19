@@ -68,6 +68,9 @@ STATIC_URL = "/static/"
 STATIC_ROOT = DATA / "staticfiles"
 STATIC_ROOT.mkdir(exist_ok=True, parents=True)
 WHITENOISE_USE_FINDERS = True
+# The desktop launcher serves files directly from the checkout. A stale collectstatic
+# snapshot from an earlier build must never shadow a newer studio UI.
+WHITENOISE_AUTOREFRESH = os.getenv("SCOPE_LIVE_STATIC", "1" if os.name == "nt" else "0") == "1"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 TIME_ZONE = "Europe/Istanbul"
 USE_TZ = True

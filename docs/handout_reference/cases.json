@@ -15,7 +15,7 @@
     "source": {"url": "https://www.ece.ucdavis.edu/~hurst/E100/labs/lab2.pdf", "page": 2},
     "figure": "Fig. 1",
     "netlist": "V1 in 0 0\nL1 in out 100m\nR1 out 0 1k",
-    "checked_by": "Özgür Şentürk, Gemini run on 19 Dec 2026. Confirm against the PDF before the final report."
+    "checked_by": "Checked against page 2. The inductor is in series and the output is across R."
   },
   {
     "id": "davis-lab2-fig2",
@@ -23,8 +23,8 @@
     "title": "UC Davis ENG 100 Lab 2, RC low-pass",
     "source": {"url": "https://www.ece.ucdavis.edu/~hurst/E100/labs/lab2.pdf", "page": 2},
     "figure": "Fig. 2",
-    "netlist": "",
-    "todo": "Write the Fig. 2 netlist from the PDF (node 0 is ground, input in, output out)."
+    "netlist": "V1 in 0 0\nR1 in out 1k\nC1 out 0 1u",
+    "checked_by": "Checked against page 2. The output is across the 1 µF capacitor."
   },
   {"id": "ee315-01", "difficulty": 2, "title": "EE315 Exp. 1 diode transfer curve", "source": {"catalog": "ee1"}},
   {"id": "ee315-02", "difficulty": 2, "title": "EE315 Exp. 2 bridge rectifier", "source": {"catalog": "ee2"}},
@@ -43,17 +43,18 @@
     "difficulty": 4,
     "title": "Reed Physics 331 Lab II, common emitter",
     "source": {"url": "https://www.reed.edu/physics/courses/Physics331.f08/pdf/Lab2_exercises.pdf", "page": 2},
-    "figure": "Common-emitter amplifier",
-    "netlist": "",
-    "todo": "Write the netlist from the figure. Values in the handout: 82k, 10k, 7.5k, 1k, 10 µF, 0.1 µF, VCC = 15 V, 2N3904 (use QNPN)."
+    "figure": "Fig. 1",
+    "netlist": "V1 in 0 0\nVCC vcc 0 15\nR1 vcc b 82k\nR2 b 0 10k\nRC vcc out 7.5k\nRE e 0 1k\nC1 in b 100n\nC2 e 0 10u\nQ1 out b e QNPN",
+    "note": "Reconstructed from the Figure 1 caption in an archived transcription. Original PDF unavailable. Exclude from scores until reviewed.",
+    "pending_review": true
   },
   {
     "id": "uw-332-exp2",
     "difficulty": 5,
-    "title": "UW EE-332 Experiment 2, multistage BJT",
-    "source": {"url": "https://people.ece.uw.edu/darling/eefacrbd/EE332LE2rev4.pdf", "page": 1},
-    "figure": "",
-    "netlist": "",
-    "todo": "Choose the page with the main schematic, set page and figure, then write the netlist."
+    "title": "UW EE-332 Experiment 2, NPN common-emitter stage",
+    "source": {"url": "https://people.ece.uw.edu/darling/eefacrbd/EE332LE2rev4.pdf", "page": 2},
+    "figure": "Fig. E2.1",
+    "netlist": "V1 in 0 0\nVDD vcc 0 15\nR1 in b 100k\nR3 vcc w 5k\nR2 w out 330\nQ1 out b 0 QNPN",
+    "checked_by": "Checked against the diagram on page E2.2. The 5 kΩ potentiometer is represented as a rheostat at maximum resistance. QNPN approximates the 2N3904."
   }
 ]

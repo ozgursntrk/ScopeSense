@@ -49,9 +49,9 @@ The similarity test used derivatives of known pages. A 256-bit descriptor stores
 
 ### Automatic reading benchmark
 
-The automatic-only result above comes from visual checks. A scored benchmark now compares each draft with a [reference netlist](handout_reference/README.md). [tools/benchmark_handouts.py](../tools/benchmark_handouts.py) reads 14 pages, from a single RC filter to op-amp and multi-transistor stages. Each page is read three ways: the local 4B model, Gemini Flash and Gemini Pro. The score is the Netlist Edit Distance, the number of missing parts, extra parts, wrong values and wrong connections an instructor must fix. Per-page results go to [handout_benchmark.csv](handout_benchmark.csv).
+The earlier 0/12 result is a visual test of the original automatic reader. The subsequent [local benchmark](handout_benchmark.csv) used 16 cases with [reference netlists](handout_reference/README.md). Three matched connections and component values and ran in ngspice. These were the example with printed rows and two BJT label layouts. Median Netlist Edit Distance was five edits. Some references are teaching adaptations. The benchmark includes development examples and cannot predict success on an unseen diagram.
 
-Results will be added here after the benchmark run.
+The separate [whole-document trials](handout-trials.md) cover five public PDFs, including multi-stage designs, incomplete data and a mismatched procedure. No score from the local page benchmark applies to the cloud model.
 
 ## 3. Instrument photographs
 

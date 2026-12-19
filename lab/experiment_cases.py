@@ -1,0 +1,364 @@
+"""Group component settings without merging different probes or different wiring."""
+
+import math
+import re
+
+from .spice import UNITS, SpiceRunner, expected, parse, scalar
+
+MAX_CASES = 12
+DRIVE = ("source", "output", "frequency", "amplitude", "waveform")
+MISSING = {"?", "tbd", "unknown", "null", "none", "xxx", "variable", "unspecified"}
+
+
+def seq(x):
+    return x if isinstance(x, list) else []
+
+
+def clean_value(value):
+    """Convert unambiguous unit suffixes without interpreting arbitrary expressions."""
+    v = str(value).strip().replace("µ", "u").replace("μ", "u").replace("Ω", "Ω")
+    if v.lower() in MISSING or not v or re.fullmatch(r"\{[^{}]+\}", v):
+        return "?"
+    m = re.fullmatch(
+        r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(meg|[fpnumkKMGT]?)\s*(?:[ΩVFAH]|[Oo]hms?)?",
+        v,
+    )
+    if not m:
+        return v
+    return m[1] + ("meg" if m[2] == "M" else m[2])
+
+
+def normal_net(raw):
+    rows = raw if isinstance(raw, list) else str(raw or "").splitlines()
+    result = []
+    for line in rows[:100]:
+        parts = str(line).strip().split()
+        if not parts or parts[0].startswith(("*", "'", "`")):
+            continue
+        kind = parts[0][0].upper()
+        if len(parts[0]) == 1 and kind in "RLCVIDQME":
+            parts[0] = kind + "AUTO" + str(len(result) + 1)
+        if kind in "RCLVI" and len(parts) >= 3:
+            val = " ".join(parts[3:])
+            if kind in "VI":
+                val = re.sub(r"^DC\s+", "", val, flags=re.I)
+            parts = parts[:3] + [clean_value(val)]
+        if kind in "QDM" and len(parts) > 1:
+            parts[-1] = {
+                "2N3904": "QNPN",
+                "2N3906": "QPNP",
+                "1N4148": "D1N4148",
+                "NPN": "QNPN",
+                "PNP": "QPNP",
+                "NMOS": "MN",
+                "PMOS": "MP",
+            }.get(parts[-1].upper(), parts[-1])
+        result.append(" ".join(parts))
+    return "\n".join(result)[:6000]
+
+
+def probe_choices(net):
+    sources = []
+    nodes = set()
+    for line in net.splitlines():
+        p = line.split()
+        if len(p) < 4:
+            continue
+        if p[0][0].upper() == "V":
+            sources.append(p[0])
+        nodes.update(p[1:-1])
+    return {"source": sources, "output": sorted(nodes - {"0"})}
+
+
+def unknowns(net, cfg):
+    missing = []
+    for line in net.splitlines():
+        fields = line.split()
+        if fields and fields[-1] == "?" and fields[0][0].upper() in "RCLVIE":
+            missing.append(fields[0].upper())
+    for k in ("frequency", "amplitude"):
+        if k in cfg and str(cfg[k]).lower() in MISSING:
+            missing.append("@" + k)
+    for k, choices in probe_choices(net).items():
+        name = str(cfg.get(k, "V1" if k == "source" else "out")).lower()
+        if choices and name not in {str(option).lower() for option in choices}:
+            missing.append("@" + k)
+    return list(dict.fromkeys(missing))
+
+
+def fill(net, cfg, answers):
+    net = normal_net(net)
+    cfg = {k: v for k, v in cfg.items() if k in DRIVE}
+    for name in unknowns(net, cfg):
+        if name in ("@source", "@output"):
+            value = str(answers.get(name, ""))
+            if value not in probe_choices(net)[name[1:]]:
+                raise ValueError("Select the source and output shown in the diagram.")
+            cfg[name[1:]] = value
+            continue
+        val = clean_value(answers.get(name, "?"))
+        if val == "?":
+            raise ValueError(f"Enter a value for {name.lstrip('@')}.")
+        n = scalar(val)
+        if name.startswith("@"):
+            cfg[name[1:]] = n
+        else:
+            net = "\n".join(
+                line.rsplit(" ", 1)[0] + " " + val
+                if line.split()[0].upper() == name and line.endswith(" ?")
+                else line
+                for line in net.splitlines()
+            )
+    return net, cfg
+
+
+def diagnostics(net, cfg):
+    """Warn on common transcription mistakes even when SPICE can find a solution."""
+    from collections import Counter
+
+    rows = parse(net)
+    counts = Counter(n for _, nodes, _ in rows for n in nodes)
+    issues = []
+    lone = [n for n, k in counts.items() if n != "0" and k == 1]
+    if lone:
+        issues.append(
+            "Check single-ended wires at " + ", ".join(lone) + ". Each appears on only one pin."
+        )
+    out = str(cfg.get("output", "out")).lower()
+    if any(name.startswith("V") and set(nodes) == {out, "0"} for name, nodes, _ in rows):
+        issues.append(
+            "The output is fixed by an ideal voltage source. Check the probe and current measurement."
+        )
+    if any(name.startswith("V") and nodes[0] == nodes[1] for name, nodes, _ in rows):
+        issues.append("A voltage source is shorted.")
+    return issues
+
+
+def rails(net, cfg, notes):
+    """Canonicalize explicit numeric rail labels. Leave unnamed supplies for review."""
+    rows = [line.split() for line in net.splitlines() if line.strip()]
+    replacements = {}
+    for row in rows:
+        for i, node in enumerate(row[1:-1], 1):
+            if node.lower() in ("gnd", "ground"):
+                row[i] = "0"
+            elif re.fullmatch(r"[-+]?\d+(?:\.\d+)?[vV]", node):
+                alias = "rail_" + node[:-1].replace("-", "n").replace("+", "p").replace(".", "_")
+                replacements[alias] = node[:-1]
+                row[i] = alias
+    supplies = [r for r in rows if r[0][0].upper() == "V" and len(r) == 4]
+    for node, value in replacements.items():
+        if not any(node in r[1:3] for r in supplies):
+            name = "VRAIL" + str(len(supplies) + 1)
+            while any(name == r[0].upper() for r in rows):
+                name += "A"
+            supply = [name, node, "0", value]
+            supplies.append(supply)
+            rows.append(supply)
+            notes.append(
+                f"Inferred {value} V from a printed rail label. Verify supply and polarity."
+            )
+    if not cfg.get("source") and len(supplies) == 1:
+        cfg["source"] = supplies[0][0]
+        if scalar_or_none(supplies[0][-1]) not in (None, 0):
+            cfg.setdefault("amplitude", 0)
+            notes.append("DC supply selected. Check the intended excitation.")
+    return "\n".join(" ".join(r) for r in rows)
+
+
+def signal_inputs(net, cfg, notes):
+    """Provide an explicit reviewable single-ended stimulus for a two-input pair."""
+    from collections import Counter
+
+    rows = [line.split() for line in net.splitlines() if line.strip()]
+    q = [r for r in rows if len(r) == 5 and r[0].upper().startswith("Q")]
+    pins = Counter(n.lower() for r in rows for n in r[1:-1])
+    names = {r[0].upper() for r in rows}
+    for a in q:
+        for b in q:
+            if a == b or a[3] != b[3] or a[3] == "0" or a[2] == b[2] or a[-1] != b[-1]:
+                continue
+            left, right = a[2].lower(), b[2].lower()
+            if pins[right] != 1 or "VREFIN" in names:
+                continue
+            requested = str(cfg.get("source", "")).lower().replace(" ", "").split(",")
+            if pins[left] == 1 and requested == [left, right] and "VSIGNAL" not in names:
+                rows.append(["VSIGNAL", left, "0", "0"])
+                cfg["source"] = "VSIGNAL"
+            elif pins[left] != 2 or not any(
+                r[0].lower() == requested[0]
+                and len(r) == 4
+                and r[1].lower() == left
+                and r[2] == "0"
+                and scalar_or_none(r[-1]) == 0
+                for r in rows
+            ):
+                continue
+            rows.append(["VREFIN", right, "0", "0"])
+            notes.append(
+                f"Inferred single-ended drive at {left}, with {right} held at zero. Confirm the input mode."
+            )
+            return "\n".join(" ".join(r) for r in rows)
+    return net
+
+
+def scalar_or_none(value):
+    try:
+        return scalar(value)
+    except ValueError:
+        return None
+
+
+def prepare(raw):
+    c = dict(raw)
+    c["netlist"] = normal_net(c.get("netlist"))
+    cfg = c.get("config")
+    cfg = {k: v for k, v in cfg.items() if k in DRIVE} if isinstance(cfg, dict) else {}
+    for key in ("amplitude", "frequency"):
+        if key in cfg:
+            try:
+                cfg[key] = scalar(clean_value(cfg[key]))
+            except ValueError:
+                cfg[key] = "?"
+    c["config"] = cfg
+    c["uncertainties"] = [str(s)[:350] for s in seq(c.get("uncertainties"))[:8]]
+    c["netlist"] = rails(c["netlist"], cfg, c["uncertainties"])
+    c["netlist"] = signal_inputs(c["netlist"], cfg, c["uncertainties"])
+    if cfg.get("waveform") == "dc" or (cfg.get("frequency") == 0 and cfg.get("amplitude") == 0):
+        cfg.update(amplitude=0, frequency=1000, waveform="sine")
+        c["uncertainties"].append(
+            "DC only. The AC probe uses 1 kHz and the transient input amplitude is zero."
+        )
+    if not isinstance(c.get("readings"), list):
+        c["readings"] = []
+    if not c.get("readings"):
+        freqs = seq(c.get("frequencies"))
+        metrics = [m for m in seq(c.get("metrics")) if isinstance(m, str) and m in UNITS]
+        c["readings"] = [
+            {"metric": m, "label": m.upper(), **({"frequency": f} if f is not None else {})}
+            for m in metrics
+            for f in (freqs[:30] if m in ("gain", "phase") and freqs else [None])
+        ]
+    c["questions"] = [{"text": q} if isinstance(q, str) else q for q in seq(c.get("questions"))]
+    c["variants"] = seq(c.get("variants")).copy()
+    if (
+        "phase" in str(c.get("metrics"))
+        and cfg.get("waveform") == "square"
+        and not any("small-signal AC" in note for note in c["uncertainties"])
+    ):
+        c["uncertainties"].append("Phase is for small-signal AC analysis.")
+    return c
+
+
+def signature(c):
+    rows = parse(c["netlist"], allow_missing=True)
+    pins = []
+    for name, nodes, val in rows:
+        if name[0] in "RLC":
+            nodes = sorted(nodes)
+        pins.append((name, tuple(nodes), val if name[0] in "QDMVI" or val == "?" else ""))
+    return (tuple(sorted(pins)), tuple(str(c["config"].get(k, "")).lower() for k in DRIVE))
+
+
+def group(circuits):
+    """Return grouped drafts and a mapping from source indices to group indices."""
+    groups = []
+    keys = {}
+    indices = {}
+    for idx, item in enumerate(circuits, 1):
+        if not isinstance(item, dict):
+            continue
+        c = prepare(item)
+        try:
+            key = signature(c)
+        except ValueError:
+            key = ("incomplete", idx)
+        if key not in keys:
+            keys[key] = len(groups)
+            groups.append(c)
+        else:
+            base = groups[keys[key]]
+            orig = {name: val for name, _, val in parse(base["netlist"], allow_missing=True)}
+            changes = {
+                name: val
+                for name, _, val in parse(c["netlist"], allow_missing=True)
+                if name[0] in "RLCE" and val != "?" and scalar(val) != scalar(orig[name])
+            }
+            if changes:
+                base["variants"].append(
+                    {"label": c.get("figure") or c.get("title"), "values": changes}
+                )
+            for variant in c["variants"]:
+                if isinstance(variant, dict) and isinstance(variant.get("values"), dict):
+                    base["variants"].append({**variant, "values": {**changes, **variant["values"]}})
+            for field in ("readings", "questions", "uncertainties"):
+                for value in seq(c.get(field)):
+                    if value not in base[field]:
+                        base[field].append(value)
+        indices[idx] = keys[key] + 1
+    return groups, indices
+
+
+def settings(net, variants):
+    """Validate overrides against the actual components and remove duplicate settings."""
+    if not variants:
+        return []
+    if not isinstance(variants, list):
+        raise ValueError("Expected a list of component settings.")
+    values = {k: scalar(v) for k, _, v in parse(net) if k[0] in "RLCVIE"}
+    seen = set()
+    results = []
+    for entry in variants[:60]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("values"), dict):
+            raise ValueError("Each setting needs component names and values.")
+        diff = {}
+        for k, v in entry["values"].items():
+            key = str(k).upper()
+            if key not in values:
+                raise ValueError(f"Unknown adjustable component {key[:25]}.")
+            val = clean_value(v)
+            if not math.isclose(scalar(val), values[key], rel_tol=1e-12):
+                diff[key] = val
+        key = tuple(sorted((k, scalar(v)) for k, v in diff.items()))
+        if not diff or key in seen:
+            continue
+        if len(results) >= MAX_CASES:
+            raise ValueError(f"Keep up to {MAX_CASES} extra settings per circuit.")
+        seen.add(key)
+        label = ", ".join(f"{k}={v}" for k, v in diff.items())
+        results.append({"values": diff, "label": label[:120]})
+    return results
+
+
+def run_variants(net, cfg, variants, *, warnings=None):
+    """Recompute the targets locally. Never accept expected numbers from a client."""
+    validated = settings(net, variants)
+    if not validated:
+        return []
+    rows = parse(net)
+    engine = SpiceRunner()
+    successful = []
+    for step in validated:
+        changed = "\n".join(
+            " ".join([key, *nodes, step["values"].get(key, val)]) for key, nodes, val in rows
+        )
+        try:
+            sim = engine.run(changed, cfg)
+        except ValueError as ex:
+            if warnings is None:
+                raise
+            warnings.append(f"Setting {step['label']} could not be simulated: {ex}")
+            continue
+        successful.append(step)
+        step["simulation"] = {
+            k: sim[k] for k in [*UNITS, "amplitude", "waveform", "ac"] if k in sim
+        }
+    return successful
+
+
+def target(sim, reading):
+    i = reading.get("setting", 0)
+    if not isinstance(i, int) or i < 0 or i > len(sim.get("variants", [])):
+        raise ValueError("Choose an existing circuit setting.")
+    source = sim["variants"][i - 1]["simulation"] if i else sim
+    return expected(source, reading["metric"], reading.get("frequency"))

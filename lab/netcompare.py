@@ -12,7 +12,7 @@ from math import perm
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from .spice import parse, scalar
+from .spice import MODELS, parse, scalar
 
 ORDERED = set("VIDQME")  # polarity or pin order matters
 EXACT_SEARCH = 5040  # try every node mapping when there are at most this many
@@ -34,7 +34,11 @@ def same_value(a, b):
     if isinstance(a, float) and isinstance(b, float):
         return abs(a - b) <= 0.01 * max(abs(a), abs(b), 1e-15)
     # Transistor and diode models only need the same device type, not the same name.
-    return isinstance(a, str) and isinstance(b, str)
+    return (
+        isinstance(a, str)
+        and isinstance(b, str)
+        and MODELS[a].split("(")[0] == MODELS[b].split("(")[0]
+    )
 
 
 def pins(kind, nodes, mapping):

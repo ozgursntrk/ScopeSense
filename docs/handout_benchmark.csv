@@ -1,0 +1,17 @@
+case,difficulty,page,figure,mode,model,method,seconds,parts_expected,parts_found,count_ok,values_ok,connections_ok,edits,simulates,error
+example-rc,1,1,Fig. 1,local,qwen3-vl:4b-instruct,Literal component list,5.7,3,3,True,True,True,0,True,
+davis-lab2-fig1,1,2,Fig. 1,local,qwen3-vl:4b-instruct,Automatic draft (local),2.0,3,0,False,False,False,3,False,"Use 1–45 components, including ground node 0."
+davis-lab2-fig2,1,2,Fig. 2,local,qwen3-vl:4b-instruct,Automatic draft (local),1.7,3,0,False,False,False,3,False,"Use 1–45 components, including ground node 0."
+ee315-01,2,7,,local,qwen3-vl:4b-instruct,Automatic draft (local),2.1,3,0,False,False,False,3,False,"Use a supported model: D1N4148, DRECT, Q200, Q300, MEE, MSW, DGEN, QNPN, QPNP, MN, MP"
+ee315-02,2,8,,local,qwen3-vl:4b-instruct,Automatic draft (local),2.9,7,9,False,False,False,7,False,
+ee315-03,3,1,,local,PDF label layout,Automatic draft (BJT label layout),0.2,6,6,True,True,True,0,True,
+ee315-04,4,1,,local,PDF label layout,Automatic draft (BJT label layout),0.1,11,11,True,True,True,0,True,
+ee315-05,3,1,,local,qwen3-vl:4b-instruct,Automatic draft (local),1.4,4,0,False,False,False,4,False,"Use 1–45 components, including ground node 0."
+ee315-06,4,1,,local,qwen3-vl:4b-instruct,Automatic draft (local),1.8,11,0,False,False,False,11,False,"Use 1–45 components, including ground node 0."
+ee315-07,5,1,,local,qwen3-vl:4b-instruct,Automatic draft (local),1.4,15,0,False,False,False,15,False,"Use 1–45 components, including ground node 0."
+ee315-08,5,5,,local,qwen3-vl:4b-instruct,Automatic draft (local),14.6,8,0,False,False,False,8,False,"Use 1–45 components, including ground node 0."
+mit-6002-lab2,3,3,,local,qwen3-vl:4b-instruct,Automatic draft (local),4.8,4,0,False,False,False,4,False,"Use a supported model: D1N4148, DRECT, Q200, Q300, MEE, MSW, DGEN, QNPN, QPNP, MN, MP"
+mit-6101-lab5,5,5,,local,qwen3-vl:4b-instruct,Automatic draft (local),3.5,13,0,False,False,False,13,False,"Use Q1, 3 node names, then one value or model."
+cu-3330-04,5,18,,local,qwen3-vl:4b-instruct,Automatic draft (local),14.6,7,0,False,False,False,7,False,"Use 1–45 components, including ground node 0."
+ku-212-06,5,2,,local,qwen3-vl:4b-instruct,Automatic draft (local),1.9,9,0,False,False,False,9,False,"Use 1–45 components, including ground node 0."
+uw-332-exp2,5,2,Fig. E2.1,local,qwen3-vl:4b-instruct,Automatic draft (local),3.8,6,0,False,False,False,6,False,"Use VDD, 2 node names, then one value or model."

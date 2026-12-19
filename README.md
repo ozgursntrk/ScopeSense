@@ -29,12 +29,22 @@ The launcher uses the Python environment, SQLite file, ngspice executable, JDK, 
 
 All bundled examples and test captures are synthetic. The divider has a 5 V bias and a 0.5 V peak ripple. The diode limiter uses a nonlinear model and a 2 V peak input. Its AC sweep is a small-signal result near the bias point.
 
+## Import a new handout
+
+1. Sign in as an instructor. Open **New experiment → Import whole handout**. Use a PDF with 1–50 pages, up to 12 MB.
+2. Choose **Offline** for printed SPICE rows and supported BJT label layouts. **Local vision** adds up to six likely figure pages using Ollama. **Reviewed examples** only loads known editions. **Gemini** sends the whole file to Google after confirmation and may incur charges. Only use documents you have permission to share.
+3. Select a file. You can leave the review and choose **Resume** from New experiment in the same tab. A recent import can be reused for ten minutes on the same server. Reopen the same file to restore page previews after a browser reload.
+4. Review **Lab steps** and click **View p.** to inspect a diagram. Enter requested values, verify the drive and probe, and use **Correct wiring and drive** or **Apply & simulate locally**. These actions use local ngspice. Compare each setting with the document. A successful simulation can still contain a wiring error.
+5. Select the circuits you accept and click **Create selected drafts**. The review shows a confirmation. Open **All experiments** to edit a draft and confirm the wiring before publication. Students see published experiments only.
+
+See [trials on five public handouts](docs/handout-trials.md) for measured timings and failures.
+
 ## Scope and limits
 
 - A source line has a DC value. Frequency and sine peak are separate controls. Use SPICE suffixes, including **meg** for mega and **m** for milli. Only the component subset R, L, C, V, I, D, Q, M and E is parsed. Arbitrary SPICE commands, includes and subcircuits are rejected. Models are defined in lab/spice.py. Labelled nodes connect electrically in the general drawing. Simple divider layouts use explicit wires. The ASC reader handles the bundled symbols, rotations, labels and wires. It does not reproduce arbitrary LTspice projects or custom models.
 - The approved reference uses the selected output node. The AC sweep is normalized to a unit AC stimulus. The transient calculation samples the last four of twelve drive periods. Very slow settling circuits may need a longer run. RMS includes DC. Phase is relative to a sine at the start of the capture, so an unsynchronized capture does not establish transfer phase. THD uses up to ten harmonics, and noise is residual RMS. The classifier is intended for near-sinusoidal references.
 - A relative tolerance defines the green band. The yellow band extends to 1.5 times that limit. Optional absolute tolerances prevent division near zero. A zero reference has no percentage error.
-- The vision model reads up to three rendered pages plus text. OCR values and numeric answers require review. OpenCV works best on a cropped, high-contrast screen. The optional YOLO and wire path is experimental. It only returns a second proposal on unambiguous, axis-aligned diagrams with distinct two-terminal component types. It borrows names and values from the transcript. The wire path cannot decide arbitrary crossings or polarity.
+- The single-page reader can include neighboring pages. Whole-handout modes are described above. OCR values and numeric answers require review. OpenCV works best on a cropped, high-contrast screen. The optional YOLO and wire path is experimental. It only returns a second proposal on unambiguous, axis-aligned diagrams with distinct two-terminal component types. It borrows names and values from the transcript. The wire path cannot decide arbitrary crossings or polarity.
 - Numeric pre-lab answers and hints are instructor-controlled. Language model explanations can be wrong. The local assistant uses a Python tool dispatcher and lexical page retrieval. The experimental models have not been validated on real laboratory data. This build has no live classroom, CGHD, Neamen or user-study accuracy claims.
 
 See [development and verification](docs/development.md) for the architecture, test commands, API, optional integrations and rebuild steps.

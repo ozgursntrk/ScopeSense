@@ -11,6 +11,7 @@ from threading import Timer
 base = Path.home() / "AppData/Local/ScopeSense"
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "scope.settings")
 os.environ.update(
+    SCOPE_LIVE_STATIC="1",
     OLLAMA_MODELS=str(base / "models"),
     OLLAMA_HOST="127.0.0.1:11439",
     OLLAMA_NO_CLOUD="1",

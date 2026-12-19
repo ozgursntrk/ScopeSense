@@ -29,6 +29,13 @@ class NetCompareTests(SimpleTestCase):
             self.assertEqual(r["edits"], 0, net)
             self.assertTrue(r["count_ok"] and r["values_ok"] and r["connections_ok"])
 
+    def test_model_polarity_is_material(self):
+        bjt = "V1 in 0 0\nQ1 out in 0 QNPN"
+        self.assertEqual(compare(bjt, bjt.replace("QNPN", "Q200"))["edits"], 0)
+        self.assertFalse(compare(bjt, bjt.replace("QNPN", "QPNP"))["values_ok"])
+        mos = "V1 in 0 0\nM1 out in 0 0 MN"
+        self.assertEqual(compare(mos, mos.replace("MN", "MP"))["edits"], 1)
+
     def test_swapped_r_and_c(self):
         r = compare("V1 in 0 0\nC1 in out 100n\nR1 out 0 1k", RC)
         self.assertEqual(r["edits"], 2)

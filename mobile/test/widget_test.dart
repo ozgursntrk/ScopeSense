@@ -8,6 +8,21 @@ void main() {
     expect(find.text("Open workspace"), findsOneWidget);
     expect(find.text("http://127.0.0.1:8471"), findsOneWidget);
   });
+  test('readings distinguish frequencies and absolute limits', () {
+    final field = <String, dynamic>{
+      'label': 'Gain',
+      'metric': 'gain',
+      'tolerance': 5,
+      'absolute': 0.5,
+      'frequency': 12800,
+    };
+    expect(readingLabel(field), 'Gain · 12800 Hz');
+    expect(readingTolerance(field), contains('±0.5 dB'));
+    field.remove('frequency');
+    field.remove('absolute');
+    expect(readingLabel(field), 'Gain');
+    expect(readingTolerance(field), '±5%');
+  });
   test('measurement options preserve the color scales under reversal', () {
     final fields = {
       'pair_vdiv': '2',

@@ -12,6 +12,6 @@ async function validation(){
  <p>Both engines use the same device assumptions and aligned samples. Agreement checks numerical consistency. Hardware measurements are a separate test.</p>
  <div class="table"><table><thead><tr><th>Experiment</th><th>ngspice Vpp</th><th>LTspice Vpp</th><th>RMS / Vpp</th><th>ASC pins</th></tr></thead><tbody>
  ${sims.map(r=>'<tr><td><small>'+esc(r.course)+'</small><br>'+esc(r.title)+'</td><td>'+fmt(r.ng)+'</td><td>'+fmt(r.lt)+'</td><td>'+r.error.toFixed(4)+'%</td><td class="inside">'+esc(r.asc)+'</td></tr>').join('')}</tbody></table></div>`)}
- ${section('Handout import',`<p>All eight EE315 files and four public handouts opened as reviewed examples. Each maps to a selected figure or design. With matching disabled, none of the twelve automatic drafts produced a verified simulation. Inspect each new page and check component values before approval.</p>`)}`;
+ ${section('Handout import',`<p>In a local benchmark, 3 of 16 page drafts matched the reference connections and values and ran in ngspice. A separate trial on five public handouts with Gemini produced 24 proposals. Seven ran with warnings and 17 needed values or probe selections. Check the original diagrams before approval.</p>`)}`;
  window.scrollTo(0,0)
 }

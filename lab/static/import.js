@@ -1,0 +1,161 @@
+let imported, importSource, importToken=0;
+const jobStorage='scope-import-job';
+function clearImportSession(){
+ importToken++;imported=null;importSource=null;sessionStorage.removeItem(jobStorage);
+}
+function writeStatus(message,warning=false){
+ const el=$('importStatus');
+ if(el){el.className='note gap'+(warning?' warn':'');el.textContent=message}
+}
+async function importHandout(file){
+ if(!file)return;
+ const provider=val('batchProvider'),fresh=$('freshImport').checked;
+ const input=$('batchUpload');input.value='';
+ if(provider==='gemini'&&!confirm('Send the entire file, including all pages and diagrams, to Google Gemini? This may use your API quota.'))return;
+ imported=null;importSource=file;sessionStorage.removeItem(jobStorage);
+ const token=++importToken;
+ input.disabled=true;
+ writeStatus('Opening '+file.name+'…');
+ try{
+  const job=await api('studio/import-start',formData(file,{provider,refresh:fresh?'1':'0'}));
+  if(token!==importToken)return;
+  const info={...job,name:file.name,owner:user.name};
+  sessionStorage.setItem(jobStorage,JSON.stringify(info));
+  await followImport(info,token)
+ }catch(e){writeStatus(e.message,true)}
+ finally{input.disabled=false}
+}
+async function followImport(info,token){
+ const start=Date.now();
+ while(token===importToken&&user?.staff&&user.name===info.owner){
+  const job=await api('studio/import-status',{id:info.id});
+  if(token!==importToken||!user?.staff)return;
+  if(job.error){
+   sessionStorage.removeItem(jobStorage);
+   throw Error(job.error)
+  }
+  if(job.result){
+   imported={...job.result,name:info.name,elapsed:job.seconds,cached:info.cached};
+   if($('importStatus'))showImport();
+   else toast('Handout ready. Open New experiment to review it.');
+   return
+  }
+  writeStatus(job.stage+' · '+Math.floor(job.seconds)+' s elapsed. You can return to this import from New experiment.');
+  if(Date.now()-start>600000)throw Error('Still processing. Use Resume to check again.');
+  await new Promise(resolve=>setTimeout(resolve,850))
+ }
+}
+function offerResume(){
+ const info=JSON.parse(sessionStorage.getItem(jobStorage)||'null');
+ if(!info||info.owner!==user?.name||!$('importStatus'))return;
+ const resume=document.createElement('button');
+ resume.className='text';resume.textContent='Resume · '+info.name;
+ resume.onclick=async()=>{
+  if(imported&&imported.name===info.name)return showImport();
+  try{await followImport(info,++importToken)}catch(e){writeStatus(e.message,true)}
+ };
+ $('importStatus').append(resume)
+}
+async function inspectPage(n){
+ if(!importSource)return toast('Select the same document again to preview pages.');
+ const current=imported;
+ const data=await api('studio/preview',formData(importSource,{page:n}));
+ if(current===imported&&$('batchCount'))expandSource(data.preview)
+}
+function pageButton(page){
+ return importSource&&Number.isInteger(page)&&page>0&&page<=Math.max(imported.pages.length,1)
+  ?'<button type="button" class="text small" onclick="inspectPage('+page+')">View p. '+page+'</button>'
+  :esc(page||'—')
+}
+function missingControl(d,i,key,j){
+ const id='miss'+i+'_'+j;
+ const options=d.choices?.[key.slice(1)];
+ if(key.startsWith('@')&&options?.length){
+  return '<label>'+esc(key==='@source'?'Drive source':'Output node')+'<select id="'+id+'"><option value="">Select from the diagram</option>'+options.map(n=>'<option>'+esc(n)+'</option>').join('')+'</select></label>'
+ }
+ return field(key==='@frequency'?'Drive frequency (Hz)':key==='@amplitude'?'Peak amplitude (V)':key,id,d.values?.[key]||'')
+}
+function reviewCard(d,i){
+ const missing=d.missing||[], opts=d.config||{};
+ const title=esc(d.title||d.figure||'Circuit');
+ const status=d.saved?'Saved':missing.length?'Values needed':!d.ok?'Edit wiring':d.check?'Check wiring':'Simulated';
+ const variants=(d.comparisons||[]).map(v=>'<tr><td>'+esc(v.label)+'</td><td>'+fmt(v.dc)+'</td><td>'+fmt(v.vpp)+'</td><td>'+fmt(v.gain)+'</td></tr>').join('');
+ const warnings=(d.warnings||[]).map(String);
+ return section((i+1)+' · '+title,`<div id="review${i}" class="spread">
+ <label class="row"><input type="checkbox" id="pick${i}" ${d.saved||!d.ok?'disabled':!d.check?'checked':''}>Create a draft</label>
+ <span class="pill">${status}</span></div>
+ <small>${esc(d.figure)}${d.page?' · '+pageButton(d.page):''} · ${d.readings.length} readings · ${d.questions.length} graded · ${opts.discussion?.length||0} discussion</small>
+ ${d.ok?tiles(d.simulation,['dc','vpp','gain','phase']):''}
+ <div class="pair"><div class="schematic">${d.svg||'<p>Verify missing values and connections before simulating.</p>'}</div>
+ <div><pre>${esc(d.netlist)}</pre>
+ ${missing.length?`<div class="pair">${missing.map((name,j)=>missingControl(d,i,name,j)).join('')}</div>
+ <button class="small" onclick="resolveCard(${i})">Apply & simulate locally</button>`:''}</div></div>
+ ${!d.saved&&d.input?`<details><summary>Correct wiring and drive</summary>
+ <label>Component rows · use ? for unknown values<textarea id="wiring${i}" rows="8" spellcheck="false">${esc(d.netlist)}</textarea></label>
+ <div class="pair">${field('Drive source','drive'+i,opts.source??'V1')}${field('Output node','output'+i,opts.output??'out')}
+ ${field('Drive frequency (Hz)','freq'+i,opts.frequency??1000)}${field('Peak amplitude (V)','peak'+i,opts.amplitude??1)}</div>
+ <button class="small" onclick="resolveCard(${i},true)">Recheck locally</button></details>`:''}
+ ${variants?`<div class="table"><table><tr><th>Setting</th><th>DC (V)</th><th>Vpp</th><th>Gain (dB)</th></tr>${variants}</table></div>`:''}
+ ${opts.discussion?.length?'<details><summary>Discussion questions</summary>'+list(opts.discussion)+'</details>':''}
+ ${warnings.length?'<div class="note warn">'+list(warnings)+'</div>':''}
+ <button class="text small" onclick="editImported(${i})">Open in editor</button>`)
+}
+function showImport(){
+ const c=imported.circuits,steps=imported.steps||[];
+ const ready=c.filter(d=>d.ok).length;
+ const plan=steps.map(s=>`<tr><td>${pageButton(s.page)}</td><td>${esc(s.title)}</td><td>${s.circuit?'<a href="#review'+Number(s.circuit)+'">Circuit '+Number(s.circuit)+'</a>':'Needs review'}</td></tr>`).join('');
+ $('main').innerHTML=`<button class="text" onclick="home()">← All experiments</button>
+ <h1>Circuits in ${esc(imported.name)}</h1><p id="batchCount">${esc(imported.method)} · ${imported.cached?'Recent result · ':''}${imported.elapsed} s · ${ready} of ${c.length} simulated</p>
+ <p>Compare each connection and drive setting with the original. A simulation can run with incorrect wiring.</p>
+ ${plan?section('Lab steps',`<div class="table"><table><tr><th>Page</th><th>Task</th><th>Review</th></tr>${plan}</table></div>`):''}
+ ${imported.warnings.length?'<div class="note warn">'+list(imported.warnings)+'</div>':''}
+ <div class="gap">${c.map((d,i)=>'<div id="wrap'+i+'">'+reviewCard(d,i)+'</div>').join('')}</div>
+ <div class="actions"><button id="createBatch" onclick="createDrafts()">Create selected drafts</button><button class="alt" onclick="clearImportSession();home()">Close review</button></div>`;
+ window.scrollTo(0,0)
+}
+async function resolveCard(i,recheck=false){
+ const d=imported.circuits[i];
+ const values=recheck?{}:Object.fromEntries(d.missing.map((k,j)=>[k,val('miss'+i+'_'+j).trim()]));
+ if(Object.values(values).some(v=>!v))return toast('Fill in each missing value. Use 1k for 1000 and 10u for 10 micro.');
+ const input=recheck?{...d.input,netlist:val('wiring'+i),config:{...d.config,source:val('drive'+i).trim(),output:val('output'+i).trim(),frequency:val('freq'+i),amplitude:val('peak'+i)}}:d.input;
+ const result=await api('studio/resolve',{input,values,recheck});
+ if(imported?.circuits[i]!==d||!$('wrap'+i))return;
+ imported.circuits[i]=result;
+ $('wrap'+i).innerHTML=reviewCard(result,i);
+ $('batchCount').textContent=imported.method+' · '+imported.circuits.filter(c=>c.ok).length+' of '+imported.circuits.length+' simulated';
+ for(const [name,value] of Object.entries(values)){
+  if(name.startsWith('@'))continue;
+  imported.circuits.forEach((other,n)=>{
+   const j=other.missing?.indexOf(name);
+   if(j>=0&&n!==i&&$('miss'+n+'_'+j))$('miss'+n+'_'+j).placeholder='Previous '+name+' = '+value
+  })
+ }
+ toast(result.ok?'Simulation complete. Review the new settings.':result.missing?.length?'Fill in the missing values.':'Check the wiring and drive settings.')
+}
+function editImported(i){
+ const c=imported.circuits[i];
+ studio({...c,svg:null,source:imported.source,pages:imported.pages,method:imported.method});
+ $('main').insertAdjacentHTML('afterbegin','<button class="text" onclick="showImport()">← Return to handout review</button>');
+ if(c.ok)simulate()
+}
+async function createDrafts(){
+ const submit=$('createBatch');
+ if(submit.disabled)return;
+ const selected=imported.circuits.filter((d,i)=>!d.saved&&d.ok&&$('pick'+i)?.checked);
+ if(!selected.length)return toast('Select at least one simulated circuit.');
+ submit.disabled=true;
+ let made=0,failed=[];
+ for(const d of selected){
+  try{
+   await api('studio/save',{netlist:d.netlist,config:d.config,title:(d.title||d.figure||'Imported circuit').slice(0,120),summary:d.summary,source:imported.source,pages:imported.pages,readings:d.readings,questions:d.questions,published:false});
+   made++;d.saved=true
+  }catch(e){failed.push((d.title||d.figure)+': '+e.message)}
+ }
+ if(!user?.staff||!$('createBatch'))return;
+ showImport();
+ if(imported.circuits.every(d=>d.saved))sessionStorage.removeItem(jobStorage);
+ const notice=document.createElement('div');
+ notice.className=failed.length?'note warn':'note';
+ notice.textContent=made+' draft(s) saved to All experiments. '+failed.join(' • ');
+ $('main').querySelector('h1').after(notice)
+}

@@ -32,6 +32,19 @@ const units = {
 String numText(dynamic n) => n is num ? n.toStringAsPrecision(5) : '—';
 typedef Json = Map<String, dynamic>;
 
+String readingLabel(Json field) {
+  final f = field['frequency'];
+  return f == null ? field['label'] : "${field['label']} · ${numText(f)} Hz";
+}
+
+String readingTolerance(Json field) {
+  final floor = field['absolute'] ?? 0;
+  final relative = "±${field['tolerance']}%";
+  return floor > 0
+      ? "$relative or ±$floor ${units[field['metric']]} (whichever is larger)"
+      : relative;
+}
+
 bool isCircuitFile(String filename) =>
     RegExp(r'\.(asc|cir|net)$', caseSensitive: false).hasMatch(filename);
 
@@ -432,16 +445,16 @@ class _WorkspaceState extends State<Workspace> {
       heading('Recent attempts'),
       for (final v in d['history'].take(15))
         Text(
-          "${d['readings'][v['idx']]['label']} · ${numText(v['value'])} · ${v['status']}",
+          "${readingLabel(d['readings'][v['idx']])} · ${numText(v['value'])} · ${v['status']}",
         ),
     ]),
   ];
   Widget measurement(int i, Json f, Json? m) {
     final key = f['metric'];
     return card([
-      heading(f['label']),
+      heading(readingLabel(f)),
       Text(
-        "Expected ${numText(f['expected'] ?? d['simulation'][key])} ${units[key]}  ·  ±${f['tolerance']}%",
+        "Expected ${numText(f['expected'] ?? d['simulation'][key])} ${units[key]}  ·  ${readingTolerance(f)}",
       ),
       input('v$i', 'Reading (${units[key]})', initial: m?['value']),
       button('Check reading', () async {

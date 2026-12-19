@@ -117,7 +117,7 @@ class AdvancedTests(SimpleTestCase):
             self.assertEqual(assistant.extract(raw)["method"], "Reviewed template")
             with patch("lab.detector.detect", return_value=[]):
                 draft = assistant.extract(raw, 1, True)
-                self.assertEqual(draft["method"], "Automatic draft")
+                self.assertEqual(draft["method"], "Automatic draft (local)")
                 self.assertIn("R1 in out 1k", draft["netlist"])
 
 
@@ -175,7 +175,9 @@ class AdvancedApiTests(APITestCase):
 
     def test_sweep(self):
         url = self.url("ku", "sweep")
-        for bad in (["3k"] * 8, ["0"], ["xyz"]):
+        short = self.client.post(url, {"name": "R1", "values": ["0"]}, format="json")
+        self.assertEqual(short.status_code, 200)
+        for bad in (["3k"] * 8, ["-1"], ["xyz"]):
             self.assertEqual(
                 self.client.post(url, {"name": "R1", "values": bad}, format="json").status_code, 400
             )

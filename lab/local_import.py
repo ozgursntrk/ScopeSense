@@ -1,0 +1,176 @@
+"""Offline handout import. Keep reviewed editions distinct from page inference."""
+
+import re
+from hashlib import sha256
+
+from . import assistant
+from .bjt_layout import from_page
+from .catalog import REPORT, match
+from .handout import MAX_BYTES, MAX_CIRCUITS
+from .spice import MODELS, NUMBER, parse
+
+DAVIS = "ad9568239054f643001367d3958083b0bb23d5bb76949bbc72000cfc907206b1"
+WASHINGTON = "05e67d3afbf52b8c5cad2b9611f525581689f5219318c65f0a2fe64026db57df"
+SWEEP = (50, 100, 200, 400, 800, 1600, 3200, 6400, 12800)
+
+
+def filters():
+    """UC Davis ENG 100 Lab 2. The final variation is specified in prose."""
+    for figure, name, pair in [
+        ("Fig. 1", "RL low-pass", "L1 in out 100m\nR1 out 0 1k"),
+        ("Fig. 2", "RC low-pass", "R1 in out 1k\nC1 out 0 1u"),
+        ("Part C · swapped R and C", "RC high-pass", "C1 in out 1u\nR1 out 0 1k"),
+    ]:
+        yield {
+            "title": f"ENG 100 · {name}",
+            "figure": figure,
+            "page": 2,
+            "summary": "Measure gain in dB and phase in degrees at nine frequencies. The simulated drive is 1 V peak.",
+            "netlist": "V1 in 0 0\n" + pair,
+            "config": {"frequency": 1000, "amplitude": 1},
+            "readings": [
+                {"metric": metric, "frequency": f, "label": metric.title()}
+                for f in SWEEP
+                for metric in ("gain", "phase")
+            ],
+        }
+
+
+def reviewed(raw, digest):
+    if digest == DAVIS:
+        return list(filters())
+    if digest == WASHINGTON:
+        return [
+            {
+                "title": "EE-332 · NPN common-emitter stage",
+                "page": 2,
+                "figure": "Fig. E2.1",
+                "summary": "Sweep the collector resistance and inspect the output swing.",
+                "netlist": "V1 in 0 0\nVDD vcc 0 15\nR1 in b 100k\nR3 vcc w 5k\nR2 w out 330\nQ1 out b 0 QNPN",
+                "config": {"frequency": 60, "amplitude": 3},
+                "uncertainties": [
+                    "R3 is at its 5 kΩ endpoint. QNPN approximates a 2N3904. The 3 V peak, 60 Hz input is a demo setting."
+                ],
+            }
+        ]
+    return [{**c, "figure": c["course"], "uncertainties": [c["notes"]]} for c in match(raw)]
+
+
+def literal_blocks(text):
+    """Only accept contiguous, parser-validated SPICE rows. Never execute directives."""
+    group = []
+    for line in [*text.splitlines(), ""]:
+        fields = line.split()
+        # A sentence like "Choose the feedback capacitor ..." also starts with C.
+        # Check pin count and the final token before attaching a row to a block.
+        if fields and re.fullmatch(r"(?i)[VRCLIDQME]\w+", fields[0]):
+            kind = fields[0][0].upper()
+            size = {"Q": 5, "M": 6, "E": 6}.get(kind, 4)
+            value = fields[-1].replace("µ", "u").replace("μ", "u")
+            if len(fields) == size and (
+                value.upper() in MODELS
+                if kind in "DQM"
+                else value == "?" or re.fullmatch(NUMBER, value, re.I)
+            ):
+                group.append(line.strip())
+                continue
+        if len(group) >= 2:
+            net = "\n".join(group)
+            try:
+                parts = parse(net, allow_missing=True)
+            except ValueError:
+                pass
+            else:
+                if any(k.startswith("V") for k, _, _ in parts):
+                    yield net
+        group = []
+
+
+def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
+    if len(raw) > MAX_BYTES or not raw.startswith(b"%PDF"):
+        raise ValueError("Choose a PDF of 12 MB or less. Use the single-page reader for images.")
+    digest = sha256(raw).hexdigest()
+    if digest == REPORT:
+        raise ValueError("Choose a circuit handout instead of a solution report.")
+    pages = assistant.page_text(raw)
+    found = reviewed(raw, digest) if reviewed_only else []
+    if reviewed_only and not found:
+        raise ValueError("No reviewed edition found. Choose offline extraction or Gemini.")
+    method = "Reviewed edition · offline"
+    warnings = [
+        "Only the listed teaching adaptations are included. Check each circuit and its drive settings."
+    ]
+    if not found:
+        method = "Printed netlists and BJT label layout · offline"
+        warnings = [
+            "Only supported diagrams and literal netlists are listed. Review inferred connections and default settings."
+        ]
+        for number, text in enumerate(pages, 1):
+            for net in literal_blocks(text):
+                found.append(
+                    {
+                        "netlist": net,
+                        "page": number,
+                        "figure": "Printed netlist",
+                        "title": f"Netlist · page {number} · {len(found) + 1}",
+                    }
+                )
+            if item := from_page(raw, number, text):
+                found.append({**item, "page": number, "figure": "BJT label layout"})
+            if len(found) > MAX_CIRCUITS:
+                warnings.append(f"Only the first {MAX_CIRCUITS} circuits are shown.")
+                break
+    if vision:
+        method = "Local vision and printed netlists · no catalog"
+        from .experiment_cases import seq
+        from .handout_reader import PROMPT
+
+        matched = {item["page"] for item in found}
+        candidates = [i for i in range(1, len(pages) + 1) if i not in matched]
+        candidates.sort(
+            key=lambda i: len(
+                re.findall(r"(?i)fig(?:ure)?\.?\s*\d|schematic|\b[RCLQ]\d+\b|[ΩΩ]", pages[i - 1])
+            ),
+            reverse=True,
+        )
+        if len(candidates) > 6:
+            warnings.append(
+                "Vision checks up to six likely pages. Use the single-page reader for other diagrams."
+            )
+        for i, n in enumerate(candidates[:6]):
+            if progress:
+                progress(f"Reading page {n} locally · {i + 1} of {min(6, len(candidates))}")
+            try:
+                data = assistant.local(
+                    PROMPT
+                    + "\nOne page only. Return at most two circuits.\n"
+                    + pages[n - 1][:1400],
+                    [assistant.render_page(raw, n)],
+                    True,
+                )
+                if isinstance(data, dict):
+                    found.extend(
+                        {**c, "page": n}
+                        for c in seq(data.get("circuits"))[:2]
+                        if isinstance(c, dict) and c.get("netlist")
+                    )
+            except ValueError:
+                warnings.append(f"Vision unavailable on page {n}.")
+                break
+        found.sort(key=lambda c: c["page"])
+    if not found:
+        raise ValueError(
+            "No supported circuit found offline. Choose a figure in the local single-page reader or enter its netlist."
+        )
+    from .handout import assemble
+    from .handout_reader import outline
+
+    steps = outline(pages)
+    # A unique same-page match is a navigation aid. Never choose between diagrams.
+    for step in steps:
+        ids = [i for i, c in enumerate(found, 1) if c.get("page") == step["page"]]
+        if len(ids) == 1:
+            step["circuit"] = ids[0]
+    result = assemble({"circuits": found, "steps": steps}, pages, progress, method)
+    result["warnings"].extend(warnings)
+    return result

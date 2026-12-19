@@ -17,6 +17,8 @@ from rest_framework_simplejwt.tokens import AccessToken
 from . import assistant, signals
 from .analytics import latest, stats, weekly
 from .exchange import read_circuit
+from .experiment_cases import run_variants
+from .experiment_cases import target as reading_target
 from .models import Experiment, Measurement, Session
 from .schematic import asc, svg
 from .spice import UNITS, SpiceRunner, bounded, change, compare, deck, expected, quantity
@@ -90,6 +92,7 @@ def summary(lab):
         mini=lab.simulation["wave"][::6],
         count=len(lab.readings),
         published=lab.published,
+        archived=lab.config.get("archived", False),
         frequency=lab.simulation["frequency"],
         updated=lab.updated,
     )
@@ -194,18 +197,29 @@ def detail(req, pk):
 def validate(data, sim):
     """Clean the measurement form and pre-lab questions. Expected values always come from SPICE."""
     fields = []
-    for item in data["readings"]:
+    for i, item in enumerate(data["readings"], 1):
         key = item["metric"]
+        if key not in UNITS:
+            raise ValueError(f"Reading {i} needs a supported measurement.")
+        try:
+            tolerance = bounded(item.get("tolerance", 5), 0.01, 100)
+            absolute = bounded(item.get("absolute", 0), 0, 1e6)
+        except (TypeError, ValueError) as ex:
+            raise ValueError(
+                f"Reading {i} needs a tolerance of 0.01–100% and a nonnegative absolute limit."
+            ) from ex
         field = dict(
             metric=key,
             label=str(item["label"])[:90],
             unit=UNITS[key],
-            tolerance=bounded(item.get("tolerance", 5), 0.01, 100),
-            absolute=bounded(item.get("absolute", 0), 0, 1e6),
+            tolerance=tolerance,
+            absolute=absolute,
         )
         if item.get("frequency") not in (None, ""):
             field["frequency"] = bounded(item["frequency"], 1e-3, 1e9)
-            expected(sim, key, field["frequency"])
+        if item.get("setting"):
+            field["setting"] = int(item["setting"])
+        reading_target(sim, field)
         fields.append(field)
     questions = []
     for q in data.get("questions", []):
@@ -220,7 +234,13 @@ def validate(data, sim):
             item["answer"] = expected(sim, item["metric"], item.get("frequency"))
             item["unit"] = item["unit"] or UNITS[item["metric"]]
         else:
-            item["answer"] = bounded(q["answer"], -1e12, 1e12)
+            try:
+                item["answer"] = bounded(q.get("answer"), -1e12, 1e12)
+            except (TypeError, ValueError) as ex:
+                raise ValueError(
+                    f"Pre-lab question {len(questions) + 1} needs a numeric answer "
+                    "or a simulated metric. Enter one or remove the question."
+                ) from ex
         if not item["text"].strip():
             raise ValueError("Every pre-lab question needs text.")
         questions.append(item)
@@ -231,10 +251,7 @@ def validate(data, sim):
 
 def with_expected(lab):
     """Readings with their simulated target, so clients never recompute it."""
-    return [
-        {**f, "expected": expected(lab.simulation, f["metric"], f.get("frequency"))}
-        for f in lab.readings
-    ]
+    return [{**f, "expected": reading_target(lab.simulation, f)} for f in lab.readings]
 
 
 @api_view(["POST"])
@@ -244,19 +261,56 @@ def studio(req, action):
         raise PermissionDenied()
     d = req.data
     if action == "extract":
-        return Response(assistant.extract(filedata(req), d.get("page"), d.get("automatic") == "1"))
+        return Response(
+            assistant.extract(
+                filedata(req),
+                d.get("page"),
+                d.get("automatic") == "1",
+                use_cloud=d.get("provider") == "gemini",
+            )
+        )
+    if action == "preview":
+        raw = filedata(req)
+        page = int(d.get("page", 1))
+        image = (
+            assistant.render_page(raw, page) if raw.startswith(b"%PDF") else assistant.picture(raw)
+        )
+        return Response({"preview": assistant.encode(image)})
+    if action == "import-start":
+        from .import_jobs import submit
+
+        return Response(
+            submit(req.user.pk, filedata(req), d.get("provider", "local"), d.get("refresh") == "1"),
+            status=202,
+        )
+    if action == "import-status":
+        from .import_jobs import status
+
+        return Response(status(req.user.pk, d.get("id")))
     if action == "import":
         from .handout import import_handout
+        from .local_import import local_handout
 
-        return Response(import_handout(filedata(req)))
+        reader = import_handout if d.get("provider") == "gemini" else local_handout
+        return Response(reader(filedata(req)))
+    if action == "resolve":
+        from .experiment_cases import fill
+        from .handout import review
+
+        item = d["input"]
+        if d.get("recheck") is True:
+            return Response(review(item))
+        net, cfg = fill(item["netlist"], item.get("config", {}), d.get("values", {}))
+        return Response(review({**item, "netlist": net, "config": cfg}))
     if action == "asc":
         return Response(read_circuit(filedata(req), Path(req.FILES["file"].name).suffix.lower()))
     if action == "notes":
-        pages, _ = assistant.document(filedata(req))
+        pages = assistant.page_text(filedata(req))
         return Response({"pages": pages})
     if action == "archive":
         lab = get_object_or_404(allowed(req.user), pk=d["id"])
         lab.published = False
+        lab.config["archived"] = True
         lab.save()
         return Response({"ok": True})
     if action not in ("simulate", "save"):
@@ -264,6 +318,8 @@ def studio(req, action):
     net = d["netlist"][:6000]
     config = d["config"]
     result = SpiceRunner().run(net, config)
+    result["variants"] = run_variants(net, config, config.get("variants", []))
+    config["variants"] = [{"label": v["label"], "values": v["values"]} for v in result["variants"]]
     drawing = svg(net)
     if action == "simulate":
         return Response({"simulation": result, "svg": drawing})
@@ -285,6 +341,7 @@ def studio(req, action):
     lab.simulation = result
     lab.readings = fields
     config["positions"] = d.get("positions") or config.get("positions", {})
+    config.pop("archived", None)
     lab.config = config
     lab.pages = [str(p)[:6000] for p in d.get("pages", [])[:60]]
     lab.source = d.get("source", "")[:60000]
@@ -355,9 +412,10 @@ def act(req, pk, action):
         from .ltspice import simulate
 
         return Response(simulate(d.get("netlist", lab.netlist), lab.config))
-    if action=="tolerances":
+    if action == "tolerances":
         from .tolerances import study
-        return Response(study(lab.netlist,lab.config,d))
+
+        return Response(study(lab.netlist, lab.config, d))
     if action == "sweep":
         from .spice import sweep
 
@@ -401,7 +459,7 @@ def act(req, pk, action):
         field = lab.readings[i]
         k = field["metric"]
         v = quantity(d["value"], UNITS[k])
-        target = expected(ref, k, field.get("frequency"))
+        target = reading_target(ref, field)
         r = compare(v, target, field["tolerance"], field.get("absolute", 0), phase=k == "phase")
         with transaction.atomic():
             Measurement.objects.create(

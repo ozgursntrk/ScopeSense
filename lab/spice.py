@@ -67,7 +67,7 @@ def bounded(v, lo, hi):
     return x
 
 
-def parse(net):
+def parse(net, *, allow_missing=False):
     rows = []
     names = set()
     for line in net.splitlines():
@@ -89,8 +89,12 @@ def parse(net):
             val = val.upper()
             if val not in MODELS or not val.startswith(k):
                 raise ValueError("Use a supported model: " + ", ".join(MODELS))
-        elif scalar(val) <= 0 and k in "RLC":
-            raise ValueError("Passive values must be positive.")
+        elif not (allow_missing and val == "?"):
+            n = scalar(val)
+            if (k == "R" and n < 0) or (k in "LC" and n <= 0):
+                raise ValueError(
+                    "Use nonnegative resistances and positive capacitance and inductance."
+                )
         names.add(name)
         rows.append((name, nodes, val))
     if len(rows) > 45 or not rows or "0" not in {n for _, nodes, _ in rows for n in nodes}:
@@ -111,7 +115,19 @@ def circuit(net, cfg):
         raise ValueError("Choose sine, triangle or square.")
     lines = []
     found = False
+    names = {part[0] for part in rows}
     for name, nodes, val in rows:
+        # Both engines support ideal 0 V sources. Keep pin names for traces,
+        # while retaining the original resistor in the editable schematic.
+        if name.startswith("R") and scalar(val) == 0:
+            if nodes[0] == nodes[1]:
+                continue
+            short = "VZ" + name
+            while short in names:
+                short += "Z"
+            names.add(short)
+            lines.append(" ".join([short, *nodes, "0"]))
+            continue
         if name == src and name.startswith("V"):
             if waveform == "sine":
                 val = f"DC {val} AC 1 SIN({val} {a:.10g} {f:.10g})"
@@ -210,6 +226,8 @@ class SpiceRunner:
                 t, y, vin = np.loadtxt(root / "tran.tsv", ndmin=2).T
                 if (
                     len(t) < 128
+                    or np.max(np.abs(y)) > 1e12
+                    or np.max(np.abs(vin)) > 1e12
                     or (t[-1] - t[0]) * f < 3.9
                     or len(freq) < 90
                     or not all(np.isfinite(v).all() for v in (t, y, vin, freq, re_, im, nodevals))
