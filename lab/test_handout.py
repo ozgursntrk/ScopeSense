@@ -82,6 +82,9 @@ class HandoutImportTests(APITestCase):
         for c in circuits:
             self.assertEqual(len(c["readings"]), 18)
             self.assertEqual([r["frequency"] for r in c["readings"][::2]], SWEEP)
+            self.assertEqual(
+                {(r["metric"], r["absolute"]) for r in c["readings"]}, {("gain", 0.5), ("phase", 3)}
+            )
         rl = circuits[0]
         self.assertEqual([q["metric"] for q in rl["questions"]], ["gain"])
         self.assertNotIn("answer", rl["questions"][0])

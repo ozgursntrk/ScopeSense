@@ -179,11 +179,16 @@ def default():
     return [{"metric": "vpp", "label": "Output swing", "tolerance": 5}]
 
 
+# Near 0 dB or 0° a relative tolerance is far too tight, so these get an absolute floor.
+FLOOR = {"gain": 0.5, "phase": 3}
+
+
 def clean_reading(r):
     reading = {
         "metric": r["metric"],
         "label": text(r.get("label") or r["metric"], 90),
         "tolerance": r.get("tolerance") if number(r.get("tolerance")) else 5,
+        "absolute": number(r.get("absolute")) or FLOOR.get(r["metric"], 0),
     }
     f = number(r.get("frequency"))
     if f and r["metric"] in AT_FREQUENCY:
