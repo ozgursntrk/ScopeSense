@@ -176,6 +176,16 @@ class ImportFlowTests(APITestCase):
         self.client.force_authenticate(User.objects.create(username="student"))
         self.assertEqual(self.post("import-status", {"id": key}).status_code, 403)
 
+    def test_new_and_archived_drafts_are_distinct(self):
+        d = review(BASE)
+        saved = self.post("save", d).data
+        self.assertFalse(saved["archived"])
+        pk = saved["id"]
+        self.assertEqual(self.post("archive", {"id": pk}).status_code, 200)
+        self.assertTrue(self.client.get(f"/api/labs/{pk}/").data["archived"])
+        edited = self.post("save", {**d, "id": pk})
+        self.assertFalse(edited.data["archived"])
+
     def test_save_and_grade_variant_without_trusting_client_targets(self):
         d = review({**BASE, "variants": [{"values": {"R1": 0}}]})
         d["readings"][1]["expected"] = 999

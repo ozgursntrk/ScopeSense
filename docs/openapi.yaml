@@ -75,11 +75,12 @@ paths:
         - in: path
           name: action
           required: true
-          schema: {type: string, enum: [extract, notes, asc, simulate, save, archive]}
+          schema: {type: string, enum: [extract, import, import-start, import-status, preview, resolve, notes, asc, simulate, save, archive]}
       requestBody:
         $ref: '#/components/requestBodies/Action'
       responses:
-        '200': {description: Draft or experiment result}
+        '200': {description: 'Draft, preview, experiment or job status including stage and elapsed seconds'}
+        '202': {description: Import accepted. Poll import-status with the returned id.}
         '400': {description: Invalid draft or missing confirmation}
         '403': {description: Instructor role required}
 components:
@@ -99,6 +100,13 @@ components:
             type: object
             additionalProperties: true
           examples:
+            import-status:
+              value: {id: "job-id-from-import-start"}
+            resolve:
+              value:
+                input: {netlist: "V1 in 0 0\nR1 in out ?\nR2 out 0 1k", config: {source: V1, output: out}}
+                values: {R1: 1k}
+                recheck: false
             measure:
               value: {idx: 0, value: 1690 mV}
             sweep:
@@ -110,7 +118,7 @@ components:
             bode:
               value: {frequency: 1000, gain: -1.46}
             ask:
-              value: {text: Where should I probe?}
+              value: {text: 'Where should I probe?'}
             simulate:
               value:
                 netlist: "V1 in 0 0\nR1 in out 1k\nC1 out 0 100n"
@@ -123,4 +131,6 @@ components:
               file: {type: string, format: binary}
               options: {type: string, description: 'JSON with vdiv, sdiv and optional crop, zero, grounded, divx and divy. For transfer include vdiv2 and input color.'}
               page: {type: integer, minimum: 1, maximum: 50}
+              provider: {type: string, enum: [local, vision, reviewed, gemini], default: local}
+              refresh: {type: string, enum: ['0', '1'], default: '0'}
               automatic: {type: string, enum: ['0', '1']}

@@ -35,14 +35,9 @@ the page, the closest one is scored.
 | `edits` | Netlist Edit Distance (NED): fixes needed before approval |
 | `simulates` | ngspice solves the main draft as returned |
 
-## Still to write
+## Coverage
 
-- `davis-lab2-fig2`: Fig. 2 on page 2.
-- `reed-331-lab2`: the common-emitter amplifier on page 2. Printed values: 82k, 10k, 7.5k, 1k,
-  10 µF, 0.1 µF, VCC = 15 V, 2N3904 (use `QNPN`).
-- `uw-332-exp2`: choose the page and figure first.
-
-The benchmark skips a case until its netlist is filled in.
+The recorded local run covers 16 cases. The Reed amplifier reference is provisional because the original PDF was unavailable. Its pending_review flag excludes it from the scores. Washington experiment 2 uses the documented rheostat approximation. See the [whole-document trials](../handout-trials.md) for a separate evaluation.
 
 ## Running it
 

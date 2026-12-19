@@ -92,6 +92,7 @@ def summary(lab):
         mini=lab.simulation["wave"][::6],
         count=len(lab.readings),
         published=lab.published,
+        archived=lab.config.get("archived", False),
         frequency=lab.simulation["frequency"],
         updated=lab.updated,
     )
@@ -309,6 +310,7 @@ def studio(req, action):
     if action == "archive":
         lab = get_object_or_404(allowed(req.user), pk=d["id"])
         lab.published = False
+        lab.config["archived"] = True
         lab.save()
         return Response({"ok": True})
     if action not in ("simulate", "save"):
@@ -339,6 +341,7 @@ def studio(req, action):
     lab.simulation = result
     lab.readings = fields
     config["positions"] = d.get("positions") or config.get("positions", {})
+    config.pop("archived", None)
     lab.config = config
     lab.pages = [str(p)[:6000] for p in d.get("pages", [])[:60]]
     lab.source = d.get("source", "")[:60000]
