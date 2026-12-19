@@ -7,7 +7,7 @@ from . import assistant
 from .bjt_layout import from_page
 from .catalog import REPORT, match
 from .handout import MAX_BYTES, MAX_CIRCUITS
-from .spice import parse
+from .spice import MODELS, NUMBER, parse
 
 DAVIS = "ad9568239054f643001367d3958083b0bb23d5bb76949bbc72000cfc907206b1"
 WASHINGTON = "05e67d3afbf52b8c5cad2b9611f525581689f5219318c65f0a2fe64026db57df"
@@ -60,9 +60,20 @@ def literal_blocks(text):
     """Only accept contiguous, parser-validated SPICE rows. Never execute directives."""
     group = []
     for line in [*text.splitlines(), ""]:
-        if re.fullmatch(r"(?i)[VRCLIDQME]\w+\s+\w+\s+\w+\s+\S+.*", line.strip()):
-            group.append(line.strip())
-            continue
+        fields = line.split()
+        # A sentence like "Choose the feedback capacitor ..." also starts with C.
+        # Check pin count and the final token before attaching a row to a block.
+        if fields and re.fullmatch(r"(?i)[VRCLIDQME]\w+", fields[0]):
+            kind = fields[0][0].upper()
+            size = {"Q": 5, "M": 6, "E": 6}.get(kind, 4)
+            value = fields[-1].replace("µ", "u").replace("μ", "u")
+            if len(fields) == size and (
+                value.upper() in MODELS
+                if kind in "DQM"
+                else value == "?" or re.fullmatch(NUMBER, value, re.I)
+            ):
+                group.append(line.strip())
+                continue
         if len(group) >= 2:
             net = "\n".join(group)
             try:
@@ -152,7 +163,14 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
             "No supported circuit found offline. Choose a figure in the local single-page reader or enter its netlist."
         )
     from .handout import assemble
+    from .handout_reader import outline
 
-    result = assemble({"circuits": found}, pages, progress, method)
+    steps = outline(pages)
+    # A unique same-page match is a navigation aid. Never choose between diagrams.
+    for step in steps:
+        ids = [i for i, c in enumerate(found, 1) if c.get("page") == step["page"]]
+        if len(ids) == 1:
+            step["circuit"] = ids[0]
+    result = assemble({"circuits": found, "steps": steps}, pages, progress, method)
     result["warnings"].extend(warnings)
     return result

@@ -59,6 +59,11 @@ class LayoutTests(SimpleTestCase):
         self.assertIsNone(infer(divider() + [("22kΩ", 52, 162, 68)]))
         self.assertIsNone(infer(divider() + [("4.7uF", 111, 116, 133)]))
 
+    def test_sentences_around_a_netlist_do_not_hide_it(self):
+        net = "Vin a 0 0\nR1 a mid 0\nL1 mid out 4.7m\nC2 out 0 ?"
+        text = "Choose the feedback capacitor C2.\n" + net + "\nRecord the output values"
+        self.assertEqual(list(literal_blocks(text)), [net])
+
     def test_netlist_blocks_stay_separate(self):
         text = "V1 in 0 0\nR1 in out 100\nC1 out 0 1u\n.end\nV2 x 0 1\nR2 x 0 10"
         nets = list(literal_blocks(text))
