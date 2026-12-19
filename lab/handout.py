@@ -96,16 +96,17 @@ def number(value):
     return x if math.isfinite(x) and x > 0 else None
 
 
-def draft(item, prompt, images, files):
+def draft(item, prompt, images, files, *, repair=True):
     """Clean one proposed circuit, repair it once if SPICE rejects it, then simulate it."""
     notes = []
-    item = assistant.self_check(
-        prompt + f"\n\nOnly return the entry for {text(item.get('figure'), 80)!r}.",
-        images,
-        item,
-        notes,
-        files,
-    )
+    if repair:
+        item = assistant.self_check(
+            prompt + f"\n\nOnly return the entry for {text(item.get('figure'), 80)!r}.",
+            images,
+            item,
+            notes,
+            files,
+        )
     if isinstance(item.get("circuits"), list) and item["circuits"]:
         # A repair answer may come back wrapped like the first reply.
         item = item["circuits"][0] if isinstance(item["circuits"][0], dict) else {}
@@ -169,6 +170,9 @@ def draft(item, prompt, images, files):
             result["questions"].append(question)
         else:
             dropped += 1
+    if len(result["questions"]) > 25:
+        result["questions"] = result["questions"][:25]
+        notes.append("Kept the first 25 questions.")
     if dropped:
         notes.append(f"{dropped} question(s) without a printed or simulated answer were skipped.")
     notes.extend(text(u, 300) for u in (item.get("uncertainties") or [])[:6])
@@ -187,8 +191,8 @@ def clean_reading(r):
     reading = {
         "metric": r["metric"],
         "label": text(r.get("label") or r["metric"], 90),
-        "tolerance": r.get("tolerance") if number(r.get("tolerance")) else 5,
-        "absolute": number(r.get("absolute")) or FLOOR.get(r["metric"], 0),
+        "tolerance": min(100, max(0.01, number(r.get("tolerance")) or 5)),
+        "absolute": min(1e6, number(r.get("absolute")) or FLOOR.get(r["metric"], 0)),
     }
     f = number(r.get("frequency"))
     if f and r["metric"] in AT_FREQUENCY:
@@ -214,6 +218,8 @@ def clean_question(q, sim):
         return item
     try:
         item["answer"] = float(q["answer"])
+        if not -1e12 <= item["answer"] <= 1e12:
+            return None
     except (KeyError, TypeError, ValueError):
         return None
     return item

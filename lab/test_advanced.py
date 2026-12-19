@@ -117,7 +117,7 @@ class AdvancedTests(SimpleTestCase):
             self.assertEqual(assistant.extract(raw)["method"], "Reviewed template")
             with patch("lab.detector.detect", return_value=[]):
                 draft = assistant.extract(raw, 1, True)
-                self.assertEqual(draft["method"], "Automatic draft")
+                self.assertEqual(draft["method"], "Automatic draft (local)")
                 self.assertIn("R1 in out 1k", draft["netlist"])
 
 

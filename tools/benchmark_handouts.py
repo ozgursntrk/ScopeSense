@@ -41,6 +41,7 @@ COLUMNS = [
     "figure",
     "mode",
     "model",
+    "method",
     "seconds",
     "parts_expected",
     "parts_found",
@@ -136,10 +137,15 @@ def run_case(case, raw, mode):
     }
     start = time.time()
     try:
-        draft = extract(raw, case["page"], True)
+        draft = extract(raw, case["page"], True, use_cloud=mode != "local")
     except ValueError as ex:
         draft = {"netlist": "", "warnings": [str(ex)]}
     row["seconds"] = round(time.time() - start, 1)
+    row["method"] = draft.get("method", "")
+    if "BJT label" in row["method"]:
+        row["model"] = "PDF label layout"
+    elif "Used explicit component rows from this page." in draft.get("warnings", []):
+        row["method"] = "Literal component list"
     scores = [compare(net, case["netlist"]) for net in candidates(draft)]
     best = min(scores, key=lambda s: s["edits"])
     row.update({k: best[k] for k in COLUMNS if k in best})
@@ -156,14 +162,14 @@ def run_case(case, raw, mode):
 
 def summary(rows):
     lines = [
-        "| Mode | Pages | Correct connections | Correct values | Simulates | Median NED | Mean time |",
+        "| Mode | Cases | Correct connections | Correct values | Simulates | Median NED | Mean time |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for mode in dict.fromkeys(r["mode"] for r in rows):
         rs = [r for r in rows if r["mode"] == mode]
         n = len(rs)
         lines.append(
-            f"| {mode} ({rs[0]['model']}) | {n} "
+            f"| {mode} | {n} "
             f"| {sum(r['connections_ok'] for r in rs)}/{n} "
             f"| {sum(r['values_ok'] for r in rs)}/{n} "
             f"| {sum(r['simulates'] for r in rs)}/{n} "
@@ -193,10 +199,17 @@ def benchmark(modes, archive=None, folder=None, only=None, out=ROOT / "docs/hand
 
 def run_all(cases, modes, catalog, rows):
     for case in cases:
+        if case.get("pending_review"):
+            print(f"skip {case['id']}: reference pending review.")
+            continue
         if not case.get("netlist"):
             print(f"skip {case['id']}: no reference netlist yet. {case.get('todo', '')}")
             continue
-        raw = pdf_bytes(case, catalog)
+        try:
+            raw = pdf_bytes(case, catalog)
+        except OSError as ex:
+            print(f"skip {case['id']}: PDF unavailable ({type(ex).__name__}).")
+            continue
         if raw is None:
             print(f"skip {case['id']}: PDF not found. Pass --archive and --folder.")
             continue
@@ -223,7 +236,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--modes", nargs="+", choices=list(MODES), default=["flash"])
+    parser.add_argument("--modes", nargs="+", choices=list(MODES), default=["local"])
     parser.add_argument("--archive", type=Path, help="EE315 archive zip, as in verify_handouts")
     parser.add_argument(
         "--folder", type=Path, help="folder with mit002.pdf, mit101.pdf, colorado.pdf, kansas.pdf"

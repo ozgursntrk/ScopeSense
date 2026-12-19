@@ -127,7 +127,7 @@ def report(lab, s):
         unit = " " + UNITS[key]
         rows.append(
             [
-                p(f["label"], 9),
+                p(f["label"] + (f" at {f['frequency']:g} Hz" if f.get("frequency") else ""), 9),
                 f"{expected(lab.simulation, key, f.get('frequency')):.5g}" + unit,
                 f"{v['value']:.5g}" + unit if v else "—",
                 f"{v['error']:.2f}%" if v and v["error"] is not None else "—",

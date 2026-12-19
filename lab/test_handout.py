@@ -68,7 +68,7 @@ class HandoutImportTests(APITestCase):
 
     def upload(self):
         pdf = SimpleUploadedFile("lab2.pdf", (EX / "RC-handout.pdf").read_bytes())
-        return self.client.post("/api/studio/import/", {"file": pdf})
+        return self.client.post("/api/studio/import/", {"file": pdf, "provider": "gemini"})
 
     @patch.dict(os.environ, GEMINI)
     @patch("lab.assistant.cloud", return_value=DAVIS)

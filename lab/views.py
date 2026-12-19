@@ -194,14 +194,23 @@ def detail(req, pk):
 def validate(data, sim):
     """Clean the measurement form and pre-lab questions. Expected values always come from SPICE."""
     fields = []
-    for item in data["readings"]:
+    for i, item in enumerate(data["readings"], 1):
         key = item["metric"]
+        if key not in UNITS:
+            raise ValueError(f"Reading {i} needs a supported measurement.")
+        try:
+            tolerance = bounded(item.get("tolerance", 5), 0.01, 100)
+            absolute = bounded(item.get("absolute", 0), 0, 1e6)
+        except (TypeError, ValueError) as ex:
+            raise ValueError(
+                f"Reading {i} needs a tolerance of 0.01–100% and a nonnegative absolute limit."
+            ) from ex
         field = dict(
             metric=key,
             label=str(item["label"])[:90],
             unit=UNITS[key],
-            tolerance=bounded(item.get("tolerance", 5), 0.01, 100),
-            absolute=bounded(item.get("absolute", 0), 0, 1e6),
+            tolerance=tolerance,
+            absolute=absolute,
         )
         if item.get("frequency") not in (None, ""):
             field["frequency"] = bounded(item["frequency"], 1e-3, 1e9)
@@ -220,7 +229,13 @@ def validate(data, sim):
             item["answer"] = expected(sim, item["metric"], item.get("frequency"))
             item["unit"] = item["unit"] or UNITS[item["metric"]]
         else:
-            item["answer"] = bounded(q["answer"], -1e12, 1e12)
+            try:
+                item["answer"] = bounded(q.get("answer"), -1e12, 1e12)
+            except (TypeError, ValueError) as ex:
+                raise ValueError(
+                    f"Pre-lab question {len(questions) + 1} needs a numeric answer "
+                    "or a simulated metric. Enter one or remove the question."
+                ) from ex
         if not item["text"].strip():
             raise ValueError("Every pre-lab question needs text.")
         questions.append(item)
@@ -244,11 +259,20 @@ def studio(req, action):
         raise PermissionDenied()
     d = req.data
     if action == "extract":
-        return Response(assistant.extract(filedata(req), d.get("page"), d.get("automatic") == "1"))
+        return Response(
+            assistant.extract(
+                filedata(req),
+                d.get("page"),
+                d.get("automatic") == "1",
+                use_cloud=d.get("provider") == "gemini",
+            )
+        )
     if action == "import":
         from .handout import import_handout
+        from .local_import import local_handout
 
-        return Response(import_handout(filedata(req)))
+        reader = import_handout if d.get("provider") == "gemini" else local_handout
+        return Response(reader(filedata(req)))
     if action == "asc":
         return Response(read_circuit(filedata(req), Path(req.FILES["file"].name).suffix.lower()))
     if action == "notes":
@@ -355,9 +379,10 @@ def act(req, pk, action):
         from .ltspice import simulate
 
         return Response(simulate(d.get("netlist", lab.netlist), lab.config))
-    if action=="tolerances":
+    if action == "tolerances":
         from .tolerances import study
-        return Response(study(lab.netlist,lab.config,d))
+
+        return Response(study(lab.netlist, lab.config, d))
     if action == "sweep":
         from .spice import sweep
 
