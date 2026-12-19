@@ -1,0 +1,59 @@
+[
+  {
+    "id": "example-rc",
+    "difficulty": 1,
+    "title": "RC low-pass (repository example)",
+    "source": {"file": "examples/RC-handout.pdf", "page": 1},
+    "figure": "Fig. 1",
+    "netlist": "V1 in 0 0\nR1 in out 1k\nC1 out 0 100n",
+    "checked_by": "Repository example, matches examples/RC.net"
+  },
+  {
+    "id": "davis-lab2-fig1",
+    "difficulty": 1,
+    "title": "UC Davis ENG 100 Lab 2, RL low-pass",
+    "source": {"url": "https://www.ece.ucdavis.edu/~hurst/E100/labs/lab2.pdf", "page": 2},
+    "figure": "Fig. 1",
+    "netlist": "V1 in 0 0\nL1 in out 100m\nR1 out 0 1k",
+    "checked_by": "Özgür Şentürk, Gemini run on 19 Dec 2026. Confirm against the PDF before the final report."
+  },
+  {
+    "id": "davis-lab2-fig2",
+    "difficulty": 1,
+    "title": "UC Davis ENG 100 Lab 2, RC low-pass",
+    "source": {"url": "https://www.ece.ucdavis.edu/~hurst/E100/labs/lab2.pdf", "page": 2},
+    "figure": "Fig. 2",
+    "netlist": "",
+    "todo": "Write the Fig. 2 netlist from the PDF (node 0 is ground, input in, output out)."
+  },
+  {"id": "ee315-01", "difficulty": 2, "title": "EE315 Exp. 1 diode transfer curve", "source": {"catalog": "ee1"}},
+  {"id": "ee315-02", "difficulty": 2, "title": "EE315 Exp. 2 bridge rectifier", "source": {"catalog": "ee2"}},
+  {"id": "ee315-03", "difficulty": 3, "title": "EE315 Exp. 3 BJT bias", "source": {"catalog": "ee3"}},
+  {"id": "ee315-04", "difficulty": 4, "title": "EE315 Exp. 4 common emitter", "source": {"catalog": "ee4"}},
+  {"id": "ee315-05", "difficulty": 3, "title": "EE315 Exp. 5 NMOS inverter", "source": {"catalog": "ee5"}},
+  {"id": "ee315-06", "difficulty": 4, "title": "EE315 Exp. 6 bypassed amplifier", "source": {"catalog": "ee6"}},
+  {"id": "ee315-07", "difficulty": 5, "title": "EE315 Exp. 7 differential pair", "source": {"catalog": "ee7"}},
+  {"id": "ee315-08", "difficulty": 5, "title": "EE315 Exp. 8 op-amp integrator", "source": {"catalog": "ee8"}},
+  {"id": "mit-6002-lab2", "difficulty": 3, "title": "MIT 6.002 Lab 2 MOSFET switch", "source": {"catalog": "mit2"}},
+  {"id": "mit-6101-lab5", "difficulty": 5, "title": "MIT 6.101 Lab 5 long-tailed pair", "source": {"catalog": "mit5"}},
+  {"id": "cu-3330-04", "difficulty": 5, "title": "CU Boulder PHYS 3330 op-amp", "source": {"catalog": "cu"}},
+  {"id": "ku-212-06", "difficulty": 5, "title": "Kansas EECS 212 active filter", "source": {"catalog": "ku"}},
+  {
+    "id": "reed-331-lab2",
+    "difficulty": 4,
+    "title": "Reed Physics 331 Lab II, common emitter",
+    "source": {"url": "https://www.reed.edu/physics/courses/Physics331.f08/pdf/Lab2_exercises.pdf", "page": 2},
+    "figure": "Common-emitter amplifier",
+    "netlist": "",
+    "todo": "Write the netlist from the figure. Values in the handout: 82k, 10k, 7.5k, 1k, 10 µF, 0.1 µF, VCC = 15 V, 2N3904 (use QNPN)."
+  },
+  {
+    "id": "uw-332-exp2",
+    "difficulty": 5,
+    "title": "UW EE-332 Experiment 2, multistage BJT",
+    "source": {"url": "https://people.ece.uw.edu/darling/eefacrbd/EE332LE2rev4.pdf", "page": 1},
+    "figure": "",
+    "netlist": "",
+    "todo": "Choose the page with the main schematic, set page and figure, then write the netlist."
+  }
+]

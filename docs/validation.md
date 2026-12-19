@@ -47,6 +47,12 @@ The Q200 and Q300 models specify generic forward beta, capacitance and transit t
 
 The similarity test used derivatives of known pages. A 256-bit descriptor stores low-frequency layout information. Two editions can have similar layouts and different resistor values. A suggestion displays a warning, requires manual review and does not run automatically. Automatic-only mode bypasses both lookup paths. The results provide no estimate of general schematic understanding or the chance of recognizing an unfamiliar device.
 
+### Automatic reading benchmark
+
+The automatic-only result above comes from visual checks. A scored benchmark now compares each draft with a [reference netlist](handout_reference/README.md). [tools/benchmark_handouts.py](../tools/benchmark_handouts.py) reads 14 pages, from a single RC filter to op-amp and multi-transistor stages. Each page is read three ways: the local 4B model, Gemini Flash and Gemini Pro. The score is the Netlist Edit Distance, the number of missing parts, extra parts, wrong values and wrong connections an instructor must fix. Per-page results go to [handout_benchmark.csv](handout_benchmark.csv).
+
+Results will be added here after the benchmark run.
+
 ## 3. Instrument photographs
 
 [Reference values](photo_reference.csv) and [per-frame results](photos.csv) use SI units. A blank reference means that the label was ambiguous or absent. The 21 school images include both GW Instek and ATTEN instruments. Four Rigol images were used during development. Two more photos from Hameg and Keysight were added after the initial tuning. Their failures informed the final rejection rule, so there is no independent test-set accuracy claim.
