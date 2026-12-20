@@ -49,6 +49,33 @@ def warp(img, p):
     return cv2.warpPerspective(img, mat, (w, h))
 
 
+def perspective_strength(corners):
+    """Return a 0-1 keystone/tilt indicator from an ordered screen quadrilateral."""
+    p = np.asarray(corners, dtype=np.float64).reshape(4, 2)
+    if not np.isfinite(p).all():
+        return 0.0
+    top = np.linalg.norm(p[1] - p[0])
+    bottom = np.linalg.norm(p[2] - p[3])
+    left = np.linalg.norm(p[0] - p[3])
+    right = np.linalg.norm(p[1] - p[2])
+    ratios = [top / max(bottom, 1e-9), bottom / max(top, 1e-9), left / max(right, 1e-9), right / max(left, 1e-9)]
+    warp = max(float(np.log(max(r, 1e-9))) for r in ratios)
+    # Angle deviation from a rectangle: a strongly tilted phone photo is not 90 degrees.
+    angles = []
+    for i in range(4):
+        a = p[(i - 1) % 4] - p[i]
+        b = p[(i + 1) % 4] - p[i]
+        denom = max(np.linalg.norm(a) * np.linalg.norm(b), 1e-9)
+        angles.append(abs(float(np.degrees(np.arccos(np.clip(np.dot(a, b) / denom, -1, 1)))) - 90))
+    return round(float(min(1.0, max(warp * 2.2, max(angles) / 35.0))), 3)
+
+
+def _contour_quads(contour):
+    hull = cv2.convexHull(contour)
+    poly = cv2.approxPolyDP(hull, 0.035 * cv2.arcLength(hull, True), True)
+    return [poly.reshape(4, 2)] if len(poly) == 4 else []
+
+
 def _detect_grid_box(panel):
     """Trim bright outer status/menu strips on unfamiliar scope brands while keeping pure grids intact."""
     h, w = panel.shape[:2]
@@ -92,6 +119,25 @@ def locate(raw):
     gray = cv2.cvtColor(sm, cv2.COLOR_RGB2GRAY)
     hsv = cv2.cvtColor(sm, cv2.COLOR_RGB2HSV)
     height, width = gray.shape
+    # A frameless screenshot/PNG is already a pure grid: skipping contour search avoids
+    # mistaking the waveform gap for a trapezoidal screen panel.
+    dark = gray < 85
+    edge = max(4, min(height, width) // 20)
+    border_dark = float(
+        np.mean(
+            np.concatenate(
+                [
+                    dark[:edge, :].ravel(),
+                    dark[-edge:, :].ravel(),
+                    dark[:, :edge].ravel(),
+                    dark[:, -edge:].ravel(),
+                ]
+            )
+        )
+    )
+    if border_dark > 0.85:
+        rect = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
+        return Screen(img, img, rect, "grid", (0, 0, 1, 1), (10, 8))
     hh, ss, v = cv2.split(hsv)
     cool = (hh > 63) & (hh < 145) & (ss > 65)
     best = 0
@@ -117,37 +163,34 @@ def locate(raw):
             area = cv2.contourArea(contour)
             if not 0.048 < area / (width * height) < 0.88:
                 continue
-            hull = cv2.convexHull(contour)
-            poly = cv2.approxPolyDP(hull, 0.035 * cv2.arcLength(hull, True), True)
-            if len(poly) != 4:
-                continue
-            p = order(poly)
-            if len(np.unique(p, axis=0)) != 4 or not cv2.isContourConvex(p):
-                continue
-            lens = np.linalg.norm(p - np.roll(p, 1, axis=0), axis=1)
-            ratio = (lens[1] + lens[3]) / (lens[0] + lens[2])
-            if not 1.03 < ratio < 2.48 or min(lens) < 50 or area < 0.68 * cv2.contourArea(p):
-                continue
-            sample = cv2.warpPerspective(
-                hsv,
-                cv2.getPerspectiveTransform(p, np.float32([[0, 0], [149, 0], [149, 99], [0, 99]])),
-                (150, 100),
-            )
-            hue, sat, light = cv2.split(sample)
-            background = np.mean((light < 125) | ((hue > 65) & (hue < 143) & (sat > 65)))
-            signal = (hue > 14) & (hue < 110) & (sat > 60) & (light > 120)
-            spread = signal[12:90, 10:120].any(0).mean()
-            if background < 0.72 or spread < 0.08:
-                continue
-            score = (
-                min(lens[1] / lens[3], lens[3] / lens[1], lens[2] / lens[0], lens[0] / lens[2])
-                ** 0.55
-                * area**0.5
-                * (background + 0.7 * spread)
-                * min(area / cv2.contourArea(p), 1)
-            )
-            if score > best:
-                best, rect = score, p / scale
+            for raw_quad in _contour_quads(contour):
+                p = order(raw_quad)
+                if len(np.unique(p, axis=0)) != 4 or not cv2.isContourConvex(p):
+                    continue
+                lens = np.linalg.norm(p - np.roll(p, 1, axis=0), axis=1)
+                ratio = (lens[1] + lens[3]) / (lens[0] + lens[2])
+                if not 1.03 < ratio < 2.48 or min(lens) < 50 or area < 0.68 * cv2.contourArea(p):
+                    continue
+                sample = cv2.warpPerspective(
+                    hsv,
+                    cv2.getPerspectiveTransform(p, np.float32([[0, 0], [149, 0], [149, 99], [0, 99]])),
+                    (150, 100),
+                )
+                hue, sat, light = cv2.split(sample)
+                background = np.mean((light < 125) | ((hue > 65) & (hue < 143) & (sat > 65)))
+                signal = (hue > 14) & (hue < 110) & (sat > 60) & (light > 120)
+                spread = signal[12:90, 10:120].any(0).mean()
+                if background < 0.72 or spread < 0.08:
+                    continue
+                score = (
+                    min(lens[1] / lens[3], lens[3] / lens[1], lens[2] / lens[0], lens[0] / lens[2])
+                    ** 0.55
+                    * area**0.5
+                    * (background + 0.7 * spread)
+                    * min(area / cv2.contourArea(p), 1)
+                )
+                if score > best:
+                    best, rect = score, p / scale
     if rect is None:
         rect = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
         return Screen(img, img, rect, "grid", (0, 0, 1, 1), (10, 8))

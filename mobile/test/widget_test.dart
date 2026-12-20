@@ -1,3 +1,5 @@
+import 'dart:ui' show Size;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scopesense/main.dart';
 
@@ -89,5 +91,123 @@ void main() {
     expect(modeLabel(releasedExam), 'Exam · Released');
     expect(isExamLocked(practice), false);
     expect(modeLabel(practice), 'Practice');
+  });
+  test('two-channel options support four colours and reject duplicates', () {
+    final fields = {
+      'pair_vdiv': '1',
+      'pair_vdiv2': '2',
+      'sdiv': '0.0005',
+      'dx': '10',
+      'dy': '8',
+    };
+    final pair = pairOptions(
+      fields,
+      false,
+      input: 'green',
+      output: 'magenta',
+    );
+    expect(pair['input'], 'green');
+    expect(pair['output'], 'magenta');
+    expect(pair['vdiv'], 1.0);
+    expect(pair['vdiv2'], 2.0);
+    expect(
+      () => pairOptions(fields, false, input: 'cyan', output: 'cyan'),
+      throwsFormatException,
+    );
+    expect(
+      () => pairOptions(fields, false, input: 'blue', output: 'cyan'),
+      throwsFormatException,
+    );
+    final legacy = pairOptions(fields, true);
+    expect(legacy['input'], 'cyan');
+    expect(legacy['output'], 'yellow');
+  });
+  test('exam policy summary covers zero-leak and lock rules', () {
+    final exam = <String, dynamic>{
+      'mode': 'exam',
+      'policy': {
+        'results_released': false,
+        'hide_expected': true,
+        'ai_mode': 'hints_only',
+        'max_hints': 1,
+        'max_attempts': 2,
+        'allow_photo_metrics': false,
+        'allow_exploration': false,
+      },
+    };
+    final lines = examPolicySummary(exam, submitted: true).join(' ');
+    expect(lines, contains('hidden until results are released'));
+    expect(lines, contains('Conceptual hints only'));
+    expect(lines, contains('Attempt limit: 2'));
+    expect(lines, contains('capture-only'));
+    expect(lines, contains('Simulator exploration tools are disabled'));
+    expect(lines, contains('Submitted'));
+    final practice = <String, dynamic>{
+      'mode': 'practice',
+      'policy': {'results_released': true},
+    };
+    expect(examPolicySummary(practice), isEmpty);
+    final released = <String, dynamic>{
+      'mode': 'exam',
+      'policy': {'results_released': true, 'hide_expected': true},
+    };
+    expect(examPolicySummary(released), isEmpty);
+  });
+  test('assignment totals aggregate section progress', () {
+    final a = <String, dynamic>{
+      'sections': [
+        {'id': 1, 'done': 4, 'count': 4},
+        {'id': 2, 'done': 1, 'count': 3},
+        {'id': 3, 'done': 0, 'count': 2},
+      ],
+    };
+    expect(assignmentTotals(a), {
+      'done': 5,
+      'count': 9,
+      'done_sections': 1,
+      'section_count': 3,
+    });
+  });
+  test('EE operating region and metric notes', () {
+    expect(
+      eeDeviceSummary({
+        'name': 'Q1',
+        'model': 'QNPN',
+        'region': 'Active',
+        'vbe': 0.65,
+        'vce': 4.2,
+      }),
+      contains('Q1 (QNPN) · Active'),
+    );
+    expect(
+      eeDeviceSummary({
+        'name': 'M1',
+        'model': 'MN',
+        'region': 'Saturation',
+        'vgs': 3.0,
+        'vds': 5.0,
+      }),
+      contains('Vgs 3.0000 V · Vds 5.0000 V'),
+    );
+    expect(metricNote('gain', {'gain': -80, 'vpp': 1.2}), contains('DC cutoff'));
+    expect(metricNote('gain', {'gain': -80, 'vpp': 0.1}), isEmpty);
+  });
+  test('lab procedure steps and circuit defaults', () {
+    expect(stepText({'page': 3, 'title': 'Build the filter'}), 'p. 3 · Build the filter');
+    expect(stepText('Measure Vpp'), 'Measure Vpp');
+    expect(
+      circuitDefaults('V1 in 0 0\nR1 in out 1k\nR2 out 0 10k'),
+      ['R1', '1k'],
+    );
+    expect(circuitDefaults('V1 in 0 0\nR1 in out 2.2k'), ['R1', '2.2k']);
+  });
+  testWidgets('narrow phone login has no layout overflow', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const ScopeSense());
+    expect(tester.takeException(), isNull);
+    expect(find.text('Student workspace'), findsOneWidget);
   });
 }
