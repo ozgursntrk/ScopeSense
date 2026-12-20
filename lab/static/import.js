@@ -9,15 +9,17 @@ function writeStatus(message,warning=false){
 }
 async function importHandout(file){
  if(!file)return;
- const provider=val('batchProvider'),fresh=$('freshImport').checked;
+ const rawProvider=val('batchProvider'),fresh=$('freshImport').checked;
+ const [provider,quality='accurate']=rawProvider.split(':');
  const input=$('batchUpload');input.value='';
- if(provider==='gemini'&&!confirm('Send the entire file, including all pages and diagrams, to Google Gemini? This may use your API quota.'))return;
+ if(provider==='gemini'&&!confirm('Send the entire file, including all pages and diagrams, to Google Gemini? Large PDFs are split into sections for higher accuracy and may use your API quota.'))return;
+ if(provider==='openai_compat'&&!confirm('Send the rendered handout pages to the configured external OpenAI-compatible vision API?'))return;
  imported=null;importSource=file;sessionStorage.removeItem(jobStorage);
  const token=++importToken;
  input.disabled=true;
  writeStatus('Opening '+file.name+'…');
  try{
-  const job=await api('studio/import-start',formData(file,{provider,refresh:fresh?'1':'0'}));
+  const job=await api('studio/import-start',formData(file,{provider,quality,refresh:fresh?'1':'0'}));
   if(token!==importToken)return;
   const info={...job,name:file.name,owner:user.name};
   sessionStorage.setItem(jobStorage,JSON.stringify(info));
@@ -35,7 +37,7 @@ async function followImport(info,token){
    throw Error(job.error)
   }
   if(job.result){
-   imported={...job.result,name:info.name,elapsed:job.seconds,cached:info.cached};
+   imported={...job.result,name:info.name,elapsed:job.seconds,cached:info.cached,importKey:info.id||('imp-'+Date.now()),labTitle:(info.name||'Imported lab').replace(/\.pdf$/i,'').slice(0,120)};
    if($('importStatus'))showImport();
    else toast('Handout ready. Open New experiment to review it.');
    return
@@ -78,18 +80,22 @@ function missingControl(d,i,key,j){
 function reviewCard(d,i){
  const missing=d.missing||[], opts=d.config||{};
  const title=esc(d.title||d.figure||'Circuit');
- const status=d.saved?'Saved':missing.length?'Values needed':!d.ok?'Edit wiring':d.check?'Check wiring':'Simulated';
+ const status=d.saved?'Saved':missing.length?'Values needed':!d.ok?'Incomplete':d.check?'Check wiring':'Simulated';
  const variants=(d.comparisons||[]).map(v=>'<tr><td>'+esc(v.label)+'</td><td>'+fmt(v.dc)+'</td><td>'+fmt(v.vpp)+'</td><td>'+fmt(v.gain)+'</td></tr>').join('');
  const warnings=(d.warnings||[]).map(String);
  return section((i+1)+' · '+title,`<div id="review${i}" class="spread">
- <label class="row"><input type="checkbox" id="pick${i}" ${d.saved||!d.ok?'disabled':!d.check?'checked':''}>Create a draft</label>
- <span class="pill">${status}</span></div>
+ <label class="row"><input type="checkbox" id="pick${i}" ${d.saved?'disabled':d.excluded?'':'checked'}>Include in lab</label>
+ <div class="row">
+  <button type="button" class="alt small" ${i===0?'disabled':''} onclick="reorderImport(${i},-1)">↑</button>
+  <button type="button" class="alt small" ${i===imported.circuits.length-1?'disabled':''} onclick="reorderImport(${i},1)">↓</button>
+  <span class="pill ${d.ok&&!d.check?'inside':!d.ok?'outside':'borderline'}">${status}</span>
+ </div></div>
  <small>${esc(d.figure)}${d.page?' · '+pageButton(d.page):''} · ${d.readings.length} readings · ${d.questions.length} graded · ${opts.discussion?.length||0} discussion</small>
- ${d.ok?tiles(d.simulation,['dc','vpp','gain','phase']):''}
- <div class="pair"><div class="schematic">${d.svg||'<p>Verify missing values and connections before simulating.</p>'}</div>
+ ${d.ok?tiles(d.simulation,['dc','vpp','gain','phase'])+eeSummaryHtml(d.simulation):''}
+ <div class="pair"><div class="schematic">${d.svg||'<p>Verify missing values and connections before simulating. Incomplete sections can still be saved inside the lab draft for later editing.</p>'}</div>
  <div><pre>${esc(d.netlist)}</pre>
  ${missing.length?`<div class="pair">${missing.map((name,j)=>missingControl(d,i,name,j)).join('')}</div>
- <button class="small" onclick="resolveCard(${i})">Apply & simulate locally</button>`:''}</div></div>
+ <div class="row"><button class="small" onclick="resolveCard(${i})">Apply & simulate locally</button>${hasSharedMissing(i)?`<button type="button" class="alt small" onclick="resolveCard(${i},false,true)">Apply to all matching sections</button>`:''}</div>`:''}</div></div>
  ${!d.saved&&d.input?`<details><summary>Correct wiring and drive</summary>
  <label>Component rows · use ? for unknown values<textarea id="wiring${i}" rows="8" spellcheck="false">${esc(d.netlist)}</textarea></label>
  <div class="pair">${field('Drive source','drive'+i,opts.source??'V1')}${field('Output node','output'+i,opts.output??'out')}
@@ -98,22 +104,36 @@ function reviewCard(d,i){
  ${variants?`<div class="table"><table><tr><th>Setting</th><th>DC (V)</th><th>Vpp</th><th>Gain (dB)</th></tr>${variants}</table></div>`:''}
  ${opts.discussion?.length?'<details><summary>Discussion questions</summary>'+list(opts.discussion)+'</details>':''}
  ${warnings.length?'<div class="note warn">'+list(warnings)+'</div>':''}
- <button class="text small" onclick="editImported(${i})">Open in editor</button>`)
+ <button class="text small" onclick="editImported(${i})">Open in single editor</button>`)
+}
+function reorderImport(i,delta){
+ const next=i+delta;
+ if(next<0||next>=imported.circuits.length)return;
+ const listArr=imported.circuits;
+ [listArr[i],listArr[next]]=[listArr[next],listArr[i]];
+ showImport();
 }
 function showImport(){
  const c=imported.circuits,steps=imported.steps||[];
  const ready=c.filter(d=>d.ok).length;
- const plan=steps.map(s=>`<tr><td>${pageButton(s.page)}</td><td>${esc(s.title)}</td><td>${s.circuit?'<a href="#review'+Number(s.circuit)+'">Circuit '+Number(s.circuit)+'</a>':'Needs review'}</td></tr>`).join('');
+ const unresolved=c.filter(d=>!d.ok||d.check).length;
+ const plan=steps.map(s=>`<tr><td>${pageButton(s.page)}</td><td>${esc(s.title)}</td><td>${s.circuit?'<a href="#review'+(Number(s.circuit)-1)+'">Section '+Number(s.circuit)+'</a>':'Needs review'}</td></tr>`).join('');
  $('main').innerHTML=`<button class="text" onclick="home()">← All experiments</button>
- <h1>Circuits in ${esc(imported.name)}</h1><p id="batchCount">${esc(imported.method)} · ${imported.cached?'Recent result · ':''}${imported.elapsed} s · ${ready} of ${c.length} simulated</p>
- <p>Compare each connection and drive setting with the original. A simulation can run with incorrect wiring.</p>
+ <h1>Review handout · ${esc(imported.name)}</h1><p id="batchCount">${esc(imported.method)} · ${imported.cached?'Recent result · ':''}${imported.elapsed} s · ${ready} of ${c.length} simulated${unresolved?' · '+unresolved+' need attention':''}</p>
+ <p>Default: one handout creates one multi-section lab draft. You can reorder, rename, split, merge, and approve each section separately inside the saved lab.</p>
+ <div class="card gap">${field('Lab title','importLabTitle',imported.labTitle||imported.name.replace(/\.pdf$/i,''))}</div>
  ${plan?section('Lab steps',`<div class="table"><table><tr><th>Page</th><th>Task</th><th>Review</th></tr>${plan}</table></div>`):''}
  ${imported.warnings.length?'<div class="note warn">'+list(imported.warnings)+'</div>':''}
  <div class="gap">${c.map((d,i)=>'<div id="wrap'+i+'">'+reviewCard(d,i)+'</div>').join('')}</div>
- <div class="actions"><button id="createBatch" onclick="createDrafts()">Create selected drafts</button><button class="alt" onclick="clearImportSession();home()">Close review</button></div>`;
+ <div class="actions"><button id="createBatch" onclick="createLabDraft()">Create lab draft</button><button class="alt" onclick="createSeparateDrafts()">Save as separate experiments</button><button class="alt" onclick="clearImportSession();home()">Close review</button></div>`;
  window.scrollTo(0,0)
 }
-async function resolveCard(i,recheck=false){
+function hasSharedMissing(i){
+ const parts=(imported?.circuits?.[i]?.missing||[]).filter(k=>!k.startsWith('@'));
+ if(!parts.length)return false;
+ return imported.circuits.some((other,n)=>n!==i&&(other.missing||[]).some(k=>parts.includes(k)));
+}
+async function resolveCard(i,recheck=false,propagate=false){
  const d=imported.circuits[i];
  const values=recheck?{}:Object.fromEntries(d.missing.map((k,j)=>[k,val('miss'+i+'_'+j).trim()]));
  if(Object.values(values).some(v=>!v))return toast('Fill in each missing value. Use 1k for 1000 and 10u for 10 micro.');
@@ -122,15 +142,45 @@ async function resolveCard(i,recheck=false){
  if(imported?.circuits[i]!==d||!$('wrap'+i))return;
  imported.circuits[i]=result;
  $('wrap'+i).innerHTML=reviewCard(result,i);
- $('batchCount').textContent=imported.method+' · '+imported.circuits.filter(c=>c.ok).length+' of '+imported.circuits.length+' simulated';
- for(const [name,value] of Object.entries(values)){
-  if(name.startsWith('@'))continue;
-  imported.circuits.forEach((other,n)=>{
-   const j=other.missing?.indexOf(name);
-   if(j>=0&&n!==i&&$('miss'+n+'_'+j))$('miss'+n+'_'+j).placeholder='Previous '+name+' = '+value
-  })
+ let propagated=0;
+ const sharedParts=Object.fromEntries(Object.entries(values).filter(([k])=>!k.startsWith('@')));
+ if(propagate&&Object.keys(sharedParts).length){
+  for(let n=0;n<imported.circuits.length;n++){
+   if(n===i)continue;
+   const other=imported.circuits[n];
+   if(!other?.missing?.length)continue;
+   const overlap=other.missing.filter(k=>k in sharedParts);
+   if(!overlap.length)continue;
+   // If every missing key on the sibling section is covered by sharedParts, simulate it right away;
+   // otherwise pre-fill its matching input boxes so the instructor only fills the remaining ones.
+   const canAuto=other.missing.every(k=>k in sharedParts);
+   if(canAuto){
+    try{
+     const subRes=await api('studio/resolve',{input:other.input,values:Object.fromEntries(other.missing.map(k=>[k,sharedParts[k]])),recheck:false});
+     if(imported?.circuits[n]===other&&$('wrap'+n)){
+      imported.circuits[n]=subRes;
+      $('wrap'+n).innerHTML=reviewCard(subRes,n);
+      propagated++;
+     }
+    }catch(_){}
+   }else{
+    overlap.forEach(k=>{
+     const j=other.missing.indexOf(k);
+     if(j>=0&&$('miss'+n+'_'+j))$('miss'+n+'_'+j).value=sharedParts[k];
+    });
+    propagated++;
+   }
+  }
+ }else{
+  for(const [name,value] of Object.entries(sharedParts)){
+   imported.circuits.forEach((other,n)=>{
+    const j=other.missing?.indexOf(name);
+    if(j>=0&&n!==i&&$('miss'+n+'_'+j))$('miss'+n+'_'+j).placeholder='Previous '+name+' = '+value
+   })
+  }
  }
- toast(result.ok?'Simulation complete. Review the new settings.':result.missing?.length?'Fill in the missing values.':'Check the wiring and drive settings.')
+ $('batchCount').textContent=imported.method+' · '+imported.circuits.filter(c=>c.ok).length+' of '+imported.circuits.length+' simulated';
+ toast(propagated?`Applied shared values to ${propagated+1} sections.`:result.ok?'Simulation complete. Review the new settings.':result.missing?.length?'Fill in the missing values.':'Check the wiring and drive settings.')
 }
 function editImported(i){
  const c=imported.circuits[i];
@@ -138,12 +188,46 @@ function editImported(i){
  $('main').insertAdjacentHTML('afterbegin','<button class="text" onclick="showImport()">← Return to handout review</button>');
  if(c.ok)simulate()
 }
-async function createDrafts(){
+async function createLabDraft(){
  const submit=$('createBatch');
  if(submit.disabled)return;
+ const picked=imported.circuits.filter((d,i)=>!d.saved&&$('pick'+i)?.checked);
+ if(!picked.length)return toast('Include at least one section.');
+ const title=(val('importLabTitle')||imported.name||'Imported lab').trim().slice(0,160);
+ imported.labTitle=title;
+ submit.disabled=true;
+ try{
+  const payload={
+   title,
+   summary:`${picked.length} section(s) imported from ${imported.name}.`,
+   source:imported.source,
+   pages:imported.pages,
+   steps:imported.steps||[],
+   import_key:imported.importKey,
+   sections:picked.map((d,idx)=>({
+    title:(d.title||d.figure||'Section '+(idx+1)).slice(0,160),
+    figure:d.figure||'',
+    page:d.page||null,
+    summary:d.summary||'',
+    netlist:d.netlist||'',
+    config:d.config||{},
+    readings:d.readings||[],
+    questions:d.questions||[],
+    incomplete_reason:!d.ok?(d.warnings||['Needs wiring or value review.']).join(' '):'',
+   })),
+  };
+  const created=await api('assignments/create',payload);
+  sessionStorage.removeItem(jobStorage);
+  await openAssignment(created.id);
+  toast(created.duplicate?'Opened existing lab draft.':'Lab draft created with '+created.sections.length+' sections.');
+ }catch(e){
+  submit.disabled=false;
+  toast(e.message);
+ }
+}
+async function createSeparateDrafts(){
  const selected=imported.circuits.filter((d,i)=>!d.saved&&d.ok&&$('pick'+i)?.checked);
  if(!selected.length)return toast('Select at least one simulated circuit.');
- submit.disabled=true;
  let made=0,failed=[];
  for(const d of selected){
   try{
@@ -156,6 +240,6 @@ async function createDrafts(){
  if(imported.circuits.every(d=>d.saved))sessionStorage.removeItem(jobStorage);
  const notice=document.createElement('div');
  notice.className=failed.length?'note warn':'note';
- notice.textContent=made+' draft(s) saved to All experiments. '+failed.join(' • ');
+ notice.textContent=made+' separate draft(s) saved to All experiments. '+failed.join(' • ');
  $('main').querySelector('h1').after(notice)
 }

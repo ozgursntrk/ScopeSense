@@ -48,6 +48,38 @@ String readingTolerance(Json field) {
 bool isCircuitFile(String filename) =>
     RegExp(r'\.(asc|cir|net)$', caseSensitive: false).hasMatch(filename);
 
+bool isGroupedLab(Json row) => row['kind'] == 'assignment';
+
+bool isExamLocked(Json obj) {
+  final pol = obj['policy'];
+  return obj['mode'] == 'exam' &&
+      !(pol is Map && pol['results_released'] == true);
+}
+
+bool isExpectedHidden(Json obj) {
+  final pol = obj['policy'];
+  return isExamLocked(obj) && !(pol is Map && pol['hide_expected'] == false);
+}
+
+String modeLabel(Json obj) {
+  if (obj['mode'] == 'exam') {
+    return isExamLocked(obj) ? 'Exam mode' : 'Exam · Released';
+  }
+  return 'Practice';
+}
+
+String catalogProgressText(Json row) {
+  final done = row['done'] ?? 0;
+  final count = row['count'] ?? 0;
+  final fault = row['fault'] ?? '';
+  if (isGroupedLab(row)) {
+    final ds = row['done_sections'] ?? 0;
+    final sc = row['section_count'] ?? 1;
+    return "$ds/$sc sections · $done / $count measurements   $fault".trimRight();
+  }
+  return "$done / $count measurements   $fault".trimRight();
+}
+
 List<String> sweepValues(String text) {
   final values = text
       .split(',')
@@ -172,6 +204,7 @@ class _WorkspaceState extends State<Workspace> {
   bool grounded = false;
   String modeCheck = '';
   Json? lab;
+  Json? assignment;
   Json? trial;
   List experiments = [];
   int tab = 0;
@@ -235,6 +268,7 @@ class _WorkspaceState extends State<Workspace> {
     final value = await api.request('labs');
     experiments = value['items'];
     lab = null;
+    assignment = null;
   }
 
   Future<void> login() async {
@@ -256,27 +290,48 @@ class _WorkspaceState extends State<Workspace> {
     await refresh();
   }
 
-  Future<void> open(int id) async {
-    final value = await api.request('labs/$id');
+  void _resetSectionState({bool keepTab = false}) {
     for (final key
         in inputs.keys
-            .where((k) => !['user', 'pass', 'host'].contains(k))
+            .where((k) => !['user', 'pass', 'host', 'overall_notes'].contains(k))
             .toList()) {
       inputs.remove(key)?.dispose();
     }
-    lab = value;
     diagram = null;
     transferResult = null;
     sweepRows = [];
     photoSettings = {};
     modeCheck = '';
-    tab = 0;
+    if (!keepTab) tab = 0;
     photo = null;
     trial = null;
     circuitNote = '';
     feedback = '';
     reply = '';
     warning = '';
+  }
+
+  Future<void> open(int id) async {
+    final value = await api.request('labs/$id');
+    inputs.remove('overall_notes')?.dispose();
+    assignment = null;
+    lab = value;
+    _resetSectionState();
+  }
+
+  Future<void> openAssignment(int id, [int? sectionId]) async {
+    final path = sectionId == null
+        ? 'assignments/$id'
+        : 'assignments/$id/section/$sectionId';
+    final value = await api.request(path);
+    final switching = assignment != null && assignment!['id'] == id;
+    assignment = value;
+    lab = value['active_section'];
+    if (!switching) {
+      inputs.remove('overall_notes')?.dispose();
+      controller('overall_notes', value['notes'] ?? '');
+    }
+    _resetSectionState(keepTab: switching);
   }
 
   Widget input(
@@ -421,41 +476,75 @@ class _WorkspaceState extends State<Workspace> {
     heading('My experiments'),
     for (final row in experiments)
       card([
-        if ((row['course'] ?? '').isNotEmpty)
+        if ((row['course'] ?? '').isNotEmpty ||
+            isGroupedLab(row) ||
+            row['mode'] == 'exam')
           Text(
-            row['course'],
-            style: const TextStyle(color: teal, fontWeight: FontWeight.bold),
+            [
+              if ((row['course'] ?? '').isNotEmpty) row['course'],
+              if (isGroupedLab(row)) "${row['section_count']} sections",
+              if (row['mode'] == 'exam') modeLabel(row),
+            ].join(' · '),
+            style: TextStyle(
+              color: row['mode'] == 'exam' ? Colors.orange.shade900 : teal,
+              fontWeight: FontWeight.bold,
+            ),
           ),
         heading(row['title']),
-        Text(row['summary']),
+        Text(row['summary'] ?? ''),
         const SizedBox(height: 16),
-        LinearProgressIndicator(value: row['done'] / row['count'], color: teal),
-        const SizedBox(height: 8),
-        Text(
-          "${row['done']} / ${row['count']} measurements   ${row['fault'] ?? ''}",
+        LinearProgressIndicator(
+          value: (row['count'] ?? 0) > 0
+              ? ((row['done'] ?? 0) / row['count']).clamp(0.0, 1.0).toDouble()
+              : 0.0,
+          color: teal,
         ),
-        button('Open lab  →', () async => open(row['id'])),
+        const SizedBox(height: 8),
+        Text(catalogProgressText(row)),
+        button(
+          (row['done'] ?? 0) > 0 ? 'Resume lab  →' : 'Open lab  →',
+          () async => isGroupedLab(row)
+              ? openAssignment(row['id'])
+              : open(row['id']),
+        ),
       ]),
   ];
-  List<Widget> measurements() => [
-    chart(d['simulation']['wave'], d['analysis']['wave'] ?? []),
-    for (int i = 0; i < d['readings'].length; i++)
-      measurement(i, d['readings'][i], d['values']['$i']),
-    card([
-      heading('Recent attempts'),
-      for (final v in d['history'].take(15))
-        Text(
-          "${readingLabel(d['readings'][v['idx']])} · ${numText(v['value'])} · ${v['status']}",
-        ),
-    ]),
-  ];
+  List<Widget> measurements() {
+    final hide = isExpectedHidden(d);
+    return [
+      if (isExamLocked(d))
+        card([
+          Text(
+            'Exam mode active · Expected values, reference curves, and direct answers are hidden until your instructor releases results.',
+            style: TextStyle(
+              color: Colors.orange.shade900,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ]),
+      if (!hide && d['simulation']?['wave'] != null)
+        chart(d['simulation']['wave'], d['analysis']['wave'] ?? []),
+      for (int i = 0; i < d['readings'].length; i++)
+        measurement(i, d['readings'][i], d['values']['$i']),
+      card([
+        heading('Recent attempts'),
+        for (final v in d['history'].take(15))
+          Text(
+            "${readingLabel(d['readings'][v['idx']])} · ${numText(v['value'])} · ${v['status']}",
+          ),
+      ]),
+    ];
+  }
+
   Widget measurement(int i, Json f, Json? m) {
     final key = f['metric'];
+    final hide = isExpectedHidden(d);
     return card([
       heading(readingLabel(f)),
-      Text(
-        "Expected ${numText(f['expected'] ?? d['simulation'][key])} ${units[key]}  ·  ${readingTolerance(f)}",
-      ),
+      if (!hide)
+        Text(
+          "Expected ${numText(f['expected'] ?? d['simulation'][key])} ${units[key]}  ·  ${readingTolerance(f)}",
+        ),
       input('v$i', 'Reading (${units[key]})', initial: m?['value']),
       button('Check reading', () async {
         final r = await act('measure', {'idx': i, 'value': val('v$i')});
@@ -464,13 +553,17 @@ class _WorkspaceState extends State<Workspace> {
       }),
       if (m != null) ...[
         Text(
-          "${m['status']}   ${m['error'] == null ? '' : "${numText(m['error'])}% error"}",
+          m['status'] == 'recorded'
+              ? 'Recorded'
+              : "${m['status']}   ${m['error'] == null ? '' : "${numText(m['error'])}% error"}",
           style: TextStyle(
             fontWeight: FontWeight.bold,
             color: m['status'] == 'inside'
                 ? teal
                 : m['status'] == 'outside'
                 ? Colors.red.shade800
+                : m['status'] == 'recorded'
+                ? navy
                 : Colors.orange.shade900,
           ),
         ),
@@ -484,32 +577,51 @@ class _WorkspaceState extends State<Workspace> {
       question(i, d['questions'][i], d['progress']['$i']),
     card([heading('Handout'), Text(d['source'])]),
   ];
-  Widget question(int i, Json q, Json? p) => card([
-    heading(q['text']),
-    input('q$i', "Answer (${q['unit']})", initial: p?['value']),
-    button('Check answer', () async {
-      d['progress']['$i'] = await act('answer', {
-        'idx': i,
-        'value': val('q$i'),
-      });
-    }),
-    if (p != null) ...[
-      Text(p['correct'] ? 'Correct' : 'Try again'),
-      for (final tip in p['help'])
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Text(tip),
+  Widget question(int i, Json q, Json? p) {
+    final locked = isExamLocked(d);
+    final pol = (d['policy'] is Map ? d['policy'] as Map : const {});
+    final aiOff = locked && pol['ai_mode'] == 'disabled';
+    final maxH = locked ? math.min((pol['max_hints'] ?? 1) as int, 2) : 3;
+    final level = (p?['level'] ?? 0) as int;
+    final canHint =
+        !aiOff &&
+        maxH > 0 &&
+        (locked
+            ? level < maxH
+            : (p != null && p['correct'] != true && level < 3));
+    return card([
+      heading(q['text']),
+      input('q$i', "Answer (${q['unit']})", initial: p?['value']),
+      button('Check answer', () async {
+        d['progress']['$i'] = await act('answer', {
+          'idx': i,
+          'value': val('q$i'),
+        });
+      }),
+      if (p != null) ...[
+        Text(
+          locked
+              ? (p['submitted'] == true ? 'Recorded' : '')
+              : (p['correct'] == true ? 'Correct' : 'Try again'),
         ),
-      if (!p['correct'] && p['level'] < 3)
+        for (final tip in p['help'] ?? [])
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(tip),
+          ),
+      ],
+      if (canHint)
         button(
-          ['Concept hint', 'Method hint', 'Solution'][p['level']],
+          locked
+              ? 'Conceptual hint ($level/$maxH)'
+              : ['Concept hint', 'Method hint', 'Solution'][level],
           () async {
             d['progress']['$i'] = await act('hint', {'idx': i});
           },
           outline: true,
         ),
-    ],
-  ]);
+    ]);
+  }
   Future<void> capture(ImageSource source) async {
     final pic = await ImagePicker().pickImage(
       source: source,
@@ -605,12 +717,19 @@ class _WorkspaceState extends State<Workspace> {
 
   List<Widget> scope() {
     final a = d['analysis'];
+    final hide = isExpectedHidden(d);
+    final locked = isExamLocked(d);
+    final captureOnly =
+        locked && !(d['policy'] is Map && d['policy']['allow_photo_metrics'] == true);
     return [
-      chart(d['simulation']['wave'], a['wave'] ?? []),
+      if (!hide && d['simulation']?['wave'] != null)
+        chart(d['simulation']['wave'], a['wave'] ?? []),
       card([
         heading('Capture a trace'),
-        const Text(
-          'Frame the grid and the channel settings. Keep the sensor parallel to the display.',
+        Text(
+          captureOnly
+              ? 'Exam capture-only mode: take a photo as evidence and record your own instrument readings manually.'
+              : 'Frame the grid and the channel settings. Keep the sensor parallel to the display.',
         ),
         Wrap(
           children: [
@@ -668,57 +787,62 @@ class _WorkspaceState extends State<Workspace> {
           ),
           for (final k in screenFields) input(k, '$k (${units[k]})'),
           button('Confirm readings', () async => confirm(false)),
-          CheckboxListTile(
-            value: grounded,
-            onChanged: (v) => setState(() => grounded = v ?? false),
-            title: const Text('Zero line verified for DC and RMS'),
-          ),
-          input('crop', 'Optional original crop % (left, top, right, bottom)'),
-          input('dx', 'Horizontal divisions', initial: 10),
-          input('dy', 'Vertical divisions', initial: 8),
-          input('zero', 'Zero line from top (%)', initial: 50),
-          button('Extract waveform', () async => confirm(true), outline: true),
-          ExpansionTile(
-            title: const Text('Two-channel gain and phase'),
-            children: [
-              const Text(
-                'Check seconds per division and crop above. The two signals must share a timebase. This preview is temporary.',
-              ),
-              input('pair_vdiv', 'Yellow V/div'),
-              input('pair_vdiv2', 'Cyan V/div'),
-              input('pair_vpp', 'Yellow Vpp (optional)'),
-              input('pair_vpp2', 'Cyan Vpp (optional)'),
-              SwitchListTile(
-                title: Text(
-                  reverseChannels ? 'Cyan → Yellow' : 'Yellow → Cyan',
+          if (!captureOnly) ...[
+            CheckboxListTile(
+              value: grounded,
+              onChanged: (v) => setState(() => grounded = v ?? false),
+              title: const Text('Zero line verified for DC and RMS'),
+            ),
+            input(
+              'crop',
+              'Optional original crop % (left, top, right, bottom)',
+            ),
+            input('dx', 'Horizontal divisions', initial: 10),
+            input('dy', 'Vertical divisions', initial: 8),
+            input('zero', 'Zero line from top (%)', initial: 50),
+            button('Extract waveform', () async => confirm(true), outline: true),
+            ExpansionTile(
+              title: const Text('Two-channel gain and phase'),
+              children: [
+                const Text(
+                  'Check seconds per division and crop above. The two signals must share a timebase. This preview is temporary.',
                 ),
-                value: reverseChannels,
-                onChanged: (v) => setState(() {
-                  reverseChannels = v;
-                  transferResult = null;
-                }),
-              ),
-              button('Measure transfer', compareChannels),
-              if (transferResult case final Json pair) ...[
-                Text(
-                  "${numText(pair['gain'])} dB · ${numText(pair['phase'])}° · ${numText(pair['frequency'])} Hz",
+                input('pair_vdiv', 'Yellow V/div'),
+                input('pair_vdiv2', 'Cyan V/div'),
+                input('pair_vpp', 'Yellow Vpp (optional)'),
+                input('pair_vpp2', 'Cyan Vpp (optional)'),
+                SwitchListTile(
+                  title: Text(
+                    reverseChannels ? 'Cyan → Yellow' : 'Yellow → Cyan',
+                  ),
+                  value: reverseChannels,
+                  onChanged: (v) => setState(() {
+                    reverseChannels = v;
+                    transferResult = null;
+                  }),
                 ),
-                Text(
-                  "Input ${numText(pair['input_vpp'])} Vpp · Output ${numText(pair['output_vpp'])} Vpp",
-                ),
-                if (pair['warning'] != '') Text(pair['warning']),
-                const Text('Mean removed · teal output and orange input'),
-                chart(
-                  [
-                    for (final p in pair['samples']) [p[0], p[2]],
-                  ],
-                  [
-                    for (final p in pair['samples']) [p[0], p[1]],
-                  ],
-                ),
+                button('Measure transfer', compareChannels),
+                if (transferResult case final Json pair) ...[
+                  Text(
+                    "${numText(pair['gain'])} dB · ${numText(pair['phase'])}° · ${numText(pair['frequency'])} Hz",
+                  ),
+                  Text(
+                    "Input ${numText(pair['input_vpp'])} Vpp · Output ${numText(pair['output_vpp'])} Vpp",
+                  ),
+                  if (pair['warning'] != '') Text(pair['warning']),
+                  const Text('Mean removed · teal output and orange input'),
+                  chart(
+                    [
+                      for (final p in pair['samples']) [p[0], p[2]],
+                    ],
+                    [
+                      for (final p in pair['samples']) [p[0], p[1]],
+                    ],
+                  ),
+                ],
               ],
-            ],
-          ),
+            ),
+          ],
           if (warning.isNotEmpty)
             Text(warning, style: const TextStyle(color: Colors.red)),
         ],
@@ -740,13 +864,24 @@ class _WorkspaceState extends State<Workspace> {
 
   Future<void> export(String ext) async {
     if (ext == 'pdf') {
-      await saveNotes();
+      if (assignment != null) {
+        await saveAssignmentProgress();
+      } else {
+        await saveNotes();
+      }
     }
+    final isGroupedPdf = ext == 'pdf' && assignment != null;
     final file = File(
-      '${(await getTemporaryDirectory()).path}/ScopeSense-${d['id']}.$ext',
+      '${(await getTemporaryDirectory()).path}/ScopeSense-${isGroupedPdf ? 'Lab-${assignment!['id']}' : d['id']}.$ext',
     );
     await file.writeAsBytes(
-      await act(ext == 'pdf' ? 'report' : ext, {}, null, true),
+      isGroupedPdf
+          ? await api.request(
+              'assignments/${assignment!['id']}/report',
+              json: {},
+              binary: true,
+            )
+          : await act(ext == 'pdf' ? 'report' : ext, {}, null, true),
     );
     final result = await OpenFilex.open(file.path);
     if (result.type != ResultType.done) {
@@ -779,8 +914,48 @@ class _WorkspaceState extends State<Workspace> {
     trial = result['simulation'];
   }
 
-  List<Widget> circuit() => [
-    card([
+  List<Widget> circuit() {
+    final locked = isExamLocked(d);
+    final canExplore =
+        !locked || (d['policy'] is Map && d['policy']['allow_exploration'] == true);
+    if (!canExplore) {
+      return [
+        card([
+          heading("Circuit under test"),
+          if (diagram == null)
+            button('Show schematic', () async {
+              diagram = await act('diagram', {}, null, true);
+            })
+          else
+            SizedBox(
+              height: 300,
+              child: InteractiveViewer(
+                minScale: 1,
+                maxScale: 6,
+                child: Image.memory(diagram!, fit: BoxFit.contain),
+              ),
+            ),
+          const SizedBox(height: 8),
+          const Text(
+            'Simulator exploration tools and reference Bode curves are disabled during Exam mode.',
+          ),
+        ]),
+        card([
+          heading('Bode measurement'),
+          input('hz', 'Frequency (Hz)', initial: 1000),
+          input('gain', 'Gain (dB)'),
+          button('Add point', () async {
+            d['bode'] = await act('bode', {
+              'frequency': val('hz'),
+              'gain': val('gain'),
+            });
+          }),
+          for (final pt in d['bode']) Text("${pt[0]} Hz  ·  ${pt[1]} dB"),
+        ]),
+      ];
+    }
+    return [
+      card([
       heading("Circuit under test"),
       if ((d['course'] ?? '').isNotEmpty) Text(d['source']),
       if (diagram == null)
@@ -936,7 +1111,8 @@ class _WorkspaceState extends State<Workspace> {
         const Text('See the comparison above.'),
       ],
     ]),
-  ];
+    ];
+  }
   int recordId = 0;
   Future<void> record() async {
     final rec = recorder ??= AudioRecorder();
@@ -969,44 +1145,111 @@ class _WorkspaceState extends State<Workspace> {
     }
   }
 
-  List<Widget> assistant() => [
-    card([
-      heading('Lab assistant'),
-      const Text('Ask about the circuit or a recent measurement.'),
-      input('query', 'Your question', lines: 3),
-      Wrap(
-        children: [
-          button(
-            recording ? 'Stop recording' : 'Record question',
-            record,
-            outline: true,
-          ),
-          button('Ask', () async {
-            final a = await act('ask', {'text': val('query')});
-            reply = "${a['answer']}\n\n${a['source']}";
-            for (final quote in a['citations'] ?? []) {
-              reply += "\nPage ${quote['page']} · ${quote['quote']}";
-            }
-          }),
+  List<Widget> assistant() {
+    final locked = isExamLocked(d);
+    final aiOff = locked && d['policy']?['ai_mode'] == 'disabled';
+    if (aiOff) {
+      return [
+        card([
+          heading('Lab assistant disabled'),
+          const Text('Your instructor has disabled AI assistance for this exam.'),
+        ]),
+      ];
+    }
+    return [
+      card([
+        heading(locked ? 'Exam conceptual hints' : 'Lab assistant'),
+        Text(
+          locked
+              ? 'Exam mode: conceptual hints only. Direct answers and what-if simulations are disabled.'
+              : 'Ask about the circuit or a recent measurement.',
+        ),
+        input('query', 'Your question', lines: 3),
+        Wrap(
+          children: [
+            button(
+              recording ? 'Stop recording' : 'Record question',
+              record,
+              outline: true,
+            ),
+            button(locked ? 'Request hint' : 'Ask', () async {
+              final a = await act('ask', {'text': val('query')});
+              reply = "${a['answer']}\n\n${a['source']}";
+              for (final quote in a['citations'] ?? []) {
+                reply += "\nPage ${quote['page']} · ${quote['quote']}";
+              }
+            }),
+          ],
+        ),
+        if (reply.isNotEmpty) ...[
+          SelectableText(reply),
+          button('Read aloud', () async {
+            await tts.setLanguage('en-US');
+            await tts.speak(reply);
+          }, outline: true),
         ],
-      ),
-      if (reply.isNotEmpty) ...[
-        SelectableText(reply),
-        button('Read aloud', () async {
-          await tts.setLanguage('en-US');
-          await tts.speak(reply);
-        }, outline: true),
-      ],
-    ]),
-  ];
+      ]),
+    ];
+  }
   Future<void> saveNotes() async {
     d['notes'] = val('notes');
     await act('notes', {'text': d['notes']});
   }
 
+  Future<void> saveAssignmentProgress({bool submit = false}) async {
+    if (assignment == null) return;
+    final res = await api.request(
+      'assignments/${assignment!['id']}/progress',
+      json: {
+        'active_section_id': assignment!['active_section_id'],
+        'notes': val('overall_notes'),
+        'submit': submit,
+      },
+    );
+    assignment!['notes'] = res['notes'];
+    assignment!['submitted_at'] = res['submitted_at'];
+  }
+
   List<Widget> report() => [
+    if (assignment != null)
+      card([
+        heading('Full lab report (${assignment!['sections'].length} sections)'),
+        for (int i = 0; i < assignment!['sections'].length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              "${i + 1}. ${assignment!['sections'][i]['title']} · ${assignment!['sections'][i]['done'] ?? 0}/${assignment!['sections'][i]['count']} readings",
+            ),
+          ),
+        const SizedBox(height: 10),
+        input(
+          'overall_notes',
+          'Overall lab discussion & interpretation',
+          initial: assignment!['notes'] ?? '',
+          lines: 5,
+        ),
+        Wrap(
+          children: [
+            button('Save discussion', () async {
+              await saveAssignmentProgress();
+              notify('Discussion saved');
+            }),
+            button(
+              assignment!['submitted_at'] != null ? 'Submitted' : 'Submit lab',
+              () async {
+                await saveAssignmentProgress(submit: true);
+                notify('Lab submitted');
+              },
+              outline: true,
+            ),
+          ],
+        ),
+        button('Open full lab PDF', () async => export('pdf')),
+      ]),
     card([
-      heading('Lab report draft'),
+      heading(
+        assignment != null ? 'Current section notes' : 'Lab report draft',
+      ),
       const Text(
         'Tables, available traces and errors are included. Write your own interpretation below.',
       ),
@@ -1024,7 +1267,8 @@ class _WorkspaceState extends State<Workspace> {
         ],
       ),
       if (feedback.isNotEmpty) Text(feedback),
-      button('Open PDF draft', () async => export('pdf')),
+      if (assignment == null)
+        button('Open PDF draft', () async => export('pdf')),
     ]),
   ];
   @override
@@ -1046,7 +1290,9 @@ class _WorkspaceState extends State<Workspace> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(
-            inLab ? d['title'] : 'ScopeSense',
+            inLab
+                ? (assignment != null ? assignment!['title'] : d['title'])
+                : 'ScopeSense',
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
           leading: inLab
@@ -1069,6 +1315,7 @@ class _WorkspaceState extends State<Workspace> {
                     : () => setState(() {
                         api.token = '';
                         lab = null;
+                        assignment = null;
                       }),
               ),
           ],
@@ -1077,6 +1324,44 @@ class _WorkspaceState extends State<Workspace> {
           child: Column(
             children: [
               if (busy) const LinearProgressIndicator(),
+              if (inLab && assignment != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: DropdownButtonFormField<int>(
+                    initialValue: assignment!['active_section_id'] as int,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Lab section',
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                    ),
+                    items: [
+                      for (int i = 0; i < assignment!['sections'].length; i++)
+                        DropdownMenuItem<int>(
+                          value: assignment!['sections'][i]['id'] as int,
+                          child: Text(
+                            "${i + 1}. ${assignment!['sections'][i]['title']} (${assignment!['sections'][i]['done'] ?? 0}/${assignment!['sections'][i]['count']})",
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: busy || recording
+                        ? null
+                        : (secId) {
+                            if (secId != null &&
+                                secId != assignment!['active_section_id']) {
+                              run(
+                                () => openAssignment(
+                                  assignment!['id'] as int,
+                                  secId,
+                                ),
+                              );
+                            }
+                          },
+                  ),
+                ),
               if (inLab)
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,

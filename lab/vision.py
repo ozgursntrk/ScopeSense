@@ -49,6 +49,41 @@ def warp(img, p):
     return cv2.warpPerspective(img, mat, (w, h))
 
 
+def _detect_grid_box(panel):
+    """Trim bright outer status/menu strips on unfamiliar scope brands while keeping pure grids intact."""
+    h, w = panel.shape[:2]
+    if min(h, w) < 120:
+        return (0.0, 0.0, 1.0, 1.0)
+    gray = cv2.cvtColor(panel, cv2.COLOR_RGB2GRAY)
+    dark = gray < 95
+    # If the borders are already predominantly dark (pure grid image), leave full area untouched.
+    border_dark = float(
+        np.mean(
+            np.concatenate(
+                [
+                    dark[: max(4, h // 20), :].ravel(),
+                    dark[-max(4, h // 20) :, :].ravel(),
+                    dark[:, : max(4, w // 20)].ravel(),
+                    dark[:, -max(4, w // 20) :].ravel(),
+                ]
+            )
+        )
+    )
+    if border_dark > 0.65:
+        return (0.0, 0.0, 1.0, 1.0)
+    row_dark = dark.mean(axis=1)
+    col_dark = dark.mean(axis=0)
+    ys = np.flatnonzero(row_dark > 0.55)
+    xs = np.flatnonzero(col_dark > 0.55)
+    if len(ys) < h * 0.45 or len(xs) < w * 0.45:
+        return (0.0, 0.0, 1.0, 1.0)
+    left, right = max(0.0, xs[0] / w), min(1.0, (xs[-1] + 1) / w)
+    top, bottom = max(0.0, ys[0] / h), min(1.0, (ys[-1] + 1) / h)
+    if right - left < 0.5 or bottom - top < 0.45:
+        return (0.0, 0.0, 1.0, 1.0)
+    return (round(left, 4), round(top, 4), round(right, 4), round(bottom, 4))
+
+
 def locate(raw):
     img = np.array(load_image(raw))
     h, w = img.shape[:2]
@@ -137,4 +172,6 @@ def locate(raw):
         return Screen(img, panel, rect, "wide", (0.075, 0.065, 0.947, 0.90), (14, 8))
     if band > 0.33 or (aspect < 1.52 and band > 0.06):
         return Screen(img, panel, rect, "side-menu", (0.047, 0.075, 0.804, 0.885), (10, 8))
-    return Screen(img, panel, rect, "grid", (0, 0, 1, 1), (10, 8))
+    area = _detect_grid_box(panel)
+    style = "auto-grid" if area != (0.0, 0.0, 1.0, 1.0) else "grid"
+    return Screen(img, panel, rect, style, area, (10, 8))

@@ -10,24 +10,42 @@ from . import assistant
 from .schematic import svg
 from .spice import AT_FREQUENCY, UNITS, SpiceRunner, circuit, expected
 
-MAX_CIRCUITS = 16
+MAX_CIRCUITS = 28
 MAX_BYTES = 12 * 1024 * 1024
 
 
-def import_handout(raw, progress=None):
+def import_handout(raw, progress=None, *, quality="accurate", provider="gemini"):
     from .handout_reader import read
 
-    if not assistant.cloud_enabled():
+    if provider == "openai_compat":
+        if not assistant.openai_compat_enabled():
+            raise ValueError(
+                "External vision provider is not configured. Set ENABLE_OPENAI_COMPAT=1, "
+                "OPENAI_COMPAT_URL, OPENAI_COMPAT_KEY and OPENAI_COMPAT_MODEL."
+            )
+    elif not assistant.cloud_enabled():
         raise ValueError("This option needs Gemini. Choose offline import or configure Gemini.")
     if len(raw) > MAX_BYTES:
         raise ValueError("Upload a handout of 12 MB or less.")
     pages = assistant.page_text(raw) if raw.startswith(b"%PDF") else []
+    model_label = (
+        "external vision"
+        if provider == "openai_compat"
+        else {"pro": "Gemini Pro", "fast": "Gemini Flash Lite"}.get(quality, "Gemini Flash")
+    )
     if progress:
         progress(
-            f"Reading {len(pages)} pages with Gemini" if pages else "Reading image with Gemini"
+            f"Reading {len(pages)} pages with {model_label}"
+            if pages
+            else f"Reading image with {model_label}"
         )
-    data = read(raw, pages)
-    return assemble(data, pages, progress)
+    data = read(raw, pages, progress=progress, quality=quality, provider=provider)
+    method = (
+        "Whole handout (External Vision)"
+        if provider == "openai_compat"
+        else f"Whole handout ({model_label})"
+    )
+    return assemble(data, pages, progress, method=method)
 
 
 def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):
@@ -167,6 +185,8 @@ def review(item):
     from .experiment_cases import diagnostics
 
     issues = diagnostics(result["netlist"], cfg)
+    sim_ee = (result.get("simulation") or {}).get("ee") or {}
+    issues.extend(sim_ee.get("notes") or [])
     if issues or result["warnings"]:
         result["check"] = True
         result["warnings"].extend(issues)
@@ -210,7 +230,7 @@ def review(item):
                     )
         except (ValueError, TypeError, KeyError) as ex:
             result["warnings"].append(f"Review extra settings: {ex}")
-            result["ok"] = False
+            result["check"] = True
     return result
 
 
@@ -281,7 +301,9 @@ def draft(item, prompt, images, files, *, repair=True):
         result["readings"] = [clean_reading(r) for r in readings[:30]] or default()
         return result
     result.update(
-        ok=True, svg=svg(net), simulation={k: sim[k] for k in ("dc", "vpp", "gain", "phase")}
+        ok=True,
+        svg=svg(net),
+        simulation={k: sim[k] for k in ("dc", "vpp", "gain", "phase", "ee", "settled") if k in sim},
     )
     for r in readings:
         reading = clean_reading(r)
@@ -344,7 +366,7 @@ def clean_question(q, sim):
     if re.search(
         r"(?i)\b(why|compare|describe|explain|discuss|qualitatively|higher|lower|sketch|derive|how does|how would|"
         r"advantage|disadvantage|effect|happens|proportionality|inverting|redesign|clipping|high or low|"
-        r"common[ -]mode|cmrr|resonant|cutoff|damping|impedance|resistance|bandwidth)\b",
+        r"is it|does it|what happens)\b",
         item["text"],
     ):
         return None
@@ -352,13 +374,13 @@ def clean_question(q, sim):
         # The model sometimes labels a qualitative question with an unrelated metric.
         # Restrict automatic grading to questions that actually name the measured quantity.
         subjects = {
-            "gain": r"gain|db|vout\s*/\s*vin",
-            "phase": r"phase",
-            "vpp": r"vpp|peak[ -]to[ -]peak|swing",
-            "dc": r"dc|bias|quiescent",
-            "offset": r"offset",
+            "gain": r"gain|db|vout\s*/\s*vin|attenuation",
+            "phase": r"phase|shift|delay",
+            "vpp": r"vpp|peak[ -]to[ -]peak|swing|amplitude",
+            "dc": r"dc|bias|quiescent|operating point",
+            "offset": r"offset|average|mean",
             "rms": r"rms",
-            "frequency": r"frequency|hz",
+            "frequency": r"frequency|hz|cutoff|corner|resonant|bandwidth",
         }
         subject = subjects.get(q["metric"])
         if not subject or not re.search(rf"(?i)\b({subject})\b", item["text"]):

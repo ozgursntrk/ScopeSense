@@ -35,7 +35,13 @@ if __name__ == "__main__":
             stderr=subprocess.DEVNULL,
         )
     if active(8471):
-        print("Port 8471 is in use. Check", url)
+        print(
+            "Port 8471 is already in use by an existing ScopeSense process.\n"
+            "If you updated the code, close the older ScopeSense console window first so the new backend loads.\n"
+            "Opening",
+            url,
+            flush=True,
+        )
         if "--browser" in sys.argv:
             webbrowser.open(url)
         sys.exit()

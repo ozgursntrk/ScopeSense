@@ -3,7 +3,7 @@
 import math
 import re
 
-from .spice import UNITS, SpiceRunner, expected, parse, scalar
+from .spice import MODELS, UNITS, SpiceRunner, expected, parse, resolve_model, scalar
 
 MAX_CASES = 12
 DRIVE = ("source", "output", "frequency", "amplitude", "waveform")
@@ -20,17 +20,43 @@ def clean_value(value):
     if v.lower() in MISSING or not v or re.fullmatch(r"\{[^{}]+\}", v):
         return "?"
     m = re.fullmatch(
-        r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(meg|[fpnumkKMGT]?)\s*(?:[ΩVFAH]|[Oo]hms?)?",
+        r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*"
+        r"([Mm][Ee][Gg]|[fpnumkKMGT]?)\s*"
+        r"(?:[ΩVFAHvh]|(?<=[pnumkKMGTg])f|[Oo]hms?)?",
         v,
     )
     if not m:
         return v
-    return m[1] + ("meg" if m[2] == "M" else m[2])
+    prefix = m[2]
+    if prefix.lower() == "meg" or prefix == "M":
+        return m[1] + "meg"
+    return m[1] + prefix.lower()
 
 
-def normal_net(raw):
+def sanitize_node(node):
+    """Map schematic node labels like vin+, vin-, V+, out/2 into safe SPICE identifiers.
+
+    Numeric rail labels such as +15V or -15V are preserved for rails() to infer supply rows.
+    """
+    raw = str(node or "").strip()
+    if not raw:
+        return raw
+    if raw == "0" or raw.lower() in ("gnd", "ground"):
+        return "0"
+    if re.fullmatch(r"[-+]?\d+(?:\.\d+)?[vV]", raw):
+        return raw
+    s = raw.lower().replace("+", "_p").replace("-", "_m")
+    s = re.sub(r"[^a-z0-9_]+", "_", s)
+    s = re.sub(r"_+", "_", s).strip("_")
+    if not s:
+        return "n0"
+    return s[:20]
+
+
+def normal_net(raw, notes=None):
     rows = raw if isinstance(raw, list) else str(raw or "").splitlines()
     result = []
+    mapped = []
     for line in rows[:100]:
         parts = str(line).strip().split()
         if not parts or parts[0].startswith(("*", "'", "`")):
@@ -43,17 +69,22 @@ def normal_net(raw):
             if kind in "VI":
                 val = re.sub(r"^DC\s+", "", val, flags=re.I)
             parts = parts[:3] + [clean_value(val)]
+        # Sanitize schematic node names (e.g. vin+ -> vin_p, vin- -> vin_m) across all component types
+        n_pins = {"Q": 3, "M": 4, "E": 4}.get(kind, 2)
+        if kind in "RCLVIDQME" and len(parts) >= 1 + n_pins:
+            for idx in range(1, 1 + n_pins):
+                parts[idx] = sanitize_node(parts[idx])
         if kind in "QDM" and len(parts) > 1:
-            parts[-1] = {
-                "2N3904": "QNPN",
-                "2N3906": "QPNP",
-                "1N4148": "D1N4148",
-                "NPN": "QNPN",
-                "PNP": "QPNP",
-                "NMOS": "MN",
-                "PMOS": "MP",
-            }.get(parts[-1].upper(), parts[-1])
+            orig = parts[-1].upper()
+            resolved = resolve_model(kind, orig)
+            if resolved:
+                if orig not in MODELS and (orig, resolved) not in mapped:
+                    mapped.append((orig, resolved))
+                parts[-1] = resolved
         result.append(" ".join(parts))
+    if notes is not None and mapped:
+        summary = ", ".join(f"{a}→{b}" for a, b in mapped[:6])
+        notes.append(f"Mapped standard part models to built-in SPICE models ({summary}).")
     return "\n".join(result)[:6000]
 
 
@@ -119,7 +150,17 @@ def diagnostics(net, cfg):
     rows = parse(net)
     counts = Counter(n for _, nodes, _ in rows for n in nodes)
     issues = []
-    lone = [n for n, k in counts.items() if n != "0" and k == 1]
+    # Ideal op-amps (E*) have no power pins, so standalone DC rail sources (Vcc/Vee)
+    # kept for rail-clipping reference should not trigger false single-ended wire warnings.
+    has_ideal_opamp = any(name.startswith("E") for name, _, _ in rows)
+    rail_only_nodes = set()
+    if has_ideal_opamp:
+        for name, nodes, val in rows:
+            if name.startswith("V") and "0" in nodes:
+                other = nodes[0] if nodes[1] == "0" else nodes[1]
+                if counts[other] == 1 and scalar_or_none(val) not in (None, 0):
+                    rail_only_nodes.add(other)
+    lone = [n for n, k in counts.items() if n != "0" and k == 1 and n not in rail_only_nodes]
     if lone:
         issues.append(
             "Check single-ended wires at " + ", ".join(lone) + ". Each appears on only one pin."
@@ -249,23 +290,43 @@ def split_sine(net, config, notes):
         if peak < 0 or hz <= 0:
             continue
         candidates.append((i, fields, offset, peak, hz))
-    if len(candidates) != 1:
+    if not candidates:
         return net, config
-    i, fields, offset, peak, hz = candidates[0]
+    if len(candidates) == 1:
+        primary = candidates[0]
+        others = []
+    else:
+        wanted = str(config.get("source", "")).lower()
+        primary = next(
+            (c for c in candidates if c[1][0].lower() == wanted),
+            next((c for c in candidates if c[3] > 0), candidates[0]),
+        )
+        others = [c for c in candidates if c is not primary]
+        notes.append(
+            f"Multiple sine sources detected; using {primary[1][0]} as the AC drive and holding "
+            + ", ".join(c[1][0] for c in others)
+            + " at DC offset. Review multi-source excitation."
+        )
+    i, fields, offset, peak, hz = primary
     drive = dict(source=fields[0], amplitude=peak, frequency=hz, waveform="sine")
     if any(k in config and str(config[k]).lower() != str(v).lower() for k, v in drive.items()):
         notes.append(
             "Source and drive settings differ. Using the sine row. Verify the peak voltage and frequency."
         )
     rows[i] = " ".join([*fields[:3], str(offset) if offset else "0"])
+    for j, ofields, ooffset, _, _ in others:
+        rows[j] = " ".join([*ofields[:3], str(ooffset) if ooffset else "0"])
     return "\n".join(rows), {**config, **drive}
 
 
 def prepare(raw):
     c = dict(raw)
-    c["netlist"] = normal_net(c.get("netlist"))
+    c["uncertainties"] = [str(s)[:350] for s in seq(c.get("uncertainties"))[:8]]
+    c["netlist"] = normal_net(c.get("netlist"), notes=c["uncertainties"])
     cfg = c.get("config")
     cfg = {k: v for k, v in cfg.items() if k in DRIVE} if isinstance(cfg, dict) else {}
+    if cfg.get("output"):
+        cfg["output"] = sanitize_node(cfg["output"])
     for key in ("amplitude", "frequency"):
         if key in cfg:
             try:
@@ -273,7 +334,6 @@ def prepare(raw):
             except ValueError:
                 cfg[key] = "?"
     c["config"] = cfg
-    c["uncertainties"] = [str(s)[:350] for s in seq(c.get("uncertainties"))[:8]]
     c["netlist"], cfg = split_sine(c["netlist"], cfg, c["uncertainties"])
     c["config"] = cfg
     c["netlist"] = rails(c["netlist"], cfg, c["uncertainties"])
@@ -336,7 +396,10 @@ def group(circuits):
             changes = {
                 name: val
                 for name, _, val in parse(c["netlist"], allow_missing=True)
-                if name[0] in "RLCE" and val != "?" and scalar(val) != scalar(orig[name])
+                if name[0] in "RLCE"
+                and val != "?"
+                and orig.get(name) not in (None, "?")
+                and scalar(val) != scalar(orig[name])
             }
             if changes:
                 base["variants"].append(
@@ -353,7 +416,7 @@ def group(circuits):
     return groups, indices
 
 
-def settings(net, variants):
+def settings(net, variants, *, warnings=None):
     """Validate overrides against the actual components and remove duplicate settings."""
     if not variants:
         return []
@@ -364,19 +427,41 @@ def settings(net, variants):
     results = []
     for entry in variants[:60]:
         if not isinstance(entry, dict) or not isinstance(entry.get("values"), dict):
+            if warnings is not None:
+                warnings.append("Skipped an incomplete extra setting entry.")
+                continue
             raise ValueError("Each setting needs component names and values.")
         diff = {}
+        skip_reason = None
         for k, v in entry["values"].items():
             key = str(k).upper()
             if key not in values:
-                raise ValueError(f"Unknown adjustable component {key[:25]}.")
+                skip_reason = f"Unknown adjustable component {key[:25]}."
+                break
             val = clean_value(v)
-            if not math.isclose(scalar(val), values[key], rel_tol=1e-12):
+            if val == "?":
+                skip_reason = f"Component {key[:25]} value is not specified in handout (?)."
+                break
+            try:
+                num = scalar(val)
+            except ValueError as ex:
+                skip_reason = str(ex)
+                break
+            if not math.isclose(num, values[key], rel_tol=1e-12):
                 diff[key] = val
+        if skip_reason:
+            if warnings is not None:
+                lbl = str(entry.get("label") or "extra setting")[:60]
+                warnings.append(f"Skipped setting '{lbl}': {skip_reason}")
+                continue
+            raise ValueError(skip_reason)
         key = tuple(sorted((k, scalar(v)) for k, v in diff.items()))
         if not diff or key in seen:
             continue
         if len(results) >= MAX_CASES:
+            if warnings is not None:
+                warnings.append(f"Kept the first {MAX_CASES} extra settings.")
+                break
             raise ValueError(f"Keep up to {MAX_CASES} extra settings per circuit.")
         seen.add(key)
         label = ", ".join(f"{k}={v}" for k, v in diff.items())
@@ -386,7 +471,7 @@ def settings(net, variants):
 
 def run_variants(net, cfg, variants, *, warnings=None):
     """Recompute the targets locally. Never accept expected numbers from a client."""
-    validated = settings(net, variants)
+    validated = settings(net, variants, warnings=warnings)
     if not validated:
         return []
     rows = parse(net)
