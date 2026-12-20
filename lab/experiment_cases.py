@@ -173,9 +173,12 @@ def wiring_warnings(net):
     """Structural checks work even before the instructor supplies component values."""
     from collections import Counter
 
+    from .electrical import check_rows
+
     rows = parse(net, allow_missing=True)
     counts = Counter(n for _, pins, _ in rows for n in pins)
-    issues = []
+    errors, notes = check_rows(rows, scalar)
+    issues = errors + notes
     for name, pins, _ in rows:
         if not name.startswith("E"):
             continue
@@ -270,7 +273,11 @@ def rails(net, cfg, notes):
                 alias = "rail_" + node[:-1].replace("-", "n").replace("+", "p").replace(".", "_")
                 replacements[alias] = node[:-1]
                 row[i] = alias
-            elif pin_counts[low] == 1 and re.fullmatch(r"(?:rail_|v)?([mpn])(\d+(?:\.\d+)?)", low):
+            # A lone n1, p3 or m2 is normally a node, not a power supply.
+            # Only infer unsigned shorthand when corroborated by a paired rail.
+            elif (low.startswith(("rail_", "v")) or (
+                low.startswith("m") and low[1:] in pin_counts and row[0][0].upper() in "QM"
+            )) and pin_counts[low] == 1 and re.fullmatch(r"(?:rail_|v)?([mpn])(\d+(?:\.\d+)?)", low):
                 m = re.fullmatch(r"(?:rail_|v)?([mpn])(\d+(?:\.\d+)?)", low)
                 sign = "-" if m[1] in ("m", "n") else ""
                 alias = f"rail_{'n' if sign else 'p'}{m[2].replace('.', '_')}"
@@ -462,6 +469,10 @@ def group(circuits):
     for idx, item in enumerate(circuits, 1):
         if not isinstance(item, dict):
             continue
+        raw = item.get("netlist")
+        lines = raw if isinstance(raw, list) else str(raw).splitlines()
+        if any(str(line).strip() in ("...", "…") for line in lines):
+            continue  # model echoed a schema placeholder, preserve original step indices
         c = prepare(item)
         try:
             key = signature(c)

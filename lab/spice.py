@@ -235,7 +235,12 @@ def _opamp_rails(rows, src=""):
 
 
 def circuit(net, cfg, *, clamp_opamp=True):
+    from .electrical import check_rows
+
     rows = parse(net)
+    errors, _ = check_rows(rows, scalar)
+    if errors:
+        raise ValueError(" ".join(errors))
     src = str(cfg.get("source", "V1")).upper()
     out = str(cfg.get("output", "out")).lower()
     f = bounded(cfg.get("frequency", 1000), 0.1, 1e8)
