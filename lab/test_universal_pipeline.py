@@ -114,8 +114,9 @@ class UniversalSpiceAndSchematicTests(SimpleTestCase):
             net, {"source": "V1", "output": "out", "frequency": 1000, "amplitude": 0.1, "waveform": "sine"}
         )
         notes = " ".join(sim["ee"]["notes"])
-        self.assertIn("would clip", notes)
+        self.assertIn("clips/saturates", notes)
         self.assertIn("+5 V", notes)
+        self.assertAlmostEqual(sim["dc"], 0.0, delta=0.05)
 
     def test_general_orthogonal_wired_schematic_for_opamp_push_pull(self):
         net = (
