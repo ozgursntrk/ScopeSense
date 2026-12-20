@@ -371,6 +371,22 @@ def review(item):
         result["check"] = True
         result["wiring_issues"] = checks
         result["warnings"] = checks + result["warnings"]
+    try:
+        from .electrical_audit import audit_circuit
+
+        electrical = audit_circuit(
+            result["netlist"], result.get("config"), result.get("simulation")
+        )
+        electrical_warnings = [
+            message
+            for message in (electrical.get("warnings") or [])
+            if isinstance(message, str) and message.strip()
+        ]
+    except Exception:
+        electrical_warnings = []
+    if electrical_warnings:
+        result["check"] = True
+        _add_warnings(result, electrical_warnings)
     if not result["ok"]:
         return _apply_graph_views(item, result)
     cfg = result["config"]
