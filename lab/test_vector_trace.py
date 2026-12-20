@@ -3,7 +3,7 @@
 from django.test import SimpleTestCase
 
 from .local_diagram import proposal
-from .vector_trace import Wires, mos_network, trace
+from .vector_trace import Wires, mos_network, printed_parts, trace, trace_groups
 
 
 class GraphTests(SimpleTestCase):
@@ -50,6 +50,17 @@ class GraphTests(SimpleTestCase):
             self.assertEqual(row[3 if y == 90 else 4], "0")
             self.assertEqual(sum(r.endswith("?") for r in result["netlist"]), 2)
             self.assertIsNone(trace(geometry[:-1]))
+            second = [(None, tuple((x, y + 300 * scale) for x, y in pts)) for _, pts in geometry]
+            self.assertEqual(len(trace_groups(geometry + second + [geometry[-1]], [])), 2)
+            bridge = (None, ((70 * scale, 110 * scale), (70 * scale, 410 * scale)))
+            self.assertFalse(trace_groups(geometry + second + [bridge], []))
+
+    def test_unique_printed_parts(self):
+        parts = [("R", 0, 1, (0, 0), (20, 0)), ("C", 1, 2, (20, 40), (20, 46))]
+        labels = [("R8", 5, 7, 15), ("C3", 26, 41, 32), ("2MΩ", 4, -12, 16), (".047µF", 10, 56, 30)]
+        self.assertEqual(printed_parts(parts, labels, 40), {0: ("R8", "2meg"), 1: ("C3", ".047u")})
+        self.assertFalse(printed_parts(parts, labels[1:], 40))
+        self.assertEqual(printed_parts(parts, labels + [("2kΩ", 4, -18, 16)], 40)[0][1], "?")
 
     def test_reject_invalid_generated_wiring(self):
         for rows in [["V1 rail 0 3", "..."], ["V1 a 0 0", "V2 b 0 1"], ["V1 s 0 0", "Q1 c b e 0"]]:
@@ -97,3 +108,4 @@ class GraphTests(SimpleTestCase):
             self.assertEqual(len(item["netlist"]), 6)
             self.assertTrue(any(r.endswith(" 7k") for r in item["netlist"]))
             self.assertFalse(mos_network(paths, []))
+            self.assertFalse(mos_network(paths, labels + [("PMOS", 0, 0, 0)]))

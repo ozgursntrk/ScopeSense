@@ -19,6 +19,11 @@ class ElectricalTests(SimpleTestCase):
         self.assertIn("DC return", str(wiring_warnings(net)))
         self.assertNotIn("DC return", str(wiring_warnings(net + "\nR1 g 0 ?")))
 
+    def test_junction_bias_needs_a_real_ground_path(self):
+        net = "V1 sig 0 0\nC1 sig g 1u\nE1 out 0 g out 100k\nD1 g ref DGEN"
+        self.assertIn("DC return", str(wiring_warnings(net)))
+        self.assertNotIn("DC return", str(wiring_warnings(net + "\nR1 ref 0 1k")))
+
     def test_schema_echo_never_shifts_task_numbers(self):
         items, links = group(
             [{"netlist": ["V1 in 0 0", "..."]}, {"netlist": "V1 s 0 0\nR1 s 0 1k"}]

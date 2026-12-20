@@ -37,8 +37,9 @@ def check_rows(rows, scalar):
         if k in "QMD":
             # Conservatively allow junctions to supply a bias path. Never
             # treat an insulated gate or an ideal op-amp input as conducting.
-            for n in pins if k != "M" else (a, pins[2], pins[3]):
-                dc[n].add("0")
+            for n in pins[1:] if k != "M" else pins[2:]:
+                dc[n].add(a)
+                dc[a].add(n)
         if k in "RCLDI" and a == b:
             notes.append(f"{name} has both terminals on {a}. Check for an unintended bypass.")
 

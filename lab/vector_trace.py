@@ -1,6 +1,7 @@
 """Trace simple vector schematics from strokes, without a document or circuit catalog."""
 
 import ctypes
+import re
 from collections import Counter, defaultdict
 from math import dist
 
@@ -118,7 +119,86 @@ def bars(segments):
     return result
 
 
-def trace(strokes):
+def trace_groups(strokes, labels):
+    """Split only across wide empty bands with an amplifier on both sides."""
+
+    def tips(group):
+        for _, pts in group:
+            if len(pts) == 4 and pts[0] == pts[-1]:
+                a, b, t = sorted(pts[:3])
+                if a[0] == b[0] and t[0] - a[0] > 12 and abs((a[1] + b[1]) / 2 - t[1]) < 1:
+                    yield t, t[0] - a[0]
+
+    def split(group):
+        centers = set(tips(group))
+        if not centers or len(centers) > 12:
+            return
+        if len(centers) == 1:
+            if item := trace(group, labels):
+                yield item
+            return
+        width = max(w for _, w in centers)
+        for axis in (1, 0):
+            bounds = sorted(
+                (min(p[axis] for p in pts), max(p[axis] for p in pts)) for _, pts in group
+            )
+            end = bounds[0][1]
+            for lo, hi in bounds[1:]:
+                if lo - end > width and min(t[axis] for t, _ in centers) < lo <= max(
+                    t[axis] for t, _ in centers
+                ):
+                    first = [s for s in group if s[1][0][axis] < lo]
+                    second = [s for s in group if s[1][0][axis] >= lo]
+                    if axis == 1:
+                        first, second = second, first
+                    yield from split(first)
+                    yield from split(second)
+                    return
+                end = max(end, hi)
+
+    results = list(split(strokes))
+    if len(results) > 1:
+        for i, item in enumerate(results, 1):
+            item["figure"] = f"Traced wiring {i}"
+            item["title"] += f" ({i})"
+    return results
+
+
+def printed_parts(parts, labels, width):
+    """Use a unique nearby designator and unit-bearing value. Never reuse a label."""
+    positions = [((p[0] + q[0]) / 2, (p[1] + q[1]) / 2) for _, _, _, p, q in parts]
+    ids = defaultdict(list)
+    values = defaultdict(list)
+    for s, x, y, right in labels:
+        name = re.fullmatch(r"([RC])\d{1,4}", s)
+        value = re.fullmatch(r"(\d*\.?\d+)([kKMGmunpµμ]?)(Ω|Ω|F)", s)
+        if not name and not value:
+            continue
+        kind = name[1] if name else ("C" if value[3] == "F" else "R")
+        near = sorted(
+            (dist(((x + right) / 2, y), p), i)
+            for i, p in enumerate(positions)
+            if parts[i][0] == kind
+        )
+        if (
+            not near
+            or near[0][0] > width * 0.60
+            or (len(near) > 1 and near[1][0] - near[0][0] < width * 0.12)
+        ):
+            continue
+        i = near[0][1]
+        if name:
+            ids[i].append(s)
+        else:
+            prefix = {"M": "meg", "µ": "u", "μ": "u", "K": "k"}.get(value[2], value[2])
+            values[i].append(value[1] + prefix)
+    names = [v[0] for v in ids.values() if len(v) == 1]
+    if len(set(names)) != len(parts) or len(names) != len(parts):
+        return {}
+    return {i: (v[0], values[i][0] if len(values[i]) == 1 else "?") for i, v in ids.items()}
+
+
+def trace(strokes, labels=()):
     triangles = []
     segments = set()
     parts = []
@@ -183,11 +263,12 @@ def trace(strokes):
         names.setdefault(node, f"tap{len(names)}")
     serial = Counter()
     rows = ["V1 vin 0 0"]
-    for kind, i, j, p, q in sorted(
-        net, key=lambda r: (r[0], min(r[3][0], r[4][0]), -max(r[3][1], r[4][1]))
-    ):
+    ordered = sorted(net, key=lambda r: (r[0], min(r[3][0], r[4][0]), -max(r[3][1], r[4][1])))
+    printed = printed_parts(ordered, labels, tip[0] - a[0])
+    for index, (kind, i, j, p, q) in enumerate(ordered):
         serial[kind] += 1
-        rows.append(f"{kind}{serial[kind]} {names[i]} {names[j]} ?")
+        name, value = printed.get(index, (f"{kind}{serial[kind]}", "?"))
+        rows.append(f"{name} {names[i]} {names[j]} {value}")
     rows.append(f"E1 out 0 {names[plus]} {names[minus]} 100k")
     return {
         "title": "Active circuit from vector paths",
@@ -195,7 +276,8 @@ def trace(strokes):
         "netlist": rows,
         "config": {"source": "V1", "output": "out", "frequency": "?", "amplitude": "?"},
         "uncertainties": [
-            "Check the inferred input, ground and op-amp polarity. IDs are positional. Enter component values and drive settings from the handout. Generic op-amp assumed."
+            ("Check printed IDs and values. " if printed else "IDs are positional. ")
+            + "Check input, ground and polarity. Enter missing values and drive settings. Generic op-amp assumed."
         ],
     }
 
@@ -232,8 +314,8 @@ def cad_layers(strokes):
 
 def mos_network(strokes, labels):
     """Recover CAD outlines with a separate pin layer. No page identifiers are used."""
-    import re
-
+    if any(re.search("PMOS|P-channel|CMOS", s, re.I) for s, *_ in labels):
+        return
     layers = cad_layers(strokes)
     if not layers:
         return

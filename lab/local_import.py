@@ -106,7 +106,7 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
             "Only supported diagrams and literal netlists are listed. Review inferred connections and default settings."
         ]
         from .bjt_layout import tokens
-        from .vector_trace import mos_network, paths, trace
+        from .vector_trace import mos_network, paths, trace_groups
 
         for number, text in enumerate(pages, 1):
             for net in literal_blocks(text):
@@ -123,13 +123,15 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
             elif not any(c["page"]==number for c in found):
                 try:
                     strokes = paths(raw, number)
-                    traced = trace(strokes)
+                    labels=tokens(raw,number) if strokes else []
+                    traced = trace_groups(strokes,labels)
                     if not traced and strokes and re.search(r"(?i)MOSFET|NMOS|MOS array", " ".join(pages)):
-                        traced = mos_network(strokes, tokens(raw,number))
+                        if item:=mos_network(strokes,labels):
+                            traced=[item]
                 except (ValueError, RuntimeError, OSError):
                     traced=None
                 if traced:
-                    found.append({**traced,"page":number})
+                    found.extend({**entry,"page":number} for entry in traced)
                     method = "Vector wiring and printed netlists · offline"
                     warnings = ["Vector traces are review drafts. Verify all pins, drives and printed values."]
             if len(found) > MAX_CIRCUITS:
