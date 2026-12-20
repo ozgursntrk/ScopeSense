@@ -138,6 +138,22 @@ def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):
     }
 
 
+def _apply_graph_views(item, result):
+    graph = item.get("graph")
+    if not isinstance(graph, dict):
+        return result
+    result["graph"] = graph
+    try:
+        from .graph_svg import graph_views
+
+        views = graph_views(graph)
+    except (ValueError, KeyError, TypeError, ZeroDivisionError):
+        return result
+    result["views"] = views
+    result["svg"] = views["reconstructed"]
+    return result
+
+
 def review(item):
     from .experiment_cases import prepare, probe_choices, run_variants, seq, unknowns
 
@@ -204,7 +220,7 @@ def review(item):
         result["wiring_issues"] = checks
         result["warnings"] = checks + result["warnings"]
     if not result["ok"]:
-        return result
+        return _apply_graph_views(item, result)
     cfg = result["config"]
     from .experiment_cases import diagnostics
 
@@ -248,14 +264,14 @@ def review(item):
                         result["warnings"].append(
                             "Measurement form limited to 30 entries. Additional settings are retained."
                         )
-                        return result
+                        return _apply_graph_views(item, result)
                     result["readings"].append(
                         {**row, "setting": i, "label": f"{variant['label']} · {row['label']}"[:90]}
                     )
         except (ValueError, TypeError, KeyError) as ex:
             result["warnings"].append(f"Review extra settings: {ex}")
             result["check"] = True
-    return result
+    return _apply_graph_views(item, result)
 
 
 def text(value, limit):

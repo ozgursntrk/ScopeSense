@@ -13,7 +13,7 @@ from collections import defaultdict
 SCHEMA = "scopesense.circuit_graph/1"
 KINDS = {"R", "C", "L", "D", "Q", "M", "E", "V", "I", "J", "S", "P"}
 TWO_PIN = {"R", "C", "L", "D", "V", "I"}
-GROUND_NAMES = {"0", "gnd", "ground", "vss", "vee"}
+GROUND_NAMES = {"0", "gnd", "ground"}
 
 
 def new_graph(page, width, height, bbox, *, figure=None, source=None):

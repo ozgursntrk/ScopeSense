@@ -124,7 +124,7 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
             if item := from_page(raw, number, text):
                 found.append({**item, "page": number, "figure": "BJT label layout"})
             elif not any(c["page"] == number for c in found):
-                traced = []
+                graph_traced = []
                 try:
                     geometry = extract_geometry(raw, number)
                     page_area = geometry["width"] * geometry["height"]
@@ -132,33 +132,51 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
                         image["area"] >= 0.05 * page_area for image in geometry["images"]
                     ):
                         raster_pages.append(number)
-                    traced, _ = trace_geometry(geometry, number)
+                    graph_traced, _ = trace_geometry(geometry, number)
                 except (ValueError, RuntimeError, OSError):
-                    traced = []
-                if traced:
-                    found.extend({**entry, "page": number} for entry in traced)
-                    method = "Vector circuit graphs and printed netlists · offline"
+                    graph_traced = []
+                legacy_traced = []
+                try:
+                    strokes = paths(raw, number)
+                    labels = tokens(raw, number) if strokes else []
+                    legacy_traced = trace_groups(strokes, labels)
+                    if not legacy_traced and strokes and re.search(
+                        r"(?i)MOSFET|NMOS|MOS array", " ".join(pages)
+                    ):
+                        if item := mos_network(strokes, labels):
+                            legacy_traced = [item]
+                except (ValueError, RuntimeError, OSError):
+                    legacy_traced = []
+
+                def device_rows(items):
+                    total = 0
+                    for entry in items:
+                        rows = entry.get("netlist") or []
+                        if isinstance(rows, str):
+                            rows = rows.splitlines()
+                        for row in rows:
+                            fields = str(row).split()
+                            if fields and fields[0][:1].upper() in "RCLDQME":
+                                total += 1
+                    return total
+
+                graph_score = device_rows(graph_traced)
+                legacy_score = device_rows(legacy_traced)
+                if legacy_traced and legacy_score > graph_score:
+                    traced = legacy_traced
+                    method = "Vector wiring and printed netlists · offline"
                     warnings = [
-                        "Vector traces are review drafts. Check symbol polarity, printed values, sources and probes."
+                        "Vector traces are review drafts. Verify all pins, drives and printed values."
                     ]
                 else:
-                    try:
-                        strokes = paths(raw, number)
-                        labels = tokens(raw, number) if strokes else []
-                        traced = trace_groups(strokes, labels)
-                        if not traced and strokes and re.search(
-                            r"(?i)MOSFET|NMOS|MOS array", " ".join(pages)
-                        ):
-                            if item := mos_network(strokes, labels):
-                                traced = [item]
-                    except (ValueError, RuntimeError, OSError):
-                        traced = None
+                    traced = graph_traced
                     if traced:
-                        found.extend({**entry, "page": number} for entry in traced)
-                        method = "Vector wiring and printed netlists · offline"
+                        method = "Vector circuit graphs and printed netlists · offline"
                         warnings = [
-                            "Vector traces are review drafts. Verify all pins, drives and printed values."
+                            "Vector traces are review drafts. Check symbol polarity, printed values, sources and probes."
                         ]
+                if traced:
+                    found.extend({**entry, "page": number} for entry in traced)
             if len(found) > MAX_CIRCUITS:
                 warnings.append(f"Only the first {MAX_CIRCUITS} circuits are shown.")
                 break

@@ -139,6 +139,7 @@ def prepare_geometry(geom):
 
     glyph_ids = set()
     fills = [s for s in strokes if s.get("filled") and not s.get("stroked")]
+    label_boxes = [tuple(label["bbox"]) for label in labels]
     for stroke in strokes:
         if not stroke.get("stroked") or stroke["id"] in glyph_ids:
             continue
@@ -148,10 +149,20 @@ def prepare_geometry(geom):
         for fill in fills:
             if fill["id"] in glyph_ids:
                 continue
-            if _bbox_close(box, fill["bbox"], 0.8):
-                glyph_ids.add(stroke["id"])
-                glyph_ids.add(fill["id"])
-                break
+            if not _bbox_close(box, fill["bbox"], 0.8):
+                continue
+            center = _bbox_center(fill["bbox"])
+            # Only drop a filled outline when it lies inside a real text run.
+            # Schematic arrowheads, terminal circles and filled symbols can
+            # also be drawn as identical fill+stroke pairs and must survive.
+            if not any(
+                lb[0] - 1.5 <= center[0] <= lb[2] + 1.5 and lb[1] - 1.5 <= center[1] <= lb[3] + 1.5
+                for lb in label_boxes
+            ):
+                continue
+            glyph_ids.add(stroke["id"])
+            glyph_ids.add(fill["id"])
+            break
 
     active = [
         s
@@ -298,6 +309,59 @@ def _find_grounds(active, fills):
                     for o in accepted
                 ]),
                 "confidence": 0.92,
+            }
+        )
+    # Open triangle ground: wire ends at the base midpoint and the triangle
+    # points away from the connection.
+    for stroke in active:
+        if stroke["id"] in used_ids or not stroke.get("closed"):
+            continue
+        pts = []
+        for x, y in stroke["points"]:
+            p = (float(x), float(y))
+            if not pts or _dist(pts[-1], p) > 0.25:
+                pts.append(p)
+        if len(pts) >= 2 and _dist(pts[0], pts[-1]) <= 0.25:
+            pts.pop()
+        if len(pts) != 3:
+            continue
+        a, b, c = pts
+        sides = [(_dist(a, b), (a, b), c), (_dist(a, c), (a, c), b), (_dist(b, c), (b, c), a)]
+        base_len, (ba, bb), apex = max(sides, key=lambda row: row[0])
+        if not 5.0 <= base_len <= 26.0:
+            continue
+        base_mid = _mul(_add(ba, bb), 0.5)
+        height = point_segment_distance(apex, ba, bb)
+        if not 2.0 <= height <= 15.0:
+            continue
+        away = _sub(apex, base_mid)
+        stem = None
+        for other in active:
+            if other["id"] in used_ids or other["id"] == stroke["id"] or other.get("closed"):
+                continue
+            opts = other["points"]
+            for p, q in zip(opts, opts[1:]):
+                for end, far in ((p, q), (q, p)):
+                    if _dist(end, base_mid) > 1.2:
+                        continue
+                    if _dot(_sub(far, end), away) < -0.5:
+                        stem = (other["id"], end, far)
+                        break
+                if stem:
+                    break
+            if stem:
+                break
+        if stem is None:
+            continue
+        used_ids.add(stroke["id"])
+        grounds.append(
+            {
+                "stroke": stroke["id"],
+                "bars": [stroke["id"]],
+                "pin": base_mid,
+                "stem": stem,
+                "bbox": stroke["bbox"],
+                "confidence": 0.86,
             }
         )
     return grounds, used_ids
@@ -636,7 +700,444 @@ def _find_resistors(active, used):
                         "subtype": "box",
                         "confidence": 0.84,
                     })
+    chain_resistors, chain_used = _find_zigzag_chains(active, used, used_ids)
+    resistors.extend(chain_resistors)
+    used_ids.update(chain_used)
     return resistors, used_ids, leftovers
+
+
+def _find_zigzag_chains(active, used, used_ids):
+    """Detect a zigzag drawn as separate diagonal line segments."""
+    candidates = []
+    for stroke in active:
+        if stroke["id"] in used or stroke["id"] in used_ids:
+            continue
+        if stroke.get("closed") or stroke.get("curved"):
+            continue
+        pts = stroke["points"]
+        if len(pts) != 2:
+            continue
+        a, b = pts
+        delta = _sub(b, a)
+        if abs(delta[0]) < 0.4 or abs(delta[1]) < 0.4:
+            continue
+        length = _length(delta)
+        if 1.5 <= length <= 18.0:
+            candidates.append((stroke, a, b))
+    nodes = []
+
+    def node_id(point):
+        for index, existing in enumerate(nodes):
+            if _dist(point, existing) <= 0.5:
+                return index
+        nodes.append(point)
+        return len(nodes) - 1
+
+    segments = []
+    adjacency = defaultdict(list)
+    for stroke, a, b in candidates:
+        u, v = node_id(a), node_id(b)
+        if u == v:
+            continue
+        index = len(segments)
+        segments.append((stroke, u, v))
+        adjacency[u].append((index, v))
+        adjacency[v].append((index, u))
+    seen = set()
+    found = []
+    found_ids = set()
+    for seed in range(len(segments)):
+        if seed in seen:
+            continue
+        component = set()
+        stack = [seed]
+        component_nodes = set()
+        while stack:
+            current = stack.pop()
+            if current in component:
+                continue
+            component.add(current)
+            _, u, v = segments[current]
+            component_nodes.update((u, v))
+            for neighbour, _ in adjacency[u] + adjacency[v]:
+                if neighbour not in component:
+                    stack.append(neighbour)
+        seen.update(component)
+        if not 5 <= len(component) <= 13:
+            continue
+        degree = {node: 0 for node in component_nodes}
+        for index in component:
+            _, u, v = segments[index]
+            degree[u] += 1
+            degree[v] += 1
+        ends = [node for node, value in degree.items() if value == 1]
+        if len(ends) != 2 or any(value not in (1, 2) for value in degree.values()):
+            continue
+        path = [ends[0]]
+        walked = set()
+        current = ends[0]
+        while True:
+            options = [
+                (index, other)
+                for index, other in adjacency[current]
+                if index in component and index not in walked
+            ]
+            if not options:
+                break
+            index, other = options[0]
+            walked.add(index)
+            path.append(other)
+            current = other
+        if len(walked) != len(component):
+            continue
+        points = [nodes[node] for node in path]
+        if _dist(points[0], points[-1]) < 5.0:
+            continue
+        if _dist(points[0], points[-1]) < _dist(points[-1], points[0]):
+            points.reverse()
+        p0, p1 = points[0], points[-1]
+        length = _dist(p0, p1)
+        axis = _unit(_sub(p1, p0))
+        normal = (-axis[1], axis[0])
+        ts = [_dot(_sub(point, p0), axis) for point in points]
+        ds = [_dot(_sub(point, p0), normal) for point in points]
+        if any(b <= a + 0.05 for a, b in zip(ts, ts[1:])):
+            continue
+        amplitude = max(abs(value) for value in ds)
+        if amplitude < 1.0 or amplitude > 0.55 * length:
+            continue
+        if abs(ds[0]) > max(1.2, 0.32 * amplitude) or abs(ds[-1]) > max(1.2, 0.32 * amplitude):
+            continue
+        interior = ds[1:-1]
+        if len(interior) < 4:
+            continue
+        if any(abs(value) < 0.55 * amplitude for value in interior):
+            continue
+        signs = [1 if value > 0 else -1 for value in interior]
+        if any(a == b for a, b in zip(signs, signs[1:])):
+            continue
+        strokes = sorted((segments[index][0] for index in component), key=lambda s: s["id"])
+        box = _bbox_union([stroke["bbox"] for stroke in strokes])
+        found.append({
+            "kind": "R",
+            "pins": [
+                {"name": "a", "point": p0},
+                {"name": "b", "point": p1},
+            ],
+            "bbox": box,
+            "orientation": math.degrees(math.atan2(p1[1] - p0[1], p1[0] - p0[0])),
+            "strokes": [stroke["id"] for stroke in strokes],
+            "subtype": "zigzag-chain",
+            "confidence": 0.88,
+        })
+        found_ids.update(stroke["id"] for stroke in strokes)
+    return found, found_ids
+
+
+def _find_sources(active, fills, labels, used):
+    """Recognise circular independent voltage/current sources."""
+    circles = []
+    def add_circle(box, stroke_id=None, fill_id=None):
+        w, h = box[2] - box[0], box[3] - box[1]
+        if not (12.0 <= w <= 42.0 and 12.0 <= h <= 42.0):
+            return
+        if not 0.72 <= w / max(h, 0.1) <= 1.38:
+            return
+        center = _bbox_center(box)
+        for existing in circles:
+            if _dist(existing["center"], center) <= 2.0:
+                if stroke_id is not None:
+                    existing["stroke_id"] = stroke_id
+                if fill_id is not None:
+                    existing["fill_id"] = fill_id
+                return
+        circles.append({
+            "bbox": box,
+            "center": center,
+            "stroke_id": stroke_id,
+            "fill_id": fill_id,
+        })
+
+    for fill in fills:
+        add_circle(fill["bbox"], fill_id=fill["id"])
+    for stroke in active:
+        if stroke["id"] in used or not stroke.get("closed") or not stroke.get("curved"):
+            continue
+        add_circle(stroke["bbox"], stroke_id=stroke["id"])
+
+    net_words = {"vcc", "vee", "vdd", "vss", "vin", "vout", "vo", "vi", "vref", "gnd"}
+    joined = join_component_labels(labels)
+    sources = []
+    used_ids = set()
+    for circle in circles:
+        if circle["stroke_id"] in used_ids:
+            continue
+        box = circle["bbox"]
+        center = circle["center"]
+        radius = (box[2] - box[0]) / 2
+        # Strokes entirely inside the circle are its printed symbol glyph.
+        internal = []
+        for stroke in active:
+            if stroke["id"] in used or stroke["id"] in used_ids:
+                continue
+            if stroke["id"] == circle["stroke_id"]:
+                continue
+            b = stroke["bbox"]
+            if (
+                b[0] >= box[0] - 0.8
+                and b[2] <= box[2] + 0.8
+                and b[1] >= box[1] - 0.8
+                and b[3] <= box[3] + 0.8
+                and b[2] - b[0] < box[2] - box[0]
+                and b[3] - b[1] < box[3] - box[1]
+            ):
+                internal.append(stroke)
+        has_curve = any(s.get("curved") for s in internal)
+        has_arrow = any(_fill_triangle(s) is not None for s in fills if s["bbox"][0] >= box[0] - 1 and s["bbox"][2] <= box[2] + 1 and s["bbox"][1] >= box[1] - 1 and s["bbox"][3] <= box[3] + 1)
+        plus_label = minus_label = None
+        voltage_id = current_id = None
+        for item in joined:
+            text = item["text"].strip()
+            lbox = item["bbox"]
+            lcenter = _bbox_center(lbox)
+            distance = _dist(center, lcenter)
+            if text in ("+", "−", "-") and distance <= radius + 5.0:
+                if text == "+":
+                    plus_label = lcenter
+                else:
+                    minus_label = lcenter
+            if distance > radius + 38.0:
+                continue
+            low = text.lower()
+            if re.fullmatch(r"v[a-z0-9_]{0,6}", low) and low not in net_words and not re.fullmatch(r"v\d+", low):
+                if voltage_id is None or distance < voltage_id[0]:
+                    voltage_id = (distance, text)
+            if re.fullmatch(r"i[a-z0-9_]{0,6}", low) and low not in {"in", "int"}:
+                if current_id is None or distance < current_id[0]:
+                    current_id = (distance, text)
+        if has_curve:
+            kind, subtype = "V", "ac_source"
+            designator = voltage_id[1] if voltage_id else None
+            value = "0"
+        elif has_arrow and current_id and not voltage_id:
+            kind, subtype = "I", "current_source"
+            designator = current_id[1]
+            value = "?"
+        elif voltage_id or plus_label or minus_label or not has_arrow:
+            kind, subtype = "V", "dc_source"
+            designator = voltage_id[1] if voltage_id else None
+            value = "?"
+        else:
+            continue
+        if subtype == "current_source" and not has_arrow:
+            continue
+        if subtype == "dc_source" and not (voltage_id or plus_label or minus_label or internal):
+            continue
+        # Find leads touching the circle circumference.
+        points = []
+        for stroke in active:
+            if stroke["id"] in used or stroke["id"] in used_ids:
+                continue
+            if stroke["id"] == circle["stroke_id"] or stroke in internal:
+                continue
+            if stroke.get("closed") or stroke.get("curved") or len(stroke["points"]) > 8:
+                continue
+            for p, q in zip(stroke["points"], stroke["points"][1:]):
+                for end, far in ((p, q), (q, p)):
+                    radial = _dist(end, center)
+                    if abs(radial - radius) <= 2.2 and radial <= radius + 2.2:
+                        # Keep only the endpoint at the circle boundary.
+                        if _dist(end, center) <= _dist(far, center) + 1.0:
+                            points.append(end)
+        # Deduplicate near-identical leads and choose the two most opposite.
+        unique = []
+        for point in points:
+            if not any(_dist(point, existing) <= 1.5 for existing in unique):
+                unique.append(point)
+        if len(unique) >= 2:
+            best_pair = None
+            for i in range(len(unique)):
+                for j in range(i + 1, len(unique)):
+                    sep = _dist(unique[i], unique[j])
+                    if best_pair is None or sep > best_pair[0]:
+                        best_pair = (sep, unique[i], unique[j])
+            pin_a, pin_b = best_pair[1], best_pair[2]
+        elif len(unique) == 1:
+            pin_a = unique[0]
+            pin_b = (2 * center[0] - pin_a[0], 2 * center[1] - pin_a[1])
+        else:
+            pin_a = (center[0], box[3])
+            pin_b = (center[0], box[1])
+        if kind == "V" and plus_label is not None and minus_label is not None:
+            if _dist(pin_b, plus_label) < _dist(pin_a, plus_label):
+                pin_a, pin_b = pin_b, pin_a
+        elif kind == "V" and plus_label is not None:
+            if _dist(pin_b, plus_label) < _dist(pin_a, plus_label):
+                pin_a, pin_b = pin_b, pin_a
+        elif kind == "V" and subtype == "dc_source" and minus_label is not None:
+            if _dist(pin_a, minus_label) < _dist(pin_b, minus_label):
+                pin_a, pin_b = pin_b, pin_a
+        if subtype == "dc_source" and value == "?":
+            nearest_value = None
+            for item in joined:
+                match = re.fullmatch(
+                    r"([+-]?\d+(?:\.\d+)?)\s*V(?:dc)?", item["text"].strip(), re.I
+                )
+                if not match:
+                    continue
+                dist = _dist(center, _bbox_center(item["bbox"]))
+                if dist <= radius + 55.0 and (
+                    nearest_value is None or dist < nearest_value[0]
+                ):
+                    nearest_value = (dist, match[1].lstrip("+"))
+            if nearest_value is not None:
+                value = nearest_value[1]
+        sources.append({
+            "kind": kind,
+            "pins": [
+                {"name": "a", "point": pin_a},
+                {"name": "b", "point": pin_b},
+            ],
+            "bbox": box,
+            "orientation": math.degrees(math.atan2(pin_b[1] - pin_a[1], pin_b[0] - pin_a[0])),
+            "strokes": [
+                sid for sid in ([circle["stroke_id"]] + [s["id"] for s in internal])
+                if sid is not None
+            ],
+            "subtype": subtype,
+            "value": value,
+            "confidence": 0.8,
+            "designator": designator,
+            "_printed_id": designator,
+            "evidence": [{"kind": "source-circle", "subtype": subtype}],
+        })
+        if circle["stroke_id"] is not None:
+            used_ids.add(circle["stroke_id"])
+        for stroke in internal:
+            used_ids.add(stroke["id"])
+    return sources, used_ids
+
+
+def _find_diodes(active, fills, labels, used):
+    """Recognise diode symbols (triangle + cathode bar) and split their leads."""
+    used_ids = set()
+    diodes = []
+    leftovers = []
+    for stroke in active:
+        if stroke["id"] in used or stroke["id"] in used_ids:
+            continue
+        if not stroke.get("closed") or stroke.get("curved"):
+            continue
+        pts = []
+        for x, y in stroke["points"]:
+            p = (float(x), float(y))
+            if not pts or _dist(pts[-1], p) > 0.25:
+                pts.append(p)
+        if len(pts) >= 2 and _dist(pts[0], pts[-1]) <= 0.25:
+            pts.pop()
+        if len(pts) != 3:
+            continue
+        vertices = pts
+        for apex_index, apex in enumerate(vertices):
+            base = [p for i, p in enumerate(vertices) if i != apex_index]
+            base_mid = _mul(_add(base[0], base[1]), 0.5)
+            axis_vec = _sub(apex, base_mid)
+            height = _length(axis_vec)
+            base_len = _dist(base[0], base[1])
+            if not (2.2 <= height <= 20.0 and 4.0 <= base_len <= 26.0):
+                continue
+            if base_len > 3.5 * height:
+                continue
+            axis = _unit(axis_vec)
+            bar = None
+            for other in active:
+                if (
+                    other["id"] in used
+                    or other["id"] in used_ids
+                    or other["id"] == stroke["id"]
+                    or other.get("closed")
+                    or other.get("curved")
+                ):
+                    continue
+                opts = other["points"]
+                if len(opts) != 2:
+                    continue
+                oa, ob = opts
+                length = _dist(oa, ob)
+                if length < 0.5:
+                    continue
+                midpoint = _mul(_add(oa, ob), 0.5)
+                if _dist(midpoint, apex) > 1.4:
+                    continue
+                if abs(_dot(_unit(_sub(ob, oa)), axis)) > 0.35:
+                    continue
+                if not (0.65 * base_len <= length <= 1.5 * base_len):
+                    continue
+                bar = other
+                break
+            if bar is None:
+                continue
+            anode, cathode = base_mid, apex
+            leads = []
+            for other in active:
+                if (
+                    other["id"] in used
+                    or other["id"] in used_ids
+                    or other["id"] in (stroke["id"], bar["id"])
+                    or other.get("closed")
+                    or other.get("curved")
+                ):
+                    continue
+                opts = other["points"]
+                if len(opts) != 2:
+                    continue
+                oa, ob = opts
+                if _dist(oa, ob) < 0.4:
+                    continue
+                direction = _unit(_sub(ob, oa))
+                if abs(_cross(direction, axis)) > 0.32:
+                    continue
+                if min(
+                    point_segment_distance(anode, oa, ob),
+                    point_segment_distance(cathode, oa, ob),
+                ) > 1.5:
+                    continue
+                s1 = _dot(_sub(oa, anode), axis)
+                s2 = _dot(_sub(ob, anode), axis)
+                low_s, high_s = sorted((s1, s2))
+                if high_s < -0.8 or low_s > height + 0.8:
+                    continue
+                low_point = oa if s1 <= s2 else ob
+                high_point = ob if s1 <= s2 else oa
+                leads.append((other, low_point, high_point, low_s, high_s))
+            for other, low_point, high_point, low_s, high_s in leads:
+                used_ids.add(other["id"])
+                if low_s < -0.4:
+                    leftovers.append([low_point, anode])
+                if high_s > height + 0.4:
+                    leftovers.append([cathode, high_point])
+            box = stroke["bbox"]
+            printed_id = _nearest_label(labels, base_mid, ID_PATTERNS["D"], 42.0)
+            diodes.append({
+                "kind": "D",
+                "pins": [
+                    {"name": "a", "point": anode},
+                    {"name": "b", "point": cathode},
+                ],
+                "bbox": box,
+                "orientation": math.degrees(math.atan2(axis[1], axis[0])),
+                "strokes": [stroke["id"], bar["id"]],
+                "subtype": "diode",
+                "model": "DGEN",
+                "value": "DGEN",
+                "confidence": 0.88,
+                "designator": printed_id,
+                "_printed_id": printed_id,
+                "evidence": [{"kind": "diode-triangle", "cathode_bar": bar["id"]}],
+            })
+            used_ids.update((stroke["id"], bar["id"]))
+            break
+    return diodes, used_ids, leftovers
 
 
 def _polyline_length(points):
@@ -655,6 +1156,561 @@ def _wire_candidates(active, used):
         for a, b in _polyline_segments(stroke, min_len=1.0):
             result.append((stroke["id"], a, b))
     return result
+
+
+def _joined_labels(labels):
+    return join_component_labels(labels)
+
+
+def _nearest_label(labels, point, pattern, limit):
+    best = None
+    for item in _joined_labels(labels):
+        if not re.fullmatch(pattern, item["text"], re.I):
+            continue
+        box = item["bbox"]
+        center = _bbox_center(box)
+        # Prefer distance to the label box, then to its centre.
+        distance = min(
+            _point_bbox_dist(point, box),
+            _dist(point, center) * 0.85,
+        )
+        if distance <= limit and (best is None or distance < best[0]):
+            best = (distance, item["text"])
+    return best[1] if best else None
+
+
+def _fill_triangle(fill):
+    """Return arrow triangle geometry from a filled polygon, or None."""
+    color = fill.get("fill")
+    if color and len(color) >= 3 and min(color[:3]) >= 240:
+        return None
+    pts = []
+    for x, y in fill.get("points", ()):
+        p = (float(x), float(y))
+        if not pts or _dist(pts[-1], p) > 0.25:
+            pts.append(p)
+    if len(pts) >= 2 and _dist(pts[0], pts[-1]) <= 0.25:
+        pts.pop()
+    if len(pts) != 3:
+        return None
+    box = fill["bbox"]
+    if max(box[2] - box[0], box[3] - box[1]) > 14:
+        return None
+    a, b, c = pts
+    # Arrowheads are nearly equilateral; the base is the shortest side and the
+    # apex is the vertex opposite it.
+    sides = [(_dist(a, b), c), (_dist(a, c), b), (_dist(b, c), a)]
+    shortest, apex = min(sides, key=lambda row: row[0])
+    others = [p for p in pts if p is not apex]
+    base_mid = ((others[0][0] + others[1][0]) / 2, (others[0][1] + others[1][1]) / 2)
+    direction = _sub(apex, base_mid)
+    if _length(direction) < 0.2:
+        return None
+    centroid = ((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3)
+    return {
+        "points": pts,
+        "centroid": centroid,
+        "apex": apex,
+        "base_mid": base_mid,
+        "direction": _unit(direction),
+        "bbox": box,
+    }
+
+
+def _point_on_or_near(point, a, b, tol=1.2):
+    return point_segment_distance(point, a, b) <= tol
+
+
+def _nearest_other_point(active, excludes, targets, tol=3.0):
+    """Find a nearby wire/lead attach point for a symbol terminal."""
+    best = None
+    for stroke in active:
+        if stroke["id"] in excludes or stroke.get("closed"):
+            continue
+        pts = stroke["points"]
+        if len(pts) > 12:
+            continue
+        for a, b in zip(pts, pts[1:]):
+            if _dist(a, b) < 0.6:
+                continue
+            for target in targets:
+                # Clamp the target onto this segment.
+                v = _sub(b, a)
+                length2 = _dot(v, v)
+                if length2 < 1e-9:
+                    continue
+                t = max(0.0, min(1.0, _dot(_sub(target, a), v) / length2))
+                foot = (a[0] + t * v[0], a[1] + t * v[1])
+                distance = _dist(target, foot)
+                if distance <= tol and (best is None or distance < best[0]):
+                    best = (distance, foot)
+    return best[1] if best else None
+
+
+def _find_bjts(active, fills, labels, used):
+    """Recognise bipolar junction transistors from base bar + two branches.
+
+    Works for NPN and PNP, all four rotations, with the base bar horizontal or
+    vertical.  The emitter is the branched lead that carries the arrowhead;
+    the arrow direction (away from base = NPN, toward base = PNP) sets polarity.
+    """
+    used_ids = set()
+    transistors = []
+    bars = []
+    for stroke in active:
+        if stroke["id"] in used or stroke["id"] in used_ids:
+            continue
+        if stroke.get("closed") or stroke.get("curved"):
+            continue
+        pts = stroke["points"]
+        if len(pts) != 2:
+            continue
+        if not _straight_axis(pts[0], pts[1], tol=0.35):
+            continue
+        length = _dist(pts[0], pts[1])
+        if 8.0 <= length <= 34.0:
+            bars.append(stroke)
+    for bar in bars:
+        if bar["id"] in used_ids:
+            continue
+        a, b = bar["points"]
+        m = _mul(_add(a, b), 0.5)
+        u = _unit(_sub(b, a))
+        n = (-u[1], u[0])
+        length = _dist(a, b)
+        # Base lead: perpendicular segment touching the bar midpoint and
+        # pointing away from the collector/emitter branches.
+        base_lead = None
+        for stroke in active:
+            if (
+                stroke["id"] in used
+                or stroke["id"] in used_ids
+                or stroke["id"] == bar["id"]
+                or stroke.get("closed")
+                or stroke.get("curved")
+            ):
+                continue
+            pts = stroke["points"]
+            if len(pts) > 8:
+                continue
+            for p, q in zip(pts, pts[1:]):
+                for end, far in ((p, q), (q, p)):
+                    if _dist(end, m) > 1.4:
+                        continue
+                    direction = _sub(far, end)
+                    lead_len = _length(direction)
+                    if lead_len < 2.0:
+                        continue
+                    if abs(_dot(_unit(direction), u)) > 0.4:
+                        continue
+                    side = 1 if _dot(direction, n) > 0 else -1
+                    candidate = {
+                        "stroke": stroke,
+                        "end": end,
+                        "far": far,
+                        "side": side,
+                        "len": lead_len,
+                        "point_index": pts.index(far) if far in pts else 0,
+                    }
+                    if base_lead is None or candidate["len"] > base_lead["len"]:
+                        base_lead = candidate
+        if base_lead is None:
+            continue
+        n_out = _mul(n, -base_lead["side"])
+        branches = {1: None, -1: None}
+        for stroke in active:
+            if (
+                stroke["id"] in used
+                or stroke["id"] in used_ids
+                or stroke["id"] in (bar["id"], base_lead["stroke"]["id"])
+                or stroke.get("closed")
+                or stroke.get("curved")
+            ):
+                continue
+            pts = stroke["points"]
+            if len(pts) > 6 or len(pts) < 2:
+                continue
+            for index, (p, q) in enumerate(zip(pts, pts[1:])):
+                if index != 0:
+                    continue
+                v = _sub(p, m)
+                along = _dot(v, u)
+                perp = _dot(v, n)
+                if abs(perp) > 1.5:
+                    continue
+                if not (0.10 * length <= abs(along) <= 0.50 * length):
+                    continue
+                direction = _sub(q, p)
+                outward = _dot(direction, n_out)
+                if outward < 3.0 or outward > 34.0:
+                    continue
+                lateral = _dot(direction, u)
+                if abs(lateral) > outward * 0.92:
+                    continue
+                term = q
+                for r in pts[index + 2 :]:
+                    if _dot(_sub(r, term), n_out) >= -0.5:
+                        term = r
+                    else:
+                        break
+                side_along = 1 if along > 0 else -1
+                score = outward + abs(lateral) * 0.1
+                current = branches[side_along]
+                if current is None or score > current["score"]:
+                    branches[side_along] = {
+                        "stroke": stroke,
+                        "p": p,
+                        "q": q,
+                        "term": term,
+                        "vector": direction,
+                        "score": score,
+                        "side": side_along,
+                    }
+        if not branches[1] or not branches[-1]:
+            continue
+        branch_list = [branches[1], branches[-1]]
+        # Arrowhead triangle on one of the two branches identifies the emitter.
+        emitter = None
+        polarity = None
+        emitter_arrow = None
+        for fill in fills:
+            triangle = _fill_triangle(fill)
+            if triangle is None:
+                continue
+            best_branch = None
+            best_dist = 4.8
+            for branch in branch_list:
+                for point in (branch["p"], branch["q"]):
+                    if _dist(triangle["centroid"], point) < best_dist:
+                        best_dist = _dist(triangle["centroid"], point)
+                        best_branch = branch
+                if point_segment_distance(
+                    triangle["centroid"], branch["p"], branch["q"]
+                ) < best_dist:
+                    best_dist = point_segment_distance(
+                        triangle["centroid"], branch["p"], branch["q"]
+                    )
+                    best_branch = branch
+            if best_branch is None:
+                continue
+            if emitter is not None and best_branch is not emitter:
+                continue
+            emitter = best_branch
+            emitter_arrow = triangle
+            vector = _sub(best_branch["q"], best_branch["p"])
+            projection = _dot(_sub(triangle["centroid"], best_branch["p"]), vector) / max(
+                _dot(vector, vector), 1e-6
+            )
+            polarity = "npn" if projection >= 0.42 else "pnp"
+        if emitter is None:
+            continue
+        collector = next(branch for branch in branch_list if branch is not emitter)
+        # Printed labels may confirm or override the geometric polarity.
+        center = _mul(_add(a, b), 0.5)
+        printed_polarity = _nearest_label(labels, center, r"(?:NPN|PNP)", 42.0)
+        if printed_polarity:
+            polarity = printed_polarity.lower()
+        model = "QNPN" if polarity == "npn" else "QPNP"
+        printed_id = _nearest_label(labels, center, ID_PATTERNS["Q"], 46.0)
+        snap_targets = [emitter["term"]]
+        if emitter_arrow is not None:
+            snap_targets.extend([emitter_arrow["centroid"], *emitter_arrow["points"]])
+        emitter_term = _nearest_other_point(
+            active,
+            used
+            | used_ids
+            | {
+                emitter["stroke"]["id"],
+                collector["stroke"]["id"],
+                bar["id"],
+            },
+            snap_targets,
+            tol=5.4,
+        ) or emitter["term"]
+        pins = [
+            {"name": "c", "point": collector["term"]},
+            {"name": "b", "point": base_lead["far"]},
+            {"name": "e", "point": emitter_term},
+        ]
+        boxes = [
+            bar["bbox"],
+            emitter["stroke"]["bbox"],
+            collector["stroke"]["bbox"],
+        ]
+        bbox = _bbox_union(boxes)
+        transistors.append({
+            "kind": "Q",
+            "pins": pins,
+            "bbox": bbox,
+            "orientation": math.degrees(math.atan2(u[1], u[0])),
+            "strokes": [bar["id"], emitter["stroke"]["id"], collector["stroke"]["id"]],
+            "subtype": polarity,
+            "model": model,
+            "value": model,
+            "confidence": 0.88,
+            "designator": printed_id,
+            "_printed_id": printed_id,
+            "evidence": [
+                {"kind": "bjt-base-bar", "stroke": bar["id"]},
+                {"kind": "bjt-emitter-arrow", "polarity": polarity},
+            ],
+        })
+        used_ids.update({bar["id"], emitter["stroke"]["id"], collector["stroke"]["id"]})
+    return transistors, used_ids
+
+
+def _find_mosfets(active, fills, labels, used):
+    """Recognise enhancement MOSFETs from gate/channel bars and source arrow.
+
+    Supports NMOS/PMOS, vertical or horizontal orientation.  The source lead
+    carries the arrowhead; gate pin sits on the gate bar midpoint and the
+    fourth (bulk) pin uses the source terminal.
+    """
+    used_ids = set()
+    transistors = []
+    bars = []
+    for stroke in active:
+        if stroke["id"] in used or stroke["id"] in used_ids:
+            continue
+        if stroke.get("closed") or stroke.get("curved"):
+            continue
+        pts = stroke["points"]
+        if len(pts) != 2:
+            continue
+        axis = _straight_axis(pts[0], pts[1], tol=0.35)
+        if not axis:
+            continue
+        length = _dist(pts[0], pts[1])
+        if 10.0 <= length <= 34.0:
+            bars.append((stroke, axis, length))
+    for gate, axis, gate_len in bars:
+        if gate["id"] in used_ids:
+            continue
+        a, b = gate["points"]
+        gate_mid = _mul(_add(a, b), 0.5)
+        u = _unit(_sub(b, a))
+        n = (-u[1], u[0])
+        # The gate bar has a perpendicular lead attached at its midpoint.
+        gate_lead = None
+        for stroke in active:
+            if (
+                stroke["id"] in used
+                or stroke["id"] in used_ids
+                or stroke["id"] == gate["id"]
+                or stroke.get("closed")
+                or stroke.get("curved")
+            ):
+                continue
+            pts = stroke["points"]
+            if len(pts) > 8:
+                continue
+            for p, q in zip(pts, pts[1:]):
+                for end, far in ((p, q), (q, p)):
+                    if _dist(end, gate_mid) > 1.4:
+                        continue
+                    direction = _sub(far, end)
+                    lead_len = _length(direction)
+                    if lead_len < 2.0:
+                        continue
+                    if abs(_dot(_unit(direction), u)) > 0.45:
+                        continue
+                    side = 1 if _dot(direction, n) > 0 else -1
+                    candidate = (lead_len, stroke, far, side)
+                    if gate_lead is None or candidate[0] > gate_lead[0]:
+                        gate_lead = candidate
+        if gate_lead is None:
+            continue
+        _, lead_stroke, _, gate_side = gate_lead
+        # Find the parallel channel bar on the opposite side of the gate lead.
+        channel = None
+        best_gap = None
+        for other, other_axis, other_len in bars:
+            if other["id"] == gate["id"] or other["id"] in used_ids or other["id"] == lead_stroke["id"]:
+                continue
+            if other_axis != axis:
+                continue
+            if not (0.72 * gate_len <= other_len <= 1.55 * gate_len):
+                continue
+            oa, ob = other["points"]
+            om = _mul(_add(oa, ob), 0.5)
+            delta = _sub(om, gate_mid)
+            gap = _dot(delta, n) * (-gate_side)
+            if gap < 2.2 or gap > 11.0:
+                continue
+            along = abs(_dot(delta, u))
+            if along > 4.0:
+                continue
+            if best_gap is None or gap < best_gap:
+                best_gap = gap
+                channel = (other, u, n, gate_side)
+        if channel is None:
+            continue
+        channel_stroke, cu, cn, side = channel
+        # Channel side normal points from gate toward channel.
+        n_channel = _mul(cn, -side)
+        # Normalise n_channel so it points from gate to channel.
+        mid_delta = _sub(
+            _mul(_add(*channel_stroke["points"]), 0.5), gate_mid
+        )
+        if _dot(mid_delta, n_channel) < 0:
+            n_channel = _mul(n_channel, -1)
+        ca, cb = channel_stroke["points"]
+        cm = _mul(_add(ca, cb), 0.5)
+        c_len = _dist(ca, cb)
+        leads = {1: None, -1: None}
+        for stroke in active:
+            if (
+                stroke["id"] in used
+                or stroke["id"] in used_ids
+                or stroke["id"] in (gate["id"], channel_stroke["id"], lead_stroke["id"])
+                or stroke.get("closed")
+                or stroke.get("curved")
+            ):
+                continue
+            pts = stroke["points"]
+            if len(pts) > 7 or len(pts) < 2:
+                continue
+            # A channel lead starts on the channel bar away from its midpoint.
+            p = pts[0]
+            q = pts[1]
+            v = _sub(p, cm)
+            along = _dot(v, cu)
+            perp = _dot(v, n_channel)
+            # Some symbols stop the drawn lead under the arrowhead, so allow
+            # the lead to start a few points off the channel bar.
+            if perp < -1.6 or perp > 11.5:
+                continue
+            if not (0.12 * c_len <= abs(along) <= 0.48 * c_len):
+                continue
+            direction = _sub(q, p)
+            outward = _dot(direction, n_channel)
+            if outward < 2.0 or outward > 26.0:
+                continue
+            lateral = abs(_dot(direction, cu))
+            if lateral > outward * 0.95 + 2.5:
+                continue
+            term = q
+            for r in pts[2:]:
+                if _dot(_sub(r, term), n_channel) >= -1.0 or abs(_dot(_sub(r, term), n_channel)) < 24:
+                    term = r
+                else:
+                    break
+            sign = 1 if along > 0 else -1
+            score = outward + abs(along)
+            current = leads[sign]
+            if current is None or score > current["score"]:
+                leads[sign] = {
+                    "stroke": stroke,
+                    "p": p,
+                    "q": q,
+                    "term": term,
+                    "direction": direction,
+                    "score": score,
+                }
+        if not leads[1] or not leads[-1]:
+            continue
+        lead_list = [leads[1], leads[-1]]
+        source = None
+        source_arrow = None
+        mos_type = None
+        for fill in fills:
+            triangle = _fill_triangle(fill)
+            if triangle is None:
+                continue
+            best_lead = None
+            best_dist = 4.8
+            for lead in lead_list:
+                distance = point_segment_distance(
+                    triangle["centroid"], lead["p"], lead["q"]
+                )
+                if distance < best_dist:
+                    best_dist = distance
+                    best_lead = lead
+            if best_lead is None:
+                continue
+            if source is not None and best_lead is not source:
+                continue
+            source = best_lead
+            source_arrow = triangle
+            outward = _unit(best_lead["direction"])
+            # The arrow nose is the triangle vertex whose projection along the
+            # lead differs from the other two (the base is perpendicular).
+            tri = triangle["points"]
+            projections = [_dot(p, outward) for p in tri]
+            outlier_scores = []
+            for index in range(len(tri)):
+                others = [projections[j] for j in range(len(tri)) if j != index]
+                outlier_scores.append(abs(projections[index] - sum(others) / len(others)))
+            apex_index = max(range(len(tri)), key=lambda i: outlier_scores[i])
+            apex = tri[apex_index]
+            base_pts = [tri[j] for j in range(len(tri)) if j != apex_index]
+            base_mid = (
+                sum(p[0] for p in base_pts) / len(base_pts),
+                sum(p[1] for p in base_pts) / len(base_pts),
+            )
+            arrow_dir = _unit(_sub(apex, base_mid))
+            dot = _dot(arrow_dir, outward)
+            mos_type = "nmos" if dot >= -0.1 else "pmos"
+        if source is None:
+            continue
+        drain = next(lead for lead in lead_list if lead is not source)
+        center = _mul(_add(ca, cb), 0.5)
+        printed_type = _nearest_label(labels, center, r"(?:NMOS|PMOS)", 40.0)
+        if printed_type:
+            mos_type = printed_type.lower()
+        printed_id = _nearest_label(labels, center, ID_PATTERNS["M"], 46.0)
+        model = "MN" if mos_type == "nmos" else "MP"
+        # The source lead often ends under the arrowhead; snap to a nearby
+        # wire endpoint so ground/supply connections are preserved.
+        source_term = source["term"]
+        snap_targets = [source["term"], source_arrow["centroid"], *source_arrow["points"]]
+        snap = _nearest_other_point(
+            active,
+            {
+                source["stroke"]["id"],
+                channel_stroke["id"],
+                gate["id"],
+                drain["stroke"]["id"],
+            },
+            snap_targets,
+            tol=2.8,
+        )
+        if snap is not None:
+            source_term = snap
+        pins = [
+            {"name": "d", "point": drain["term"]},
+            {"name": "g", "point": gate_mid},
+            {"name": "s", "point": source_term},
+            {"name": "b", "point": source_term},
+        ]
+        bbox = _bbox_union([
+            gate["bbox"], channel_stroke["bbox"], source["stroke"]["bbox"], drain["stroke"]["bbox"],
+        ])
+        transistors.append({
+            "kind": "M",
+            "pins": pins,
+            "bbox": bbox,
+            "orientation": math.degrees(math.atan2(u[1], u[0])),
+            "strokes": [
+                gate["id"], channel_stroke["id"],
+                source["stroke"]["id"], drain["stroke"]["id"],
+            ],
+            "subtype": mos_type,
+            "model": model,
+            "value": model,
+            "confidence": 0.88,
+            "designator": printed_id,
+            "_printed_id": printed_id,
+            "evidence": [
+                {"kind": "mosfet-bars", "gate": gate["id"], "channel": channel_stroke["id"]},
+                {"kind": "mosfet-source-arrow", "polarity": mos_type},
+            ],
+        })
+        used_ids.update({
+            gate["id"], channel_stroke["id"],
+            source["stroke"]["id"], drain["stroke"]["id"],
+        })
+    return transistors, used_ids
 
 
 def _short_glyph_strokes(active, used, excludes=()):
@@ -969,6 +2025,9 @@ def _junction_dots(fills, active):
     dots = []
     for stroke in fills:
         box = stroke["bbox"]
+        fill = stroke.get("fill")
+        if fill and len(fill) >= 3 and min(fill[:3]) >= 240:
+            continue
         w, h = box[2] - box[0], box[3] - box[1]
         if not 1.2 <= max(w, h) <= 11.0:
             continue
@@ -994,21 +2053,66 @@ def _wire_segments(active, used):
             continue
         found = []
         for a, b in _polyline_segments(stroke, min_len=1.2):
-            axis = _straight_axis(a, b, tol=0.35)
+            dx = abs(a[0] - b[0])
+            dy = abs(a[1] - b[1])
+            span = math.hypot(dx, dy)
+            tolerance = max(1.0, 0.05 * span)
+            axis = "v" if dx <= tolerance else ("h" if dy <= tolerance else None)
             if not axis:
                 continue
-            # Snap tiny anti-alias deviation to exact axis.
-            if axis == "h":
-                y = (a[1] + b[1]) / 2
-                a2, b2 = (a[0], y), (b[0], y)
-            else:
-                x = (a[0] + b[0]) / 2
-                a2, b2 = (x, a[1]), (x, b[1])
-            found.append((a2, b2))
+            # Keep original endpoints so component pins on slightly skewed
+            # PDF paths stay attached; collinear gaps are closed separately.
+            found.append(((float(a[0]), float(a[1])), (float(b[0]), float(b[1]))))
         if found:
             segments.extend((stroke["id"], a, b) for a, b in found)
             wire_strokes.append({"stroke": stroke, "segments": found})
     return segments, wire_strokes
+
+
+def _wire_gap_bridges(wire_segments, max_gap=2.8):
+    """Close tiny gaps between separately drawn wire strokes.
+
+    Handouts exported from drawing tools often leave 1-2 pt slack at L
+    corners and T junctions.  Only nearby endpoints/orthogonal touches are
+    bridged; ordinary interior crossings stay electrically separate.
+    """
+    bridges = []
+    for i, (sid_i, a, b) in enumerate(wire_segments):
+        u1 = _unit(_sub(b, a))
+        for p in (a, b):
+            for j, (sid_j, c, d) in enumerate(wire_segments):
+                if i == j:
+                    continue
+                v = _sub(d, c)
+                length2 = _dot(v, v)
+                if length2 < 1e-9:
+                    continue
+                t = max(0.0, min(1.0, _dot(_sub(p, c), v) / length2))
+                q = (c[0] + t * v[0], c[1] + t * v[1])
+                gap = _dist(p, q)
+                if not 0.2 < gap <= max_gap:
+                    continue
+                u2 = _unit(v)
+                interior = 0.03 < t < 0.97
+                if interior:
+                    # Endpoint touching the middle of another wire (T).
+                    if gap > 2.0 or abs(_dot(u1, u2)) > 0.35:
+                        continue
+                else:
+                    # Endpoint-to-endpoint L corner or collinear gap.
+                    if abs(_dot(u1, u2)) > 0.35 and abs(_cross(u1, u2)) > 0.35:
+                        continue
+                mid = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+                if any(_dist(mid, item["mid"]) <= 0.8 for item in bridges):
+                    continue
+                bridges.append({
+                    "mid": mid,
+                    "p": p,
+                    "q": q,
+                    "strokes": [sid_i, sid_j],
+                    "gap": gap,
+                })
+    return bridges
 
 
 def _t_junctions(segments):
@@ -1170,9 +2274,10 @@ def join_component_labels(labels):
             "right": label["bbox"][2],
             "top": label["bbox"][3],
         })
+    runs.sort(key=lambda run: (run["x"], -run["y"]))
     used = set()
     merged = []
-    start_re = re.compile(r"^[RCLDQMUVIGB]|^[β\d.+-]")
+    start_re = re.compile(r"^[RCLDQMUVIGB]|^[a-z]$|^[β\d.+-]")
     for i, run in enumerate(runs):
         if i in used or not start_re.match(run["text"]):
             continue
@@ -1184,7 +2289,7 @@ def join_component_labels(labels):
             for j, other in enumerate(runs):
                 if j in used or other["id"] == run["id"]:
                     continue
-                if not (right - 1.4 <= other["x"] <= right + 3.2):
+                if not (right - 2.5 <= other["x"] <= right + 3.2):
                     continue
                 if abs(other["y"] - y) > 4.6 and abs(other["y"] - run["y"]) > 4.6:
                     continue
@@ -1203,6 +2308,10 @@ def join_component_labels(labels):
             right = max(right, other["right"])
             top = max(top, other["top"])
             used.add(j)
+            # A complete reference designator (M1, R2, QA...) must not absorb
+            # the next adjacent label (M2, value, polarity word).
+            if re.fullmatch(r"[A-Za-z]{1,3}\d{1,4}", text):
+                break
         merged.append({"text": text, "bbox": (x, y, right, top)})
     for i, run in enumerate(runs):
         if i not in used:
@@ -1252,12 +2361,12 @@ def _normalize_value(text, kind):
 
 
 ID_PATTERNS = {
-    "R": r"R(?:[A-Za-z]{0,3}\d{0,3}[A-Za-z]?|\d{1,3})",
-    "C": r"C(?:[A-Za-z]{0,3}\d{0,3}[A-Za-z]?|\d{1,3})",
-    "L": r"L(?:[A-Za-z]{0,3}\d{0,3}[A-Za-z]?|\d{1,3})",
-    "D": r"D(?:[A-Za-z]{0,3}\d{0,3}[A-Za-z]?|\d{1,3})",
-    "Q": r"Q(?:[A-Za-z]{0,3}\d{0,3}[A-Za-z]?|\d{1,3})",
-    "M": r"M(?:[A-Za-z]{0,3}\d{0,3}[A-Za-z]?|\d{1,3})",
+    "R": r"R(?:[A-Za-z]{1,4}\d{0,3}|\d{1,3}[A-Za-z]?)",
+    "C": r"C(?:[A-Za-z]{1,4}\d{0,3}|\d{1,3}[A-Za-z]?)",
+    "L": r"L(?:[A-Za-z]{1,4}\d{0,3}|\d{1,3}[A-Za-z]?)",
+    "D": r"D(?:[A-Za-z]{1,4}\d{0,3}|\d{1,3}[A-Za-z]?)",
+    "Q": r"Q(?:[A-Za-z]{1,3}\d{0,3}|\d{1,3}[A-Za-z]?)",
+    "M": r"M(?:[A-Za-z]{1,3}\d{0,3}|\d{1,3}[A-Za-z]?)",
     "E": r"(?:U|E|IC|OP)(?:\d{1,3})",
 }
 
@@ -1273,19 +2382,23 @@ def attach_component_labels(components, labels):
     for component in components:
         component.pop("_value_claims", None)
         component.pop("_ambiguous_value", None)
-        component["_printed_id"] = None
+        component["_printed_id"] = (
+            component.get("_printed_id") or component.get("designator")
+        )
         component["_printed_value"] = None
     joined = join_component_labels(labels)
 
     def nearest(item, kind):
-        cx, cy = _bbox_center(item["bbox"])
+        label_box = item["bbox"]
         scored = []
         for ci, component in enumerate(components):
             if component["kind"] != kind:
                 continue
             box = component["bbox"]
-            dist = _point_bbox_dist((cx, cy), box)
-            limit = max(25.0, 1.2 * max(box[2] - box[0], box[3] - box[1]))
+            dx = max(0.0, box[0] - label_box[2], label_box[0] - box[2])
+            dy = max(0.0, box[1] - label_box[3], label_box[1] - box[3])
+            dist = math.hypot(dx, dy)
+            limit = max(36.0, 1.8 * max(box[2] - box[0], box[3] - box[1]))
             if dist <= limit:
                 scored.append((dist, ci, box))
         if not scored:
@@ -1361,7 +2474,7 @@ def attach_component_labels(components, labels):
 
     # IDs by kind: every candidate must name one unique nearest component.
     id_hits = []
-    for item in joined:
+    for label_index, item in enumerate(joined):
         text = item["text"].strip()
         if not text or len(text) > 10:
             continue
@@ -1370,38 +2483,21 @@ def attach_component_labels(components, labels):
                 near = nearest(item, kind)
                 if near is not None:
                     dist, ci = near
-                    id_hits.append((dist, ci, text, kind, item))
+                    id_hits.append((dist, ci, text, kind, label_index))
                 break
+    # Global greedy assignment: closer labels win their component, so port
+    # annotations such as Rout/Rin cannot steal a component from its real
+    # designator just because they were iterated first.
     id_hits.sort(key=lambda row: row[0])
-    claimed_ids = {}
     claimed_components = {}
-    rejected_ids = set()
-    rejected_components = set()
-    for dist, ci, text, kind, item in id_hits:
-        if ci in rejected_components or text in rejected_ids:
+    used_labels = set()
+    for dist, ci, text, kind, label_index in id_hits:
+        if label_index in used_labels or ci in claimed_components:
             continue
-        if text in claimed_ids and claimed_ids[text] != ci:
-            rejected_ids.add(text)
-            continue
-        if ci in claimed_components and claimed_components[ci] != text:
-            rejected_components.add(ci)
-            continue
-        rival = next(
-            (
-                row for row in id_hits
-                if row[1] != ci and row[4] is item and row[0] - dist < 2.5
-            ),
-            None,
-        )
-        if rival is not None:
-            rejected_components.update((ci, rival[1]))
-            continue
-        if text in claimed_ids and claimed_components.get(claimed_ids[text]) is None:
-            continue
-        claimed_ids[text] = ci
+        used_labels.add(label_index)
         claimed_components[ci] = text
     for ci, text in claimed_components.items():
-        if ci not in rejected_components and claimed_ids.get(text) == ci:
+        if not components[ci].get("_printed_id"):
             components[ci]["_printed_id"] = text
     return claimed_components
 
@@ -1454,6 +2550,8 @@ def _assign_component_names(graph, components, logger=None):
             value = c.get("_printed_value") or "?"
         if c["kind"] == "E":
             value = c.get("value") if c.get("value") not in (None, "?") else (value if value != "?" else "100k")
+        if c["kind"] in ("Q", "M", "D", "V", "I") and c.get("value") not in (None, "?"):
+            value = c["value"]
         c["value"] = value
     return assigned_id
 
@@ -1525,6 +2623,128 @@ def segment_figures(geom, *, gap=12.0):
     return figures
 
 
+def _net_label(text):
+    """Return (normalized-name, kind) for printed net/port labels."""
+    s = re.sub(r"\s+", "", str(text or "")).replace("−", "-").replace("–", "-")
+    low = s.lower()
+    if low in ("gnd", "ground"):
+        return "0", "ground"
+    if re.fullmatch(r"(?:vcc|vdd|vee|vss|vpos|vneg|v\+|v-)", low):
+        return low, "supply"
+    numeric = re.fullmatch(r"([+-]?)(\d+(?:\.\d+)?)v(dc)?", low)
+    if numeric and (numeric[1] or numeric[3]):
+        sign = "p" if numeric[1] != "-" else "n"
+        number = numeric[2].replace(".", "_")
+        return f"rail_{sign}{number}", "numeric_rail"
+    if re.fullmatch(r"v(?:in|out|o|i|s|sig|b|b1|b2|d|g|ref)", low):
+        if low in ("vin", "vi"):
+            return "vin", "signal"
+        if low in ("vout", "vo"):
+            return "out", "signal"
+        return low, "signal"
+    return None
+
+
+def _find_ports(active, fills, labels, wire_segments, resolver):
+    """Find net labels at wire ends and open terminal circles."""
+    circles = []
+    for fill in fills:
+        box = fill["bbox"]
+        w, h = box[2] - box[0], box[3] - box[1]
+        if 3.0 <= w <= 10.0 and 3.0 <= h <= 10.0 and 0.7 <= w / max(h, 0.1) <= 1.4:
+            circles.append(_bbox_center(box))
+    for stroke in active:
+        if not stroke.get("closed") or not stroke.get("curved"):
+            continue
+        box = stroke["bbox"]
+        w, h = box[2] - box[0], box[3] - box[1]
+        if 3.0 <= w <= 10.0 and 3.0 <= h <= 10.0 and 0.7 <= w / max(h, 0.1) <= 1.4:
+            circles.append(_bbox_center(box))
+    endpoints = []
+    for _, a, b in wire_segments:
+        endpoints.extend([tuple(a), tuple(b)])
+    named = []
+    for item in _joined_labels(labels):
+        parsed = _net_label(item["text"])
+        if parsed is None:
+            continue
+        name, kind = parsed
+        box = item["bbox"]
+        center = _bbox_center(box)
+        anchor = None
+        best = None
+        circle_anchor = False
+        for circle in circles:
+            distance = _point_bbox_dist(circle, box)
+            if distance <= 22.0 and (best is None or distance < best):
+                best = distance
+                anchor = circle
+                circle_anchor = True
+        if anchor is None:
+            for point in endpoints:
+                distance = _point_bbox_dist(point, box)
+                if distance <= 12.0 and (best is None or distance < best):
+                    best = distance
+                    anchor = point
+        if anchor is None:
+            continue
+        roots = resolver.roots_at(
+            anchor, tol=max(resolver.tol, 6.0 if circle_anchor else 3.0)
+        )
+        if not roots:
+            continue
+        named.append({
+            "name": name,
+            "kind": kind,
+            "text": item["text"],
+            "point": anchor,
+            "roots": set(roots),
+            "label_center": center,
+        })
+    # Merge entries sharing a name (global net labels, e.g. several Vcc ports).
+    grouped = {}
+    for entry in named:
+        key = (entry["name"], entry["kind"])
+        if key not in grouped:
+            grouped[key] = {**entry, "roots": set(entry["roots"])}
+        else:
+            grouped[key]["roots"].update(entry["roots"])
+    return grouped
+
+
+def _snap_component_pins(components, wire_segments, min_gap=0.65, max_gap=1.9):
+    """Close sub-2pt drawing gaps between component leads and wire ends."""
+    for component in components:
+        for pin in component.get("pins", []):
+            point = (float(pin["point"][0]), float(pin["point"][1]))
+            best = None
+            for _, a, b in wire_segments:
+                v = _sub(b, a)
+                length2 = _dot(v, v)
+                if length2 < 1e-9:
+                    continue
+                t = max(0.0, min(1.0, _dot(_sub(point, a), v) / length2))
+                foot = (a[0] + t * v[0], a[1] + t * v[1])
+                distance = _dist(point, foot)
+                if best is None or distance < best[0]:
+                    best = (distance, foot)
+            if best is not None and min_gap < best[0] <= max_gap:
+                pin["point"] = (best[1][0], best[1][1])
+
+
+def _rebuild_graph_nets(graph):
+    nets = {}
+    for component in graph.get("components", []):
+        for pin in component.get("pins", []):
+            name = pin.get("net") or "?"
+            entry = nets.setdefault(
+                name,
+                {"name": name, "pins": [], "ground": name == "0"},
+            )
+            entry["pins"].append({"component": component["id"], "pin": pin["name"]})
+    graph["nets"] = sorted(nets.values(), key=lambda n: (n["name"] != "0", n["name"]))
+
+
 def _trace_figure(figure, page, fig_index, page_size):
     active = [dict(s) for s in figure["drawable"]]
     # Local ids are unique; use fresh sequential IDs for recognizers.
@@ -1560,9 +2780,38 @@ def _trace_figure(figure, page, fig_index, page_size):
             "synthetic": "zigzag-lead",
         })
         next_id += 1
+    diodes, d_used, diode_leftovers = _find_diodes(active, fills, labels, used)
+    used.update(d_used)
+    next_id = max((s["id"] for s in active), default=-1) + 1
+    for points in diode_leftovers:
+        pts = tuple((float(x), float(y)) for x, y in points)
+        if len(pts) < 2 or _dist(pts[0], pts[-1]) < 0.3:
+            continue
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        active.append({
+            "id": next_id,
+            "points": pts,
+            "closed": False,
+            "curved": False,
+            "filled": False,
+            "stroked": True,
+            "stroke": None,
+            "fill": None,
+            "width": 1.0,
+            "bbox": (min(xs), min(ys), max(xs), max(ys)),
+            "synthetic": "diode-lead",
+        })
+        next_id += 1
+    sources, s_used = _find_sources(active, fills, labels, used)
+    used.update(s_used)
+    bjts, b_used = _find_bjts(active, fills, labels, used)
+    used.update(b_used)
+    mosfets, m_used = _find_mosfets(active, fills, labels, used)
+    used.update(m_used)
     opamps, o_used = _find_opamps(active, fills, labels, used)
     used.update(o_used)
-    components = [*resistors, *capacitors, *opamps]
+    components = [*resistors, *capacitors, *diodes, *sources, *bjts, *mosfets, *opamps]
     if not components:
         return None, {"reason": "no recognized electrical symbols", "strokes": len(active)}
     # A figure needs at least a two-terminal part or active device + wires.
@@ -1571,6 +2820,13 @@ def _trace_figure(figure, page, fig_index, page_size):
     wire_segments, wire_strokes = _wire_segments(active, used)
     dots = _junction_dots(fills, active)
     t_points = _t_junctions(wire_segments)
+    bridges = _wire_gap_bridges(wire_segments)
+    bridge_evidence = {}
+    for bridge_index, item in enumerate(bridges):
+        synthetic_id = -1000 - bridge_index
+        wire_segments.append((synthetic_id, item["p"], item["q"]))
+        bridge_evidence[synthetic_id] = item
+    _snap_component_pins(components, wire_segments)
     junction_records = [
         {"point": d["point"], "kind": "dot", "verified": True, "evidence": [{"kind": "filled-dot", "stroke": d["stroke"]}]}
         for d in dots
@@ -1723,12 +2979,57 @@ def _trace_figure(figure, page, fig_index, page_size):
     for key in raw_keys.values():
         if isinstance(key, tuple) and key[0] == "wire" and key[1] in ground_roots:
             ground_keys.add(key)
+    # Named net labels at wire ends / terminal circles merge wire islands and
+    # provide readable net names (Vcc, Vee, Vin, Vout, VDD...).
+    preferred = {}
+    ports = _find_ports(active, fills, labels, wire_segments, resolver)
+    connected_roots = {
+        value[1]
+        for value in raw_keys.values()
+        if isinstance(value, tuple) and value[0] == "wire"
+    }
+    for entry in ports.values():
+        roots = set(entry["roots"])
+        if roots & connected_roots:
+            continue
+        if entry["kind"] != "signal":
+            # Supply labels on unused stubs (op-amp power pins) must never be
+            # snapped onto a neighbouring signal wire.
+            entry["roots"] = set()
+            continue
+        # A floating label stub (Vin/Vout marker ending a few points away from
+        # the drawn node) names the nearest connected wire node.
+        port_points = []
+        for index, (a, b) in enumerate(segments):
+            if resolver.root(index) in roots:
+                port_points.extend([tuple(a), tuple(b)])
+        if not port_points:
+            port_points = [tuple(entry["point"])]
+        best = None
+        for index, (a, b) in enumerate(segments):
+            root = resolver.root(index)
+            if root not in connected_roots:
+                continue
+            for point in port_points:
+                distance = point_segment_distance(point, a, b)
+                if best is None or distance < best[0]:
+                    best = (distance, root)
+        entry["roots"] = {best[1]} if best is not None and best[0] <= 14.0 else set()
+    for (name, kind), entry in ports.items():
+        canonical = ("ground", "0") if kind == "ground" else ("label", name)
+        for root in entry["roots"]:
+            for key, value in list(raw_keys.items()):
+                if value == ("wire", root):
+                    raw_keys[key] = canonical
+        if kind == "ground":
+            ground_keys.add(canonical)
+        else:
+            preferred[canonical] = name
     pin_count = Counter(raw_keys.values())
     opamp_rows = [i for i, c in enumerate(graph["components"]) if c["kind"] == "E"]
-    preferred = {}
     config = {
-        "source": "V1",
-        "output": "out",
+        "source": "",
+        "output": "out" if "out" in preferred.values() else "",
         "frequency": "?",
         "amplitude": "?",
     }
@@ -1742,6 +3043,7 @@ def _trace_figure(figure, page, fig_index, page_size):
         out_key = pins.get("out")
         if out_key is not None and out_key not in ground_keys:
             preferred[out_key] = "out"
+            config["output"] = "out"
             opened = [
                 key for key, count in pin_count.items()
                 if count == 1 and key not in ground_keys and key != out_key
@@ -1750,6 +3052,7 @@ def _trace_figure(figure, page, fig_index, page_size):
                 src_key = opened[0]
                 preferred[src_key] = "vin"
                 inferred_source = True
+                config["source"] = "V1"
                 # Pick a representative wire endpoint for virtual source pin.
                 for ci, component in enumerate(graph["components"]):
                     for pi, pin in enumerate(component["pins"]):
@@ -1776,6 +3079,73 @@ def _trace_figure(figure, page, fig_index, page_size):
         name_prefix="tap",
         reserved=used_names,
     )
+    # Explicit rail labels (Vcc, Vdd, Vee, Vss) define named supply nets.  If no
+    # source is drawn on that net, keep an explicit placeholder voltage source
+    # instead of silently leaving transistors unpowered.
+    supply_ids = set()
+    for (name, kind), entry in ports.items():
+        if kind != "supply" or name == "0":
+            continue
+        if not any(
+            pin.get("net") == name
+            for c in graph["components"]
+            for pin in c["pins"]
+        ):
+            # The label only decorates an unused stub (for example an op-amp
+            # power pin not modelled by the three-pin E source).  Do not add
+            # a dummy supply component to an otherwise complete circuit.
+            continue
+        if any(
+            c["kind"] in ("V", "I")
+            and any(pin.get("net") == name for pin in c["pins"])
+            for c in graph["components"]
+        ):
+            continue
+        base_id = {"v+": "VPOS", "v-": "VNEG"}.get(name, name.upper())
+        base_id = re.sub(r"[^A-Za-z0-9_]", "", base_id) or "VRAIL"
+        if not base_id[0].isalpha():
+            base_id = "V" + base_id
+        component_id = base_id
+        serial = 1
+        existing_ids = {c["id"] for c in graph["components"]}
+        while component_id in existing_ids:
+            serial += 1
+            component_id = f"{base_id}{serial}"
+        anchor = entry["point"]
+        add_component(
+            graph,
+            component_id,
+            "V",
+            [
+                {"name": "a", "point": anchor, "net": name},
+                {
+                    "name": "b",
+                    "point": source_ground_point or anchor,
+                    "net": "0",
+                },
+            ],
+            value="?",
+            subtype="supply",
+            confidence=0.6,
+            evidence=[{"kind": "printed_rail_label", "label": entry["text"]}],
+        )
+        graph["components"][-1]["inferred"] = True
+        supply_ids.add(component_id)
+        add_unknown(
+            graph,
+            "inferred_supply",
+            f"Supply {component_id} ({entry['text']}) was inferred from a printed rail label; verify its voltage and polarity.",
+        )
+    if not config["source"]:
+        signal_sources = [
+            c["id"]
+            for c in graph["components"]
+            if c["kind"] == "V"
+            and c.get("subtype") != "supply"
+            and c.get("type") != "supply"
+        ]
+        if signal_sources:
+            config["source"] = signal_sources[0]
     # Electrical sanity checks: impossible active-device wiring and isolated
     # symbols without any connections are rejected instead of emitted.
     for component in graph["components"]:
@@ -1824,10 +3194,22 @@ def _trace_figure(figure, page, fig_index, page_size):
         )
     # Rebuild pin nets from final names for every component (including added V1).
     graph["wires"] = [
-        {"points": [[round(a[0], 2), round(a[1], 2)], [round(b[0], 2), round(b[1], 2)]],
-         "confidence": 0.95, "evidence": [{"kind": "wire-segment", "stroke": sid}]}
+        {
+            "points": [[round(a[0], 2), round(a[1], 2)], [round(b[0], 2), round(b[1], 2)]],
+            "confidence": 0.8 if sid is not None and sid < 0 else 0.95,
+            "evidence": [
+                {
+                    "kind": "inferred-wire-gap",
+                    "strokes": bridge_evidence[sid]["strokes"],
+                    "gap": round(bridge_evidence[sid]["gap"], 2),
+                }
+                if sid is not None and sid < 0
+                else {"kind": "wire-segment", "stroke": sid}
+            ],
+        }
         for sid, a, b in wire_segments
     ]
+    _rebuild_graph_nets(graph)
     graph["rows"] = graph_to_rows(graph)
     graph["arrows"] = []
     finalize_graph(graph)

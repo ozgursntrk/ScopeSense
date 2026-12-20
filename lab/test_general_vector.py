@@ -147,6 +147,75 @@ class VectorPrimitiveTests(SimpleTestCase):
         self.assertEqual(len(resolver.roots_at((5, 0))), 1)
 
 
+    def test_diode_detector_splits_through_wire(self):
+        active = [
+            stroke(0, [(0, 6), (3.2, 0), (6.4, 6), (0, 6)], closed=True),
+            stroke(1, [(0, 0), (6.4, 0)]),
+            stroke(2, [(3.2, -10), (3.2, 12)]),
+        ]
+        labels = [{"id": 0, "text": "D1", "bbox": (-8, 7, -2, 13)}]
+        diodes, used, leftovers = ve._find_diodes(active, [], labels, set())
+        self.assertEqual(len(diodes), 1)
+        diode = diodes[0]
+        self.assertEqual(diode["model"], "DGEN")
+        self.assertEqual(diode["designator"], "D1")
+        self.assertEqual(diode["pins"][0]["point"], (3.2, 6.0))
+        self.assertEqual(diode["pins"][1]["point"], (3.2, 0.0))
+        self.assertEqual(used, {0, 1, 2})
+        self.assertEqual(len(leftovers), 2)
+        self.assertCountEqual(
+            [tuple(round(v, 1) for v in piece[0]) for piece in leftovers],
+            [(3.2, 12.0), (3.2, 0.0)],
+        )
+
+    def test_bjt_detector_identifies_npn_emitter_arrow(self):
+        active = [
+            stroke(0, [(0, -8), (0, 8)]),
+            stroke(1, [(-10, 0), (0, 0)]),
+            stroke(2, [(0, 4), (8, 7), (8, 15)]),
+            stroke(3, [(0, -4), (8, -7), (8, -15)]),
+        ]
+        fills = [stroke(10, [(5, -7), (8, -5), (5, -3), (5, -7)], closed=True, filled=True, stroked=False)]
+        labels = [{"id": 0, "text": "Q1", "bbox": (1, 0, 7, 5)}]
+        transistors, used = ve._find_bjts(active, fills, labels, set())
+        self.assertEqual(len(transistors), 1)
+        transistor = transistors[0]
+        self.assertEqual(transistor["subtype"], "npn")
+        self.assertEqual(transistor["model"], "QNPN")
+        pins = {pin["name"]: pin["point"] for pin in transistor["pins"]}
+        self.assertEqual(pins["b"], (-10.0, 0.0))
+        self.assertEqual(pins["c"], (8.0, 15.0))
+        self.assertEqual(pins["e"], (8.0, -15.0))
+        self.assertEqual(used, {0, 2, 3})
+
+    def test_circle_dc_source_reads_nearby_value(self):
+        import math as _math
+
+        cx, cy, radius = 50.0, 50.0, 10.0
+        circle = [
+            (cx + radius * _math.cos(i * _math.tau / 24), cy + radius * _math.sin(i * _math.tau / 24))
+            for i in range(25)
+        ]
+        active = [
+            stroke(0, circle, closed=True),
+            stroke(1, [(cx, cy + radius), (cx, cy + 30)]),
+            stroke(2, [(cx, cy - radius), (cx, cy - 30)]),
+        ]
+        active[0]["curved"] = True
+        fills = [dict(active[0], id=5, stroke=None, fill=(255, 255, 255, 255), stroked=False, filled=True)]
+        labels = [
+            {"id": 0, "text": "5V", "bbox": (40, 64, 52, 72)},
+            {"id": 1, "text": "+", "bbox": (46, 58, 50, 62)},
+            {"id": 2, "text": "-", "bbox": (46, 38, 50, 42)},
+        ]
+        sources, used = ve._find_sources(active, fills, labels, set())
+        self.assertEqual(len(sources), 1)
+        source = sources[0]
+        self.assertEqual((source["kind"], source["subtype"], source["value"]), ("V", "dc_source", "5"))
+        self.assertEqual(len(source["pins"]), 2)
+        self.assertEqual(used, {0})
+
+
 class CircuitGraphTests(SimpleTestCase):
     def test_graph_pins_nets_rows_and_validation(self):
         graph = cg.new_graph(1, 200, 100, (0, 0, 100, 50), figure="figure-1")
@@ -185,3 +254,40 @@ class CircuitGraphTests(SimpleTestCase):
         cg.finalize_graph(graph)
         self.assertLess(graph["confidence"], 0.8)
         self.assertTrue(graph["unknowns"][0]["message"])
+
+    def test_reconstructed_svg_uses_graph_layout_and_semantic_groups(self):
+        from .graph_svg import graph_views, reconstructed_svg
+
+        graph = cg.new_graph(
+            1,
+            200,
+            100,
+            (10, 10, 90, 60),
+            source={
+                "strokes": [
+                    {"points": [[20, 35], [40, 35]], "closed": False, "stroked": True},
+                    {"points": [[40, 35], [60, 35]], "closed": False, "stroked": True},
+                ]
+            },
+        )
+        cg.add_component(
+            graph,
+            "R1",
+            "R",
+            [{"name": "a", "point": (40, 35), "net": "vin"}, {"name": "b", "point": (60, 35), "net": "out"}],
+            value="1k",
+            evidence=[{"kind": "stroke", "stroke": 1}],
+        )
+        cg.add_wire(graph, [(20, 35), (40, 35)], evidence=[{"kind": "wire-segment", "stroke": 0}])
+        cg.add_junction(graph, (40, 35))
+        cg.add_label(graph, "R1", (42, 39, 50, 45), role="text")
+        cg.finalize_graph(graph)
+        svg = reconstructed_svg(graph)
+        self.assertNotIn("<rect", svg)
+        self.assertIn('data-element="R1"', svg)
+        self.assertIn('data-nodes="vin out"', svg)
+        self.assertIn("viewBox=", svg)
+        self.assertIn(">R1</text>", svg)
+        views = graph_views(graph)
+        self.assertEqual(set(views), {"reconstructed", "optimized"})
+        self.assertNotIn("<rect", views["optimized"])
