@@ -42,10 +42,13 @@ def svg(net):
     rows = parse(net)
     from .ladder import svg as wired
     from .layouts import connected
+    from .schematics_general import general_svg
 
     drawing = connected(rows) or wired(rows)
     if drawing:
         return drawing
+    if not ladder(rows):
+        return general_svg(rows)
     with LOCK:
         d = schemdraw.Drawing(
             canvas="svg", show=False, unit=2.4, fontsize=11, lw=1.6, color="#15334b"

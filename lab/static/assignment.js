@@ -265,7 +265,7 @@ function renderInstructorAssignmentEditor(a, allReady) {
 
 function renderSectionSim(d) {
  $('drawing').innerHTML = d.svg + '<small>Equal node names are connected.</small>';
- $('simres').innerHTML = tiles(d.simulation, ['dc', 'vpp', 'gain', 'phase']);
+ $('simres').innerHTML = tiles(d.simulation, ['dc', 'vpp', 'gain', 'phase']) + eeSummaryHtml(d.simulation);
  $('simplot').innerHTML = '<div class="gap">' + screen('test', 'Simulation', 'Input') + '</div>';
  plot('test', d.simulation.wave, d.simulation.drive || []);
  secApprovedNet = JSON.stringify(netData());

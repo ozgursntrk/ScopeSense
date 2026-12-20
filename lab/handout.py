@@ -167,6 +167,8 @@ def review(item):
     from .experiment_cases import diagnostics
 
     issues = diagnostics(result["netlist"], cfg)
+    sim_ee = (result.get("simulation") or {}).get("ee") or {}
+    issues.extend(sim_ee.get("notes") or [])
     if issues or result["warnings"]:
         result["check"] = True
         result["warnings"].extend(issues)
@@ -281,7 +283,9 @@ def draft(item, prompt, images, files, *, repair=True):
         result["readings"] = [clean_reading(r) for r in readings[:30]] or default()
         return result
     result.update(
-        ok=True, svg=svg(net), simulation={k: sim[k] for k in ("dc", "vpp", "gain", "phase")}
+        ok=True,
+        svg=svg(net),
+        simulation={k: sim[k] for k in ("dc", "vpp", "gain", "phase", "ee", "settled") if k in sim},
     )
     for r in readings:
         reading = clean_reading(r)

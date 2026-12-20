@@ -6,8 +6,10 @@
 
 - **Repository:** `https://github.com/ozgursntrk/ScopeSense`
 - **Base `main` commit:** `6875666` (`Merge pull request #7 from ozgursntrk/codex/sine-bjt-review`, 2026-12-20)
-- **Active working branch:** `feat/practice-exam-modes` (stacked on `feat/lab-assignments` `c5f9eb9`, which passed GitHub Actions `#50633864080` — both `api` and `android` GREEN)
-- **Phase 1 PR branch on GitHub:** `origin/feat/lab-assignments` (`c5f9eb9`) — CI **PASSED** (`api` + `android`)
+- **Active working branch:** `feat/ee-simulation-schematics` (stacked on `feat/practice-exam-modes` `f797e04`)
+- **Feature branches pushed to GitHub:**
+  - `origin/feat/lab-assignments` (`c5f9eb9`) — CI **PASSED** (`api` + `android`, run `#50633864080`)
+  - `origin/feat/practice-exam-modes` (`f797e04`) — CI `api` **PASSED**, `android` building (run `#50634960114`)
 - **Latest CI run on `main` (`6875666`):** `ScopeSense checks` run `#50623747928` — **PASSED** (`api` + `android`)
 - **Preserved local untracked files (do not commit unless requested):** `Proposal/`, `ScopeSense-Antigravity.docx`, `ScopeSense-Antigravity.md`
 
@@ -49,6 +51,17 @@ All checks executed on branch `feat/practice-exam-modes` using `%LOCALAPPDATA%\S
 
 ## 4. Known Bugs, Electrical Issues & Technical Gaps
 
+### Resolved in Phase 3 (`feat/ee-simulation-schematics`)
+- **Connected professional schematic engine (`lab/schematics_general.py`, `lab/schematic.py`):**
+  - Renders connected SVG schematics for Common Emitter (with CO/RL), Common Collector (emitter follower), Common Base, MOSFET Common Source/Drain (NMOS/PMOS), ideal & single-pole Op-Amp circuits (inverting, non-inverting, active filters, feedback loops), and general multistage/differential circuits using real vector symbols (eliminating plain `<rect>` fallback boxes) with `data-element` and `data-nodes` pin consistency attributes.
+  - Verified LTspice's native `pnp.asy` and `pmos4.asy` `PINATTR SpiceOrder` directly on the local LTspice library: Pin 1 (C/D) is `(64,0)/(48,0)` and Pin 3 (E/S) is `(64,96)/(48,96)`, confirming `schematic.py` `LIB` already matches LTspice's symbol pin order.
+- **SPICE accuracy & EE diagnostics (`lab/spice.py`, `lab/experiment_cases.py`, `lab/handout.py`, `studio.js`, `assignment.js`, `student.js`):**
+  - Fixed `expected()` RMS consistency at explicit frequencies (`hypot(dc, peak / sqrt(2))`).
+  - Added automatic adaptive transient settling (`12` → `40` cycles when period mean/amplitude drift indicates slow capacitor charging).
+  - Added `ee_checks()`: real BJT (`Active`, `Cutoff`, `Saturation`, `Reverse-active`) and MOSFET (`Saturation`, `Triode`, `Cutoff`, `Reverse`) DC operating-region checks, small-signal AC gain vs large-signal transient separation warnings, and ideal op-amp ±15 V rail-clipping warnings, surfaced in instructor & student UIs.
+  - Upgraded `split_sine()` to normalize multi-sine-source netlists cleanly instead of crashing `parse()`.
+  - Added 8 comprehensive EE circuit-family tests (`lab/test_ee_circuits.py`).
+
 ### Resolved in Phase 2 (`feat/practice-exam-modes`)
 - **Practice & Exam policy engine (`lab/policy.py`, `lab/migrations/0003_practice_exam_modes.py`):**
   - Pinned per-revision `mode` (`practice` | `exam`) and `policy` (`ai_mode`, `hide_expected`, `max_hints`, `max_attempts`, `allow_photo_metrics`, `allow_exploration`, `results_released`, `approved_hints`) on both `Experiment` and `LabAssignment`, plus server-side `Session.submitted_at` and `Session.help_log`.
@@ -87,9 +100,9 @@ All checks executed on branch `feat/practice-exam-modes` using `%LOCALAPPDATA%\S
 | Phase | Scope | Target Branch | Status |
 | --- | --- | --- | --- |
 | **Phase 1** | Single PDF – Single Lab architecture (`LabAssignment`, `LabSection`, `LabProgress`, backward-compatible API, instructor section management, student multi-section workspace, unified multi-section PDF report, Flutter section navigation) + urgent confirmed bug fixes (`import.js`, `tolerances.py`, `assistant.py`, `signals.py`) | `feat/lab-assignments` | **Completed & CI Green (`c5f9eb9`)** |
-| **Phase 2** | Practice & Exam Modes (server-side policy engine in Django, full leak audit across `labs/`, `detail()`, `act()`, `assistant.py`, `report.py`, attempt/hint tracking, instructor release flow, Web + Flutter UI parity) | `feat/practice-exam-modes` | **Completed (Pushing PR)** |
-| **Phase 3** | Circuit Drawing, SPICE Accuracy & EE Robustness (connected schematic layout for op-amps/MOSFETs/CC/CB/PNP/diff-amp/active-filters, adaptive settling & RMS consistency, multi-sine support, LTspice `pnp` fix, richer diagnostics) | `feat/ee-simulation-schematics` | **Next** |
-| **Phase 4** | PDF & Handout Reading Improvements (generalized offline parsing, improved table/step-to-circuit matching, uncertainty flagging, cleaner `clean_question`, reduced unnecessary API calls) | `feat/handout-extraction` | Planned |
+| **Phase 2** | Practice & Exam Modes (server-side policy engine in Django, full leak audit across `labs/`, `detail()`, `act()`, `assistant.py`, `report.py`, attempt/hint tracking, instructor release flow, Web + Flutter UI parity) | `feat/practice-exam-modes` | **Completed & Pushed (`f797e04`)** |
+| **Phase 3** | Circuit Drawing, SPICE Accuracy & EE Robustness (connected schematic layout for op-amps/MOSFETs/CC/CB/PNP/diff-amp/active-filters, adaptive settling & RMS consistency, multi-sine support, EE operating-region diagnostics) | `feat/ee-simulation-schematics` | **Completed (Pushing PR)** |
+| **Phase 4** | PDF & Handout Reading Improvements (generalized offline parsing, improved table/step-to-circuit matching, uncertainty flagging, cleaner `clean_question`, reduced unnecessary API calls) | `feat/handout-extraction` | **Next** |
 | **Phase 5** | Oscilloscope CV & Signal Processing (brand-agnostic grid/ROI detection, 4-color two-channel transfer, peak-preserving trace recovery, confidence scoring & actionable capture guidance) | `feat/scope-vision-pipeline` | Planned |
 | **Phase 6** | UX Polish, Browser E2E Verification & Unseen Academic Validation (unseen university handouts benchmark, real scope photos/CSV validation, mobile responsiveness, full metrics table) | `feat/validation-ux` | Planned |
 

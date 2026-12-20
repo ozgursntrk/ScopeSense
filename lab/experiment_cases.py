@@ -249,15 +249,32 @@ def split_sine(net, config, notes):
         if peak < 0 or hz <= 0:
             continue
         candidates.append((i, fields, offset, peak, hz))
-    if len(candidates) != 1:
+    if not candidates:
         return net, config
-    i, fields, offset, peak, hz = candidates[0]
+    if len(candidates) == 1:
+        primary = candidates[0]
+        others = []
+    else:
+        wanted = str(config.get("source", "")).lower()
+        primary = next(
+            (c for c in candidates if c[1][0].lower() == wanted),
+            next((c for c in candidates if c[3] > 0), candidates[0]),
+        )
+        others = [c for c in candidates if c is not primary]
+        notes.append(
+            f"Multiple sine sources detected; using {primary[1][0]} as the AC drive and holding "
+            + ", ".join(c[1][0] for c in others)
+            + " at DC offset. Review multi-source excitation."
+        )
+    i, fields, offset, peak, hz = primary
     drive = dict(source=fields[0], amplitude=peak, frequency=hz, waveform="sine")
     if any(k in config and str(config[k]).lower() != str(v).lower() for k, v in drive.items()):
         notes.append(
             "Source and drive settings differ. Using the sine row. Verify the peak voltage and frequency."
         )
     rows[i] = " ".join([*fields[:3], str(offset) if offset else "0"])
+    for j, ofields, ooffset, _, _ in others:
+        rows[j] = " ".join([*ofields[:3], str(ooffset) if ooffset else "0"])
     return "\n".join(rows), {**config, **drive}
 
 

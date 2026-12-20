@@ -106,7 +106,13 @@ async function extract(file){
 async function notesPDF(file){const r=await api('studio/notes',formData(file));draft.pages=[...(draft.pages||[]),...r.pages];$('source').value+='\n'+r.pages.join('\n');toast('Notes attached')}
 async function ascFile(file){if(!file)return;let r=await api('studio/asc',formData(file));$('net').value=r.netlist;for(let [k,id] of Object.entries({source:'src',frequency:'frequency',amplitude:'amp',waveform:'shape'}))if(r.config[k]!=null)$(id).value=r.config[k];$('preview').innerHTML='<div class="note">Check the output node and source. '+esc((r.warnings||[]).join(' '))+'</div>';await simulate()}
 function netData(){return {netlist:val('net'),config:{variants:draft.config?.variants||[],steps:draft.config?.steps||[],discussion:draft.config?.discussion||[],waveform:val('shape'),source:val('src'),output:val('out'),frequency:Number(val('frequency')),amplitude:Number(val('amp'))}}}
-function renderSim(d){$('drawing').innerHTML=d.svg+'<small>Equal node names are connected.</small>';$('simres').innerHTML=tiles(d.simulation,['dc','vpp','gain','phase']);$('simplot').innerHTML='<div class="gap">'+screen('test','Simulation','Input')+'</div>';plot('test',d.simulation.wave,d.simulation.drive||[]);approvedNet=JSON.stringify(netData());$('approved').checked=false}
+function eeSummaryHtml(sim){
+ const ee=sim?.ee;if(!ee||(!ee.devices?.length&&!ee.notes?.length))return '';
+ const devs=(ee.devices||[]).map(d=>`<div class="tile"><small>${esc(d.name)} (${esc(d.model)})</small><b>${esc(d.region)}</b><small>${d.vbe!=null?`Vbe ${fmt(d.vbe)} V · Vce ${fmt(d.vce)} V`:`Vgs ${fmt(d.vgs)} V · Vds ${fmt(d.vds)} V`}</small></div>`).join('');
+ const warns=(ee.notes||[]).length?`<div class="note warn gap">${list(ee.notes)}</div>`:'';
+ return (devs?`<div class="quad gap">${devs}</div>`:'')+warns;
+}
+function renderSim(d){$('drawing').innerHTML=d.svg+'<small>Equal node names are connected.</small>';$('simres').innerHTML=tiles(d.simulation,['dc','vpp','gain','phase'])+eeSummaryHtml(d.simulation);$('simplot').innerHTML='<div class="gap">'+screen('test','Simulation','Input')+'</div>';plot('test',d.simulation.wave,d.simulation.drive||[]);approvedNet=JSON.stringify(netData());$('approved').checked=false}
 async function simulate(){let data=netData(),d=await api('studio/simulate',data);if(JSON.stringify(data)===JSON.stringify(netData()))renderSim(d)}
 async function saveLab(published){
  if(published&&approvedNet!==JSON.stringify(netData()))throw Error('Run the current circuit first.');

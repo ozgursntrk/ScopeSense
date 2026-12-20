@@ -168,14 +168,15 @@ def circuit(net, cfg):
     return "\n".join(lines), out, f, a
 
 
-def deck(net, cfg, lt=False):
+def deck(net, cfg, lt=False, *, cycles=12):
     lines, out, f, a = circuit(net, cfg)
     if lt:
         lines = re.sub(r"DC \S+ AC 1 SIN\(([^)]+)\)", r"SINE(\1) AC 1", lines)
         lines = re.sub(r"DC (\S+) AC 1 (PULSE\([^)]+\))", r"\2 AC 1", lines)
         lines += "\n.options plotwinsize=0"
-        return f"ScopeSense\n{lines}\n.tran 0 {12 / f:.12g} 0 {1 / (f * 256):.12g}\n.end\n"
+        return f"ScopeSense\n{lines}\n.tran 0 {cycles / f:.12g} 0 {1 / (f * 256):.12g}\n.end\n"
     nodes, drive = probes(net, cfg)
+    start = max(0, cycles - 4)
     return f"""ScopeSense
 {lines}
 .control
@@ -184,7 +185,7 @@ op
 wrdata op.tsv {" ".join("v(" + n + ")" for n in nodes)}
 ac dec 30 {f / 1000:.12g} {1000 * f:.12g}
 wrdata ac.tsv real(v({out})) imag(v({out}))
-tran {1 / (f * 256):.12g} {12 / f:.12g} {8 / f:.12g}
+tran {1 / (f * 256):.12g} {cycles / f:.12g} {start / f:.12g}
 wrdata tran.tsv v({out}) {drive}
 quit
 .endc
@@ -222,20 +223,119 @@ def band_edges(freq, gain):
     }
 
 
+def ee_checks(rows, bias, sim):
+    """Evaluate DC operating regions and AC vs transient consistency from EE principles."""
+    v = {"0": 0.0, **bias}
+    devices = []
+    notes = []
+    for name, pins, val in rows:
+        if name.startswith("Q"):
+            c, b, e = pins
+            pnp = val == "QPNP"
+            vbe = (v[e] - v[b]) if pnp else (v[b] - v[e])
+            vce = (v[e] - v[c]) if pnp else (v[c] - v[e])
+            if vbe < 0.45:
+                region = "Cutoff"
+                notes.append(
+                    f"{name} ({val}) is in cutoff at DC bias (V{'eb' if pnp else 'be'}={vbe:.2f} V). "
+                    "Small-signal AC gain near bias will be near zero even if a large input causes transient swing."
+                )
+            elif vce < -0.1:
+                region = "Reverse-active"
+                notes.append(
+                    f"{name} ({val}) has inverted collector-emitter bias (V{'ec' if pnp else 'ce'}={vce:.2f} V). "
+                    "Verify C-B-E pin order and NPN/PNP polarity."
+                )
+            elif vce < 0.35:
+                region = "Saturation"
+                notes.append(
+                    f"{name} ({val}) is saturated at DC bias (V{'ec' if pnp else 'ce'}={vce:.2f} V). "
+                    "Check collector/emitter bias resistors and supply voltage."
+                )
+            else:
+                region = "Active"
+            devices.append(
+                {
+                    "name": name,
+                    "model": val,
+                    "region": region,
+                    "vbe": round(vbe, 4),
+                    "vce": round(vce, 4),
+                }
+            )
+        elif name.startswith("M"):
+            d, g, s, _ = pins
+            pmos = val == "MP"
+            vto_m = re.search(r"Vto=([+-]?[\d.]+)", MODELS.get(val, ""))
+            vth = abs(float(vto_m[1])) if vto_m else 1.4
+            vgs = (v[s] - v[g]) if pmos else (v[g] - v[s])
+            vds = (v[s] - v[d]) if pmos else (v[d] - v[s])
+            if vgs < vth:
+                region = "Cutoff"
+                notes.append(
+                    f"{name} ({val}) is in cutoff at DC bias (V{'sg' if pmos else 'gs'}={vgs:.2f} V < Vth={vth:.2f} V)."
+                )
+            elif vds < -0.05:
+                region = "Reverse"
+                notes.append(
+                    f"{name} ({val}) has reversed drain-source polarity (V{'sd' if pmos else 'ds'}={vds:.2f} V)."
+                )
+            elif vds < max(0.0, vgs - vth):
+                region = "Triode"
+            else:
+                region = "Saturation"
+            devices.append(
+                {
+                    "name": name,
+                    "model": val,
+                    "region": region,
+                    "vgs": round(vgs, 4),
+                    "vds": round(vds, 4),
+                }
+            )
+
+    a = sim.get("amplitude", 0) or 0
+    vpp = sim.get("vpp", 0) or 0
+    gain = sim.get("gain", -240)
+    if a > 0 and sim.get("waveform", "sine") == "sine":
+        linear_vpp = 2 * a * (10 ** (gain / 20))
+        if gain < -40 and vpp > 0.1 * a:
+            notes.append(
+                "Small-signal AC gain at the DC bias point is near zero, while transient Vpp is large. "
+                "Interpret AC small-signal gain and nonlinear transient swing separately."
+            )
+        elif linear_vpp > 0.05 and vpp < 0.72 * linear_vpp and not any(
+            r[0].startswith("D") for r in rows
+        ):
+            notes.append(
+                f"Transient swing ({vpp:.3g} Vpp) is noticeably lower than small-signal linear prediction "
+                f"({linear_vpp:.3g} Vpp), indicating clipping or compression."
+            )
+
+    if any(r[0].startswith("E") for r in rows):
+        peak_abs = abs(sim.get("dc", 0)) + vpp / 2
+        if peak_abs > 15.5:
+            notes.append(
+                f"Ideal dependent-source output reaches {peak_abs:.3g} V peak; a physical op-amp would clip at its supply rails."
+            )
+
+    return {"devices": devices, "notes": notes}
+
+
 class SpiceRunner:
     def __init__(self):
         self.exe = os.getenv("NGSPICE") or shutil.which("ngspice") or str(HOME / "ngspice_fftw.exe")
 
-    def run(self, net, cfg):
+    def _exec(self, net, cfg, cycles):
         _, out, f, a = circuit(net, cfg)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "lab.cir").write_text(deck(net, cfg), encoding="ascii")
+            (root / "lab.cir").write_text(deck(net, cfg, cycles=cycles), encoding="ascii")
             try:
                 res = subprocess.run(
                     [self.exe, "-n", "-b", "-o", "batch.log", "lab.cir"],
                     cwd=td,
-                    timeout=12,
+                    timeout=14,
                     capture_output=True,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
@@ -244,7 +344,6 @@ class SpiceRunner:
                 nodes, _ = probes(net, cfg)
                 nodevals = np.loadtxt(root / "op.tsv", ndmin=2)[0, 1:]
                 bias = dict(zip(nodes, map(float, nodevals), strict=True))
-                dc = bias[out]
                 freq, re_, im = np.loadtxt(root / "ac.tsv", ndmin=2).T
                 t, y, vin = np.loadtxt(root / "tran.tsv", ndmin=2).T
                 if (
@@ -260,25 +359,52 @@ class SpiceRunner:
                 raise ValueError(
                     "ngspice could not solve this circuit. Check the installation, floating nodes and source connections."
                 ) from ex
+        return out, f, a, bias, freq, re_, im, t, y, vin
+
+    def run(self, net, cfg):
+        rows = parse(net)
+        cycles = 12
+        out, f, a, bias, freq, re_, im, t, y, vin = self._exec(net, cfg, cycles)
+        start = (cycles - 4) / f
+        x = np.arange(1024) / (256 * f)
+        wave = np.interp(start + x, t, y)
+        vpp = float(np.ptp(wave))
+        mean_drift = abs(float(wave[768:].mean() - wave[:256].mean()))
+        amp_drift = abs(float(np.ptp(wave[768:]) - np.ptp(wave[:256])))
+        settled = True
+        # Slow AC-coupled circuits (large RC coupling/bypass caps) may still be charging at cycle 8.
+        if a > 0 and (
+            mean_drift > max(0.035 * vpp, 0.02) or amp_drift > max(0.06 * vpp, 0.025)
+        ):
+            try:
+                cycles = 40
+                out, f, a, bias, freq, re_, im, t, y, vin = self._exec(net, cfg, cycles)
+                start = (cycles - 4) / f
+                wave = np.interp(start + x, t, y)
+                vpp = float(np.ptp(wave))
+                mean_drift = abs(float(wave[768:].mean() - wave[:256].mean()))
+                settled = mean_drift <= max(0.035 * vpp, 0.02)
+            except ValueError:
+                cycles = 12
+                settled = False
+        dc = bias[out]
         h = re_ + 1j * im
         gain = 20 * np.log10(np.maximum(abs(h), 1e-12))
         phase = np.angle(h, deg=True)
         i = int(np.argmin(abs(freq - f)))
-        x = np.arange(1024) / (256 * f)
-        wave = np.interp(8 / f + x, t, y)
         # The output of a full-wave rectifier repeats twice per drive period.
         centered = wave - wave.mean()
         double = np.ptp(wave) > 1e-5 and np.linalg.norm(
             centered[:896] - centered[128:]
         ) < 0.02 * np.linalg.norm(centered)
-        return {
+        result = {
             "signal_hz": f * (2 if double else 1),
             "dc": dc,
             "nodes": bias,
             "band": band_edges(freq, gain) if max(gain) > -160 else None,
-            "drive": np.column_stack([x, np.interp(8 / f + x, t, vin)]).tolist(),
+            "drive": np.column_stack([x, np.interp(start + x, t, vin)]).tolist(),
             "waveform": cfg.get("waveform", "sine"),
-            "vpp": float(np.ptp(wave)),
+            "vpp": vpp,
             "offset": float(wave.mean()),
             "rms": float(np.sqrt(np.mean(wave**2))),
             "gain": float(gain[i]),
@@ -286,9 +412,13 @@ class SpiceRunner:
             "frequency": f,
             "output": out,
             "amplitude": a,
+            "settled": settled,
+            "settling_cycles": cycles,
             "wave": np.column_stack([x, wave]).tolist(),
             "ac": np.column_stack([freq, gain, phase]).round(9).tolist(),
         }
+        result["ee"] = ee_checks(rows, bias, result)
+        return result
 
 
 def sweep(net, cfg, data):
@@ -367,7 +497,10 @@ def expected(sim, metric, frequency=None):
     if sim.get("waveform", "sine") != "sine":
         raise ValueError("Vpp and RMS at another frequency need a sine drive.")
     peak = float(sim["amplitude"]) * 10 ** (gain / 20)
-    return 2 * peak if metric == "vpp" else peak / math.sqrt(2)
+    if metric == "vpp":
+        return 2 * peak
+    # Total RMS includes the DC operating point consistently with the transient RMS metric.
+    return math.hypot(float(sim.get("dc", 0.0)), peak / math.sqrt(2))
 
 
 def compare(v, target, tolerance, absolute=0, *, phase=False):

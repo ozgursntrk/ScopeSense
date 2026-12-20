@@ -101,7 +101,7 @@ function circuitPanel(){positions=lab.config.positions||{};
  }
  const band=sim.band,part=lab.netlist.match(/^R\w+/m)?.[0]||'V1',cur=lab.netlist.split('\n').find(l=>l.startsWith(part+' '))?.split(' ').at(-1);
  const experiments=`<div class="actions"><button class="text" onclick="displayResponse('time')">Time</button><button class="text" onclick="displayResponse('transfer')">X–Y transfer</button><button class="text" onclick="displayResponse('phase')">Phase</button></div><div id="signalView"></div>`;
- const bias=sim.nodes?section('DC operating point',`<div class="quad">${Object.entries(sim.nodes).map(([n,v])=>'<div class="tile"><small>'+esc(n)+'</small><b>'+fmt(v)+' V</b></div>').join('')}</div>`):'';
+ const bias=sim.nodes?section('DC operating point',`<div class="quad">${Object.entries(sim.nodes).map(([n,v])=>'<div class="tile"><small>'+esc(n)+'</small><b>'+fmt(v)+' V</b></div>').join('')}</div>`+eeSummaryHtml(sim)):'';
  const edges=band?`<p class="sm">Peak ${fmt(band.peak_db)} dB · −3 dB crossings in sweep: ${[band.low_hz,band.high_hz].filter(Boolean).map(f=>fmt(f)+' Hz').join(' / ')||'none'}</p>`:'';
  show(`<div class="cols"><div>${screen('ac','Bode magnitude','Measured',true)}${section('Frequency response',`${edges}<div class="row"><div class="grow">${field('Frequency (Hz)','freq',lab.frequency,'number')}</div><div class="grow">${field('Measured gain (dB)','gain','','number','step="any"')}</div><button class="gap" onclick="addPoint()">Add point</button></div><div id="points" class="sm"></div>`)}
  ${sim.drive?experiments:''}${screen('what','What-if response','Modified')}<div id="whatinfo"></div></div>
