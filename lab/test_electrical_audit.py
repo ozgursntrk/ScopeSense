@@ -427,3 +427,46 @@ class ElectricalAuditFaultTests(SimpleTestCase):
         self.assertTrue(
             any("floating node" in str(warning).lower() for warning in incomplete["warnings"])
         )
+
+
+class MutationBenchTests(SimpleTestCase):
+    def test_deterministic_mutation_benchmark_has_at_least_200_variations(self):
+        from tools import electrical_mutation_bench as bench
+
+        first = bench.generate_variations()
+        second = bench.generate_variations()
+        self.assertGreaterEqual(len(first), 200)
+        self.assertEqual(
+            [(v["id"], v["netlist"], v["config"], v["expected_fault"]) for v in first],
+            [(v["id"], v["netlist"], v["config"], v["expected_fault"]) for v in second],
+        )
+        self.assertEqual(bench.validate_references(first), [])
+        types = {v["mutation_type"] for v in first}
+        self.assertTrue(
+            {
+                "control_valid",
+                "broken_wire",
+                "shorted_resistor",
+                "supply_removed",
+                "feedback_changed",
+                "wrong_measurement",
+                "missing_load",
+            }.issubset(types)
+        )
+        self.assertGreaterEqual(sum(1 for v in first if not v["expected_fault"]), 20)
+        for variation in first:
+            self.assertTrue(str(variation["rationale"]).strip())
+
+        # Ground-truth labels are explicit mutation semantics; evaluate them
+        # independently from the generator's reference validator.
+        report = bench.evaluate(first)
+        self.assertEqual(report["reference_validation_issues"], [])
+        self.assertIn("control_valid", report["by_type"])
+        overall = report["overall"]
+        self.assertGreaterEqual(overall["precision"], 0.95)
+        self.assertGreaterEqual(overall["recall"], 0.95)
+        self.assertLessEqual(overall["false_positive_rate"], 0.05)
+        for kind, metrics in report["by_type"].items():
+            if kind == "control_valid":
+                self.assertEqual(metrics["fp"], 0)
+            self.assertEqual(metrics["fn"], 0, kind)
