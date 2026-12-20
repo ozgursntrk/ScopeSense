@@ -6,27 +6,30 @@
 
 - **Repository:** `https://github.com/ozgursntrk/ScopeSense`
 - **Base `main` commit:** `6875666` (`Merge pull request #7 from ozgursntrk/codex/sine-bjt-review`, 2026-12-20)
-- **Active working branch:** `feat/scope-vision-pipeline` (stacked on `feat/handout-extraction` `0028eee`)
-- **Feature branches pushed to GitHub:**
+- **Active working branch:** `feat/validation-ux` (stacked on `feat/scope-vision-pipeline` `315732b`)
+- **Feature branches pushed to GitHub (ready for PR review & approved merge into `main`):**
   - `origin/feat/lab-assignments` (`c5f9eb9`) — CI **PASSED** (`api` + `android`, run `#50633864080`)
   - `origin/feat/practice-exam-modes` (`f797e04`) — CI **PASSED** (`api` + `android`, run `#50634960114`)
-  - `origin/feat/ee-simulation-schematics` (`cb58a4a`) — pushed & CI running
-  - `origin/feat/handout-extraction` (`0028eee`) — pushed & CI running
+  - `origin/feat/ee-simulation-schematics` (`cb58a4a`) — pushed
+  - `origin/feat/handout-extraction` (`0028eee`) — pushed
+  - `origin/feat/scope-vision-pipeline` (`315732b`) — pushed
+  - `origin/feat/validation-ux` — pushing now (contains cumulative Phases 1–6)
 - **Latest CI run on `main` (`6875666`):** `ScopeSense checks` run `#50623747928` — **PASSED** (`api` + `android`)
 - **Preserved local untracked files (do not commit unless requested):** `Proposal/`, `ScopeSense-Antigravity.docx`, `ScopeSense-Antigravity.md`
 
 ## 2. Verified Test Results (2026-12-20)
 
-All checks executed on branch `feat/practice-exam-modes` using `%LOCALAPPDATA%\ScopeSense\venv\Scripts\python.exe` and local Flutter 3.50.1:
+All checks executed on branch `feat/validation-ux` using `%LOCALAPPDATA%\ScopeSense\venv\Scripts\python.exe` and local Flutter 3.50.1:
 
 | Check | Command | Result |
 | --- | --- | --- |
 | Python lint | `python -m ruff check .` | **PASS** (0 issues) |
-| Django test suite | `python manage.py test --noinput` | **PASS** (106/106 tests) |
+| Django test suite | `python manage.py test --noinput` | **PASS** (122/122 tests) |
 | Flutter static analysis | `flutter analyze` (in `mobile/`) | **PASS** (0 issues) |
 | Flutter unit/widget tests | `flutter test` (in `mobile/`) | **PASS** (8/8 tests) |
-| Phase 1 GitHub Actions CI | `ScopeSense checks #50633864080` on `feat/lab-assignments` | **PASS** (`api` + `android`) |
-| Live Browser E2E | Isolated Waitress (`127.0.0.1:8473`), Student + Instructor flows | **PASS** (0 JS console errors) |
+| Live Browser E2E (Multi-Section + Exam + EE) | Isolated Waitress (`127.0.0.1:8473` & `8474`) | **PASS** (19/19 steps, 0 JS console errors) |
+| Unseen 10-Handout Benchmark | `docs/unseen-validation.md` (125 pages, 10 Gemini calls) | **9/10 parsed to multi-section labs**, 12/41 immediate sim, 12/41 flagged `?`, 17/41 manual edit, 1/10 failed (reported) |
+| Real Oscilloscope Photo Benchmark | `docs/unseen-validation.md` (6 public photos + manual crop) | **4/4 accepted ≤ 1.96% Vpp & ≤ 0.91% freq error**; 3/3 ambiguous cleanly rejected |
 
 ## 3. Completed Features (Verified in Source)
 
@@ -52,6 +55,10 @@ All checks executed on branch `feat/practice-exam-modes` using `%LOCALAPPDATA%\S
   - Vanilla JS browser workspace (instructor studio + student bench) and Flutter Android student app with JWT auth, measurements, pre-lab hints, scope capture, circuit exploration, voice/text assistant, and single-experiment ReportLab PDF export.
 
 ## 4. Known Bugs, Electrical Issues & Technical Gaps
+
+### Resolved in Phase 6 (`feat/validation-ux`)
+- **Unseen academic validation (`docs/unseen-validation.md`):** Executed real validation across 10 unseen public university lab PDFs (CU Boulder, UW EE332, MIT 6.101, Utah, Kansas — 125 pages, 10 authorized Gemini calls used) and 6 real public oscilloscope photographs, recording all timings, successes, manual edit requirements, and failures transparently.
+- **UX polish & live browser E2E verification:** Verified Multi-Section, Exam Mode zero-leak UI, EE Operating Region UI, and Instructor Help Audit Log in a real browser with 0 JS console errors; improved Bode plot x-axis label formatting (`kHz` / `MHz`) in `lab/static/app.js`.
 
 ### Resolved in Phase 5 (`feat/scope-vision-pipeline`)
 - **4-color two-channel gain & phase (`lab/trace.py`, `lab/static/student.js`):** Expanded `transfer()` beyond yellow/cyan to support any distinct pair from `yellow`, `cyan`, `green`, `magenta`, returning `period` and combined `confidence` alongside gain/phase/frequency.
@@ -119,8 +126,8 @@ All checks executed on branch `feat/practice-exam-modes` using `%LOCALAPPDATA%\S
 | **Phase 2** | Practice & Exam Modes (server-side policy engine in Django, full leak audit across `labs/`, `detail()`, `act()`, `assistant.py`, `report.py`, attempt/hint tracking, instructor release flow, Web + Flutter UI parity) | `feat/practice-exam-modes` | **Completed & CI Green (`f797e04`)** |
 | **Phase 3** | Circuit Drawing, SPICE Accuracy & EE Robustness (connected schematic layout for op-amps/MOSFETs/CC/CB/PNP/diff-amp/active-filters, adaptive settling & RMS consistency, multi-sine support, EE operating-region diagnostics) | `feat/ee-simulation-schematics` | **Completed & Pushed (`cb58a4a`)** |
 | **Phase 4** | PDF & Handout Reading Improvements (generalized offline parsing, figure-aware step linking, unknown-value grouping fix, cleaner `clean_question`, disk-backed import cache) | `feat/handout-extraction` | **Completed & Pushed (`0028eee`)** |
-| **Phase 5** | Oscilloscope CV & Signal Processing (brand-agnostic grid/ROI detection, 4-color two-channel transfer, peak-preserving trace recovery, confidence scoring & actionable capture guidance) | `feat/scope-vision-pipeline` | **Completed (Pushing PR)** |
-| **Phase 6** | UX Polish, Browser E2E Verification & Unseen Academic Validation (unseen university handouts benchmark, real scope photos/CSV validation, mobile responsiveness, full metrics table) | `feat/validation-ux` | **Next** |
+| **Phase 5** | Oscilloscope CV & Signal Processing (brand-agnostic grid/ROI detection, 4-color two-channel transfer, peak-preserving trace recovery, confidence scoring & actionable capture guidance) | `feat/scope-vision-pipeline` | **Completed & Pushed (`315732b`)** |
+| **Phase 6** | UX Polish, Browser E2E Verification & Unseen Academic Validation (10 unseen university handouts benchmark, 6 real scope photos validation, Bode label UX polish, `docs/unseen-validation.md`) | `feat/validation-ux` | **Completed (Ready for PR & Merge Approval)** |
 
 ## 6. Technical Decisions & Handoff Notes
 

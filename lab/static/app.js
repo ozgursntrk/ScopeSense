@@ -30,7 +30,8 @@ function plot(id,base,overlay=[],log=false,mini=false,transfer=false){
  let X=x=>l+(r-l)*(x-lo)/(hi-lo||1),Y=y=>bot-(bot-t)*(y-min+.08*span)/(span*1.16);
  const line=(x,y,u,v)=>{c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.stroke()};
  c.strokeStyle='#244459';c.font='11px Consolas,monospace';c.fillStyle='#aac3d0';c.lineWidth=1;
- for(let i=0;i<=12;i++){let x=l+i*(r-l)/12;line(x,t,x,bot);if(!mini&&i%(w>430?2:4)===0){let n=lo+(hi-lo)*i/12;c.textAlign=i===12?'right':'center';c.fillText(log?Number((10**n).toPrecision(2))+' Hz':transfer?Number(n.toPrecision(3))+' V':Number((n*1000).toPrecision(3))+' ms',x,bot+18)}}
+ const fmtHz=f=>f>=1e6?Number((f/1e6).toPrecision(2))+' MHz':f>=1e3?Number((f/1e3).toPrecision(2))+' kHz':Number(f.toPrecision(2))+' Hz';
+ for(let i=0;i<=12;i++){let x=l+i*(r-l)/12;line(x,t,x,bot);if(!mini&&i%(w>430?2:4)===0){let n=lo+(hi-lo)*i/12;c.textAlign=i===12?'right':'center';c.fillText(log?fmtHz(10**n):transfer?Number(n.toPrecision(3))+' V':Number((n*1000).toPrecision(3))+' ms',x,bot+18)}}
  for(let i=0;i<=6;i++){let y=t+i*(bot-t)/6;line(l,y,r,y);if(!mini&&i%2===1){c.textAlign='right';c.fillText(Number((max+.08*span-i*span*1.16/6).toPrecision(3)),l-8,y+4)}}
  for(const [arr,col] of [[a,'#4fe0c4'],[b,'#ffb45c']]){c.strokeStyle=c.fillStyle=col;c.lineWidth=mini?1.8:2.4;c.lineJoin='round';c.beginPath();arr.forEach(([x,y])=>c.lineTo(X(x),Y(y)));c.stroke();if(log&&arr===b&&arr.length<100)for(let [x,y] of b){c.beginPath();c.arc(X(x),Y(y),4,0,7);c.fill()}}
  }; draw(); el.redraw=draw
