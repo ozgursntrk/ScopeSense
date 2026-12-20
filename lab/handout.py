@@ -10,24 +10,42 @@ from . import assistant
 from .schematic import svg
 from .spice import AT_FREQUENCY, UNITS, SpiceRunner, circuit, expected
 
-MAX_CIRCUITS = 16
+MAX_CIRCUITS = 28
 MAX_BYTES = 12 * 1024 * 1024
 
 
-def import_handout(raw, progress=None):
+def import_handout(raw, progress=None, *, quality="accurate", provider="gemini"):
     from .handout_reader import read
 
-    if not assistant.cloud_enabled():
+    if provider == "openai_compat":
+        if not assistant.openai_compat_enabled():
+            raise ValueError(
+                "External vision provider is not configured. Set ENABLE_OPENAI_COMPAT=1, "
+                "OPENAI_COMPAT_URL, OPENAI_COMPAT_KEY and OPENAI_COMPAT_MODEL."
+            )
+    elif not assistant.cloud_enabled():
         raise ValueError("This option needs Gemini. Choose offline import or configure Gemini.")
     if len(raw) > MAX_BYTES:
         raise ValueError("Upload a handout of 12 MB or less.")
     pages = assistant.page_text(raw) if raw.startswith(b"%PDF") else []
+    model_label = (
+        "external vision"
+        if provider == "openai_compat"
+        else {"pro": "Gemini Pro", "fast": "Gemini Flash Lite"}.get(quality, "Gemini Flash")
+    )
     if progress:
         progress(
-            f"Reading {len(pages)} pages with Gemini" if pages else "Reading image with Gemini"
+            f"Reading {len(pages)} pages with {model_label}"
+            if pages
+            else f"Reading image with {model_label}"
         )
-    data = read(raw, pages)
-    return assemble(data, pages, progress)
+    data = read(raw, pages, progress=progress, quality=quality, provider=provider)
+    method = (
+        "Whole handout (External Vision)"
+        if provider == "openai_compat"
+        else f"Whole handout ({model_label})"
+    )
+    return assemble(data, pages, progress, method=method)
 
 
 def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):
@@ -212,7 +230,7 @@ def review(item):
                     )
         except (ValueError, TypeError, KeyError) as ex:
             result["warnings"].append(f"Review extra settings: {ex}")
-            result["ok"] = False
+            result["check"] = True
     return result
 
 

@@ -21,6 +21,7 @@ _LOCK = threading.RLock()
 _JOBS = {}
 TTL = 600
 DISK_TTL = 24 * 3600
+CACHE_VERSION = "v3"
 DISK_CACHE = None  # None = auto (enabled in server, disabled under manage.py test)
 
 
@@ -63,7 +64,7 @@ def prune():
             del _JOBS[key]
 
 
-def work(key, raw, provider, digest_key):
+def work(key, raw, provider, digest_key, quality="accurate"):
     def progress(stage):
         with _LOCK:
             if key in _JOBS:
@@ -71,8 +72,8 @@ def work(key, raw, provider, digest_key):
 
     try:
         progress("Opening document")
-        if provider == "gemini":
-            data = import_handout(raw, progress)
+        if provider in ("gemini", "openai_compat"):
+            data = import_handout(raw, progress, quality=quality, provider=provider)
         else:
             progress("Scanning the document on this computer")
             data = local_handout(
@@ -97,20 +98,30 @@ def work(key, raw, provider, digest_key):
             _JOBS[key].update(final, end=time.monotonic())
 
 
-def submit(owner, raw, provider, refresh=False):
-    if provider not in ("gemini", "local", "vision", "reviewed"):
+def submit(owner, raw, provider, refresh=False, quality="accurate"):
+    from . import assistant
+
+    if provider not in ("gemini", "openai_compat", "local", "vision", "reviewed"):
         raise ValueError("Select an import method.")
-    model_id = os.getenv("GEMINI_HANDOUT_MODEL", "") if provider == "gemini" else ""
-    digest = (owner, provider, model_id, sha256(raw).digest())
+    quality = str(quality or "accurate").lower()
+    if quality not in assistant.HANDOUT_QUALITIES:
+        quality = "accurate"
+    if provider == "gemini":
+        model_id = f"{quality}:{assistant.resolve_handout_model(quality)}"
+    elif provider == "openai_compat":
+        model_id = os.getenv("OPENAI_COMPAT_MODEL", "")
+    else:
+        model_id = ""
+    digest = (CACHE_VERSION, owner, provider, model_id, sha256(raw).digest())
     digest_key = sha256(
-        f"{owner}|{provider}|{model_id}|".encode() + sha256(raw).digest()
+        f"{CACHE_VERSION}|{owner}|{provider}|{model_id}|".encode() + sha256(raw).digest()
     ).hexdigest()
     with _LOCK:
         prune()
         for key, job in reversed(_JOBS.items()):
             if job["digest"] == digest and ("end" not in job or ("result" in job and not refresh)):
                 return {"id": key, "cached": "result" in job}
-        if not refresh and provider == "gemini" and _disk_cache_enabled():
+        if not refresh and provider in ("gemini", "openai_compat") and _disk_cache_enabled():
             cached = _load_disk_cache(digest_key)
             if cached is not None:
                 key = secrets.token_urlsafe(24)
@@ -136,7 +147,7 @@ def submit(owner, raw, provider, refresh=False):
             "digest": digest,
             "stage": "Queued",
         }
-        _POOL.submit(work, key, raw, provider, digest_key)
+        _POOL.submit(work, key, raw, provider, digest_key, quality)
         return {"id": key, "cached": False}
 
 

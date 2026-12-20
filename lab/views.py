@@ -411,7 +411,13 @@ def studio(req, action):
         from .import_jobs import submit
 
         return Response(
-            submit(req.user.pk, filedata(req), d.get("provider", "local"), d.get("refresh") == "1"),
+            submit(
+                req.user.pk,
+                filedata(req),
+                d.get("provider", "local"),
+                d.get("refresh") == "1",
+                quality=d.get("quality", "accurate"),
+            ),
             status=202,
         )
     if action == "import-status":
@@ -422,8 +428,12 @@ def studio(req, action):
         from .handout import import_handout
         from .local_import import local_handout
 
-        reader = import_handout if d.get("provider") == "gemini" else local_handout
-        return Response(reader(filedata(req)))
+        prov = d.get("provider", "local")
+        if prov in ("gemini", "openai_compat"):
+            return Response(
+                import_handout(filedata(req), quality=d.get("quality", "accurate"), provider=prov)
+            )
+        return Response(local_handout(filedata(req)))
     if action == "resolve":
         from .experiment_cases import fill
         from .handout import review

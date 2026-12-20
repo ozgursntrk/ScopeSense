@@ -53,39 +53,16 @@ def svg(net):
         d = schemdraw.Drawing(
             canvas="svg", show=False, unit=2.4, fontsize=11, lw=1.6, color="#15334b"
         )
-        if ladder(rows):
-            (v, nv, v0), (r, nr, rv), (z, nz, zv) = rows
-            d += elm.SourceSin().up().length(3).label(f"{v}  {v0} V DC", loc="top")
-            d += elm.Dot().label(nv[0], color="#007966")
-            d += elm.Resistor().right().length(4.8).label(f"{r}  {rv}")
-            d += elm.Dot().label(nz[0], color="#007966")
-            load = {"R": elm.Resistor, "C": elm.Capacitor, "L": elm.Inductor, "D": elm.Diode}[z[0]]
-            d += load().down().length(3).label(f"{z}  {zv}", loc="top")
-            d += elm.Line().left().length(2.4)
-            d += elm.Ground()
-            d += elm.Line().left().length(2.4)
-            return "<svg" + d.get_imagedata("svg").decode().split("<svg", 1)[1]
-        for i, (name, nodes, val) in enumerate(rows):
-            x = (i % 3) * 5.0
-            y = -(i // 3) * 4.5
-            sym = {
-                "R": elm.Resistor,
-                "C": elm.Capacitor,
-                "L": elm.Inductor,
-                "D": elm.Diode,
-                "V": elm.SourceSin,
-                "I": elm.SourceI,
-            }.get(name[0])
-            if sym:
-                d += sym().at((x, y)).down().label(name + "  " + val, loc="top", rotate=False)
-                for yp, n in ((y, nodes[0]), (y - 2.4, nodes[1])):
-                    d += elm.Dot().at((x, yp)).label(n, loc="left", color="#007966")
-                    if n == "0":
-                        d += elm.Ground().at((x, yp))
-            else:
-                d += elm.Rect((-0.6, 0), (2.8, -2.6)).at((x, y)).right()
-                d += elm.Label().at((x + 1.1, y - 0.75)).label(name + " " + val)
-                d += elm.Label().at((x + 1.1, y - 1.7)).label(" · ".join(nodes), color="#007966")
+        (v, nv, v0), (r, nr, rv), (z, nz, zv) = rows
+        d += elm.SourceSin().up().length(3).label(f"{v}  {v0} V DC", loc="top")
+        d += elm.Dot().label(nv[0], color="#007966")
+        d += elm.Resistor().right().length(4.8).label(f"{r}  {rv}")
+        d += elm.Dot().label(nz[0], color="#007966")
+        load = {"R": elm.Resistor, "C": elm.Capacitor, "L": elm.Inductor, "D": elm.Diode}[z[0]]
+        d += load().down().length(3).label(f"{z}  {zv}", loc="top")
+        d += elm.Line().left().length(2.4)
+        d += elm.Ground()
+        d += elm.Line().left().length(2.4)
         return "<svg" + d.get_imagedata("svg").decode().split("<svg", 1)[1]
 
 

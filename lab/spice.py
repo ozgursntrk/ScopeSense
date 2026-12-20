@@ -24,6 +24,98 @@ MODELS = {
     "MN": "NMOS(Level=1 Vto=1.4 Kp=0.01)",
     "MP": "PMOS(Level=1 Vto=-1.4 Kp=0.01)",
 }
+# Equivalent standard JEDEC/industry parts mapped transparently to calibrated built-in models.
+# Specialty diodes (Zener, Schottky, LED) are deliberately NOT aliased to plain silicon diodes.
+MODEL_ALIASES = {
+    # Small-signal silicon switching diodes
+    "1N914": "D1N4148",
+    "D1N914": "D1N4148",
+    "1N914A": "D1N4148",
+    "1N914B": "D1N4148",
+    "1N4148": "D1N4148",
+    "1N4151": "D1N4148",
+    "BAW62": "D1N4148",
+    "DIODE": "DGEN",
+    # General-purpose silicon rectifier diodes
+    "1N4001": "DRECT",
+    "1N4002": "DRECT",
+    "1N4003": "DRECT",
+    "1N4004": "DRECT",
+    "1N4005": "DRECT",
+    "1N4006": "DRECT",
+    "1N4007": "DRECT",
+    "D1N4001": "DRECT",
+    "D1N4002": "DRECT",
+    "D1N4003": "DRECT",
+    "D1N4004": "DRECT",
+    "D1N4005": "DRECT",
+    "D1N4006": "DRECT",
+    "D1N4007": "DRECT",
+    "1N5400": "DRECT",
+    "1N5401": "DRECT",
+    "1N5404": "DRECT",
+    "1N5408": "DRECT",
+    # General-purpose NPN BJTs
+    "NPN": "QNPN",
+    "2N3904": "QNPN",
+    "Q2N3904": "QNPN",
+    "2N2222": "QNPN",
+    "2N2222A": "QNPN",
+    "PN2222": "QNPN",
+    "PN2222A": "QNPN",
+    "Q2N2222": "QNPN",
+    "2N4401": "QNPN",
+    "BC547": "QNPN",
+    "BC547B": "QNPN",
+    "BC548": "QNPN",
+    "BC549": "QNPN",
+    "BC107": "QNPN",
+    "BC108": "QNPN",
+    "BC109": "QNPN",
+    "BC337": "QNPN",
+    "LM394": "QNPN",
+    "CA3046": "QNPN",
+    # General-purpose PNP BJTs
+    "PNP": "QPNP",
+    "2N3906": "QPNP",
+    "Q2N3906": "QPNP",
+    "2N2907": "QPNP",
+    "2N2907A": "QPNP",
+    "PN2907": "QPNP",
+    "2N4403": "QPNP",
+    "BC557": "QPNP",
+    "BC558": "QPNP",
+    "BC559": "QPNP",
+    "BC327": "QPNP",
+    # General-purpose NMOS / PMOS
+    "NMOS": "MN",
+    "2N7000": "MN",
+    "2N7002": "MN",
+    "BS170": "MN",
+    "VN10": "MN",
+    "IRF510": "MN",
+    "IRF520": "MN",
+    "IRF530": "MN",
+    "IRF540": "MN",
+    "CD4007N": "MN",
+    "PMOS": "MP",
+    "BS250": "MP",
+    "VP10": "MP",
+    "IRF9510": "MP",
+    "IRF9520": "MP",
+    "IRF9530": "MP",
+    "IRF9540": "MP",
+    "CD4007P": "MP",
+}
+
+
+def resolve_model(kind, token):
+    """Resolve an exact built-in model or standard JEDEC alias for component kind D/Q/M."""
+    key = str(token or "").strip().upper()
+    resolved = MODEL_ALIASES.get(key, key)
+    if resolved in MODELS and resolved.startswith(kind):
+        return resolved
+    return None
 NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d{1,3})?(?:meg|[fpnumkgt])?"
 FACTORS = {
     "": 1,
@@ -86,9 +178,10 @@ def parse(net, *, allow_missing=False):
             raise ValueError(f"Use {name}, {count} node names, then one value or model.")
         val = p[-1]
         if k in "DQM":
-            val = val.upper()
-            if val not in MODELS or not val.startswith(k):
+            resolved = resolve_model(k, val)
+            if not resolved:
                 raise ValueError("Use a supported model: " + ", ".join(MODELS))
+            val = resolved
         elif not (allow_missing and val == "?"):
             n = scalar(val)
             if (k == "R" and n < 0) or (k in "LC" and n <= 0):
@@ -313,10 +406,27 @@ def ee_checks(rows, bias, sim):
             )
 
     if any(r[0].startswith("E") for r in rows):
-        peak_abs = abs(sim.get("dc", 0)) + vpp / 2
-        if peak_abs > 15.5:
+        rail_vals = []
+        for rname, rpins, rval in rows:
+            if rname.startswith("V") and "0" in rpins:
+                try:
+                    rv = scalar(rval) * (1 if rpins[1] == "0" else -1)
+                except ValueError:
+                    continue
+                if abs(rv) >= 1.0:
+                    rail_vals.append(rv)
+        rail_hi = max([x for x in rail_vals if x > 0], default=15.0)
+        rail_lo = min(
+            [x for x in rail_vals if x < 0],
+            default=(0.0 if rail_vals and min(rail_vals) > 0 else -15.0),
+        )
+        out_dc = float(sim.get("dc", 0))
+        out_hi = out_dc + vpp / 2
+        out_lo = out_dc - vpp / 2
+        if out_hi > rail_hi + 0.5 or out_lo < rail_lo - 0.5:
             notes.append(
-                f"Ideal dependent-source output reaches {peak_abs:.3g} V peak; a physical op-amp would clip at its supply rails."
+                f"Ideal dependent-source output swings {out_lo:.3g} V to {out_hi:.3g} V; "
+                f"a physical op-amp would clip at its {rail_lo:g} V / +{rail_hi:g} V supply rails."
             )
 
     return {"devices": devices, "notes": notes}

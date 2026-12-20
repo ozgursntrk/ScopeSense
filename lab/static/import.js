@@ -9,15 +9,17 @@ function writeStatus(message,warning=false){
 }
 async function importHandout(file){
  if(!file)return;
- const provider=val('batchProvider'),fresh=$('freshImport').checked;
+ const rawProvider=val('batchProvider'),fresh=$('freshImport').checked;
+ const [provider,quality='accurate']=rawProvider.split(':');
  const input=$('batchUpload');input.value='';
- if(provider==='gemini'&&!confirm('Send the entire file, including all pages and diagrams, to Google Gemini? This may use your API quota.'))return;
+ if(provider==='gemini'&&!confirm('Send the entire file, including all pages and diagrams, to Google Gemini? Large PDFs are split into sections for higher accuracy and may use your API quota.'))return;
+ if(provider==='openai_compat'&&!confirm('Send the rendered handout pages to the configured external OpenAI-compatible vision API?'))return;
  imported=null;importSource=file;sessionStorage.removeItem(jobStorage);
  const token=++importToken;
  input.disabled=true;
  writeStatus('Opening '+file.name+'…');
  try{
-  const job=await api('studio/import-start',formData(file,{provider,refresh:fresh?'1':'0'}));
+  const job=await api('studio/import-start',formData(file,{provider,quality,refresh:fresh?'1':'0'}));
   if(token!==importToken)return;
   const info={...job,name:file.name,owner:user.name};
   sessionStorage.setItem(jobStorage,JSON.stringify(info));
@@ -89,11 +91,11 @@ function reviewCard(d,i){
   <span class="pill ${d.ok&&!d.check?'inside':!d.ok?'outside':'borderline'}">${status}</span>
  </div></div>
  <small>${esc(d.figure)}${d.page?' · '+pageButton(d.page):''} · ${d.readings.length} readings · ${d.questions.length} graded · ${opts.discussion?.length||0} discussion</small>
- ${d.ok?tiles(d.simulation,['dc','vpp','gain','phase']):''}
+ ${d.ok?tiles(d.simulation,['dc','vpp','gain','phase'])+eeSummaryHtml(d.simulation):''}
  <div class="pair"><div class="schematic">${d.svg||'<p>Verify missing values and connections before simulating. Incomplete sections can still be saved inside the lab draft for later editing.</p>'}</div>
  <div><pre>${esc(d.netlist)}</pre>
  ${missing.length?`<div class="pair">${missing.map((name,j)=>missingControl(d,i,name,j)).join('')}</div>
- <button class="small" onclick="resolveCard(${i})">Apply & simulate locally</button>`:''}</div></div>
+ <div class="row"><button class="small" onclick="resolveCard(${i})">Apply & simulate locally</button>${hasSharedMissing(i)?`<button type="button" class="alt small" onclick="resolveCard(${i},false,true)">Apply to all matching sections</button>`:''}</div>`:''}</div></div>
  ${!d.saved&&d.input?`<details><summary>Correct wiring and drive</summary>
  <label>Component rows · use ? for unknown values<textarea id="wiring${i}" rows="8" spellcheck="false">${esc(d.netlist)}</textarea></label>
  <div class="pair">${field('Drive source','drive'+i,opts.source??'V1')}${field('Output node','output'+i,opts.output??'out')}
@@ -126,7 +128,12 @@ function showImport(){
  <div class="actions"><button id="createBatch" onclick="createLabDraft()">Create lab draft</button><button class="alt" onclick="createSeparateDrafts()">Save as separate experiments</button><button class="alt" onclick="clearImportSession();home()">Close review</button></div>`;
  window.scrollTo(0,0)
 }
-async function resolveCard(i,recheck=false){
+function hasSharedMissing(i){
+ const parts=(imported?.circuits?.[i]?.missing||[]).filter(k=>!k.startsWith('@'));
+ if(!parts.length)return false;
+ return imported.circuits.some((other,n)=>n!==i&&(other.missing||[]).some(k=>parts.includes(k)));
+}
+async function resolveCard(i,recheck=false,propagate=false){
  const d=imported.circuits[i];
  const values=recheck?{}:Object.fromEntries(d.missing.map((k,j)=>[k,val('miss'+i+'_'+j).trim()]));
  if(Object.values(values).some(v=>!v))return toast('Fill in each missing value. Use 1k for 1000 and 10u for 10 micro.');
@@ -135,15 +142,45 @@ async function resolveCard(i,recheck=false){
  if(imported?.circuits[i]!==d||!$('wrap'+i))return;
  imported.circuits[i]=result;
  $('wrap'+i).innerHTML=reviewCard(result,i);
- $('batchCount').textContent=imported.method+' · '+imported.circuits.filter(c=>c.ok).length+' of '+imported.circuits.length+' simulated';
- for(const [name,value] of Object.entries(values)){
-  if(name.startsWith('@'))continue;
-  imported.circuits.forEach((other,n)=>{
-   const j=other.missing?.indexOf(name);
-   if(j>=0&&n!==i&&$('miss'+n+'_'+j))$('miss'+n+'_'+j).placeholder='Previous '+name+' = '+value
-  })
+ let propagated=0;
+ const sharedParts=Object.fromEntries(Object.entries(values).filter(([k])=>!k.startsWith('@')));
+ if(propagate&&Object.keys(sharedParts).length){
+  for(let n=0;n<imported.circuits.length;n++){
+   if(n===i)continue;
+   const other=imported.circuits[n];
+   if(!other?.missing?.length)continue;
+   const overlap=other.missing.filter(k=>k in sharedParts);
+   if(!overlap.length)continue;
+   // If every missing key on the sibling section is covered by sharedParts, simulate it right away;
+   // otherwise pre-fill its matching input boxes so the instructor only fills the remaining ones.
+   const canAuto=other.missing.every(k=>k in sharedParts);
+   if(canAuto){
+    try{
+     const subRes=await api('studio/resolve',{input:other.input,values:Object.fromEntries(other.missing.map(k=>[k,sharedParts[k]])),recheck:false});
+     if(imported?.circuits[n]===other&&$('wrap'+n)){
+      imported.circuits[n]=subRes;
+      $('wrap'+n).innerHTML=reviewCard(subRes,n);
+      propagated++;
+     }
+    }catch(_){}
+   }else{
+    overlap.forEach(k=>{
+     const j=other.missing.indexOf(k);
+     if(j>=0&&$('miss'+n+'_'+j))$('miss'+n+'_'+j).value=sharedParts[k];
+    });
+    propagated++;
+   }
+  }
+ }else{
+  for(const [name,value] of Object.entries(sharedParts)){
+   imported.circuits.forEach((other,n)=>{
+    const j=other.missing?.indexOf(name);
+    if(j>=0&&n!==i&&$('miss'+n+'_'+j))$('miss'+n+'_'+j).placeholder='Previous '+name+' = '+value
+   })
+  }
  }
- toast(result.ok?'Simulation complete. Review the new settings.':result.missing?.length?'Fill in the missing values.':'Check the wiring and drive settings.')
+ $('batchCount').textContent=imported.method+' · '+imported.circuits.filter(c=>c.ok).length+' of '+imported.circuits.length+' simulated';
+ toast(propagated?`Applied shared values to ${propagated+1} sections.`:result.ok?'Simulation complete. Review the new settings.':result.missing?.length?'Fill in the missing values.':'Check the wiring and drive settings.')
 }
 function editImported(i){
  const c=imported.circuits[i];

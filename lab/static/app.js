@@ -38,7 +38,10 @@ function plot(id,base,overlay=[],log=false,mini=false,transfer=false){
 }
 window.onresize=()=>document.querySelectorAll('canvas').forEach(c=>c.redraw?.());
 function screen(id='wave',title='Output waveform',other='Measured',log=false){return `<div class="screen"><div class="spread"><div><div class="tag">${log?'AC sweep · dB':'Transient · V'}</div><h2>${title}</h2></div><div class="row"><span class="legend">ngspice</span>${other?'<span class="legend orange">'+other+'</span>':''}</div></div><canvas id="${id}"></canvas></div>`}
-function tiles(obj,keys=Object.keys(obj)){return `<div class="quad gap">${keys.map(k=>`<div class="tile"><small>${esc(k.toUpperCase())}</small><b>${fmt(obj[k])} <small>${units[k]||''}</small></b></div>`).join('')}</div>`}
+function tiles(obj,keys=Object.keys(obj)){return `<div class="quad gap">${keys.map(k=>{
+ const note=(k==='gain'&&Number(obj[k])<-60&&Number(obj.vpp)>0.5)?'<small class="sm">DC cutoff · see Vpp</small>':'';
+ return `<div class="tile"><small>${esc(k.toUpperCase())}</small><b>${fmt(obj[k])} <small>${units[k]||''}</small></b>${note}</div>`;
+}).join('')}</div>`}
 function login(){
  $('header').innerHTML='';
  $('main').innerHTML=`<section class="login"><div class="screen"><div class="brand">${brand}</div><div><div class="tag">Analog electronics lab</div><h1>From circuit to signal.</h1><p>Simulate your circuit, check a measurement and investigate the difference.</p></div><canvas id="hero"></canvas><div class="spread"><small>RC low-pass · 1 kHz</small><div class="row"><span class="legend">Output</span><span class="legend orange">Input</span></div></div></div>

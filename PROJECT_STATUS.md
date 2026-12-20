@@ -6,29 +6,31 @@
 
 - **Repository:** `https://github.com/ozgursntrk/ScopeSense`
 - **Base `main` commit:** `6875666` (`Merge pull request #7 from ozgursntrk/codex/sine-bjt-review`, 2026-12-20)
-- **Active working branch:** `feat/validation-ux` (stacked on `feat/scope-vision-pipeline` `315732b`)
+- **Active working branch:** `feat/universal-pdf-schematics` (stacked on `feat/validation-ux` `fdad129`)
 - **Feature branches pushed to GitHub (ready for PR review & approved merge into `main`):**
   - `origin/feat/lab-assignments` (`c5f9eb9`) — CI **PASSED** (`api` + `android`, run `#50633864080`)
   - `origin/feat/practice-exam-modes` (`f797e04`) — CI **PASSED** (`api` + `android`, run `#50634960114`)
   - `origin/feat/ee-simulation-schematics` (`cb58a4a`) — pushed
   - `origin/feat/handout-extraction` (`0028eee`) — pushed
   - `origin/feat/scope-vision-pipeline` (`315732b`) — pushed
-  - `origin/feat/validation-ux` — pushing now (contains cumulative Phases 1–6)
+  - `origin/feat/validation-ux` (`fdad129`) — pushed
+  - `origin/feat/universal-pdf-schematics` — pushing now (contains cumulative Phases 1–7)
 - **Latest CI run on `main` (`6875666`):** `ScopeSense checks` run `#50623747928` — **PASSED** (`api` + `android`)
 - **Preserved local untracked files (do not commit unless requested):** `Proposal/`, `ScopeSense-Antigravity.docx`, `ScopeSense-Antigravity.md`
 
 ## 2. Verified Test Results (2026-12-20)
 
-All checks executed on branch `feat/validation-ux` using `%LOCALAPPDATA%\ScopeSense\venv\Scripts\python.exe` and local Flutter 3.50.1:
+All checks executed on branch `feat/universal-pdf-schematics` using `%LOCALAPPDATA%\ScopeSense\venv\Scripts\python.exe` and local Flutter 3.50.1:
 
 | Check | Command | Result |
 | --- | --- | --- |
 | Python lint | `python -m ruff check .` | **PASS** (0 issues) |
-| Django test suite | `python manage.py test --noinput` | **PASS** (122/122 tests) |
+| Django test suite | `python manage.py test --noinput` | **PASS** (129/129 tests) |
 | Flutter static analysis | `flutter analyze` (in `mobile/`) | **PASS** (0 issues) |
 | Flutter unit/widget tests | `flutter test` (in `mobile/`) | **PASS** (8/8 tests) |
 | Live Browser E2E (Multi-Section + Exam + EE) | Isolated Waitress (`127.0.0.1:8473` & `8474`) | **PASS** (19/19 steps, 0 JS console errors) |
-| Unseen 10-Handout Benchmark | `docs/unseen-validation.md` (125 pages, 10 Gemini calls) | **9/10 parsed to multi-section labs**, 12/41 immediate sim, 12/41 flagged `?`, 17/41 manual edit, 1/10 failed (reported) |
+| Unseen 10-Handout Benchmark (Phase 6 baseline) | `docs/unseen-validation.md` (125 pages, 10 Flash-Lite calls) | **9/10 parsed to multi-section labs**, 12/41 immediate sim, 12/41 flagged `?`, 17/41 manual edit, 1/10 failed (reported) |
+| Chunked Gemini 3 Flash Benchmark (Phase 7) | `docs/unseen-validation.md` (MIT 6.101 Lab 4 & Lab 3, 32 pages) | **28/28 circuits extracted (100% `[a]–[e]` separated)**, 8 immediate sim, 18 `?`, only 2 manual wiring (0 on Lab 3), **0 `<rect>` boxes** |
 | Real Oscilloscope Photo Benchmark | `docs/unseen-validation.md` (6 public photos + manual crop) | **4/4 accepted ≤ 1.96% Vpp & ≤ 0.91% freq error**; 3/3 ambiguous cleanly rejected |
 
 ## 3. Completed Features (Verified in Source)
@@ -55,6 +57,12 @@ All checks executed on branch `feat/validation-ux` using `%LOCALAPPDATA%\ScopeSe
   - Vanilla JS browser workspace (instructor studio + student bench) and Flutter Android student app with JWT auth, measurements, pre-lab hints, scope capture, circuit exploration, voice/text assistant, and single-experiment ReportLab PDF export.
 
 ## 4. Known Bugs, Electrical Issues & Technical Gaps
+
+### Resolved in Phase 7 (`feat/universal-pdf-schematics`)
+- **Accuracy-first chunked PDF extraction (`lab/assistant.py`, `lab/handout_reader.py`, `lab/handout.py`, `lab/import_jobs.py`):** Upgraded default handout extraction from single-shot `gemini-3.1-flash-lite` (`MINIMAL`) to heading-aligned chunked **`gemini-3-flash-preview`** (`<= 6` pages/chunk, `MAX_CIRCUITS=28`, reasoning enabled, `503` retry) with selectable `Accurate (Flash)` / `Max Accuracy (Pro)` / `Fast (Flash-Lite)` presets and optional provider-agnostic `OpenAI-compatible` vision API support (`OPENAI_COMPAT_*`). Cache version bumped to `v3`.
+- **Universal SPICE parser & variant resilience (`lab/spice.py`, `lab/experiment_cases.py`, `lab/handout.py`):** Added schematic node sanitization (`vin+`→`vin_p`, `vin-`→`vin_m`), JEDEC part aliasing (`D1N914`→`D1N4148`, `1N400x`→`DRECT`, `2N3904`/`BC547`/`LM394`→`QNPN`, `2N3906`/`BC557`→`QPNP`, `2N7000`/`BS250`→`MN`/`MP`, excluding specialty diodes), lowercase unit suffixes (`6.8nf`, `10uf`, `1.5Meg`), dynamic ideal-op-amp supply rail clipping diagnostics (eliminating false single-ended wire alarms on `Vcc`/`Vee`), and `?`-variant isolation so an unknown variant never invalidates a working base circuit.
+- **Universal connected schematic renderer (`lab/schematics_general.py`, `lab/schematic.py`):** Removed dead `schemdraw` `<rect>` fallback completely; added symmetrical BJT/MOSFET Differential Pair layout, expanded Op-Amp layout (diodes, positive feedback, multi-input adders, series RC, op-amp rail pins), and orthogonal net-bus wire routing for arbitrary circuits.
+- **Instructor UX (`lab/static/import.js`, `studio.js`, `app.js`, `launch.py`):** Added one-click **"Apply to all matching sections"** propagation for shared unknown (`?`) component values, model quality selector, EE bias cards in review view, DC-cutoff gain tile context (`DC cutoff · see Vpp`), and stale-process warning in `launch.py`.
 
 ### Resolved in Phase 6 (`feat/validation-ux`)
 - **Unseen academic validation (`docs/unseen-validation.md`):** Executed real validation across 10 unseen public university lab PDFs (CU Boulder, UW EE332, MIT 6.101, Utah, Kansas — 125 pages, 10 authorized Gemini calls used) and 6 real public oscilloscope photographs, recording all timings, successes, manual edit requirements, and failures transparently.
@@ -100,23 +108,10 @@ All checks executed on branch `feat/validation-ux` using `%LOCALAPPDATA%\ScopeSe
   3. Fixed over-broad what-if regex in `lab/assistant.py` `coach()` that returned HTTP 400 on ordinary questions mentioning `"current is ..."` or `"input is ..."`.
   4. Fixed negative-rail / saturation clipping detection in `lab/signals.py` `diagnose()`.
 
-### Remaining Known Bugs & Technical Gaps
-1. **LTspice `pnp` pin order in `lab/schematic.py` (L17–18):** `LIB["pnp"]` uses identical pin coordinates to `npn` (`(64,0), (0,48), (64,96)`), whereas LTspice's `pnp.asy` places Emitter at top and Collector at bottom, risking C/E swap during `.asc` exchange (scheduled for Phase 3).
-2. **Over-aggressive qualitative question filter in `lab/handout.py` (L344–350):** `clean_question()` drops valid numerical questions containing words like `cutoff`, `bandwidth`, `resonant`, `impedance`, or `resistance` (scheduled for Phase 4).
-
-### Electrical Engineering & Simulation Gaps
-- **`expected()` RMS inconsistency (`lab/spice.py` L370):** `rms` at drive frequency includes DC (`sqrt(mean(wave**2))`), whereas `rms` at an explicit frequency returns `peak / sqrt(2)` (omitting DC and assuming linearity/no clipping).
-- **Fixed 12-cycle transient (`lab/spice.py` L187):** Slow-settling AC-coupled amplifiers (large coupling/bypass RC time constants) may not reach steady state within 8 cycles.
-- **Relative phase tolerance (`lab/spice.py` L375):** Percentage tolerance around `0°` can collapse near zero unless an absolute degree floor is always enforced.
-- **Limited device & op-amp models:** Ideal `E` + single-pole op-amp lacks rail saturation, slew rate, and bias current; no JFET (`J`), transformer (`K`), or multi-source sine normalization (`split_sine` aborts if >1 sine source exists).
-- **Disconnected fallback schematics (`lab/schematic.py` L65–86):** General circuits outside ladders/catalog/single-BJT render as disconnected boxes (`Rect`) for Q/M/E elements.
-
-### Architecture & Proposal Gaps (Priority Roadmap)
-- **No Single-PDF / Multi-Section Lab model yet:** Whole-handout import creates separate standalone `Experiment` records instead of one grouped `LabAssignment` with ordered `LabSection`s and a unified multi-section PDF report.
-- **No Practice / Exam mode enforcement yet:** Expected values, simulation arrays, reference plots, worked solutions, what-if/sweep/CIR/ASC endpoints, and LLM facts are always exposed to students.
-- **Oscilloscope CV overfitting:** `vision.py` uses hardcoded bezel/crop ratios for 4 scope styles (GW Instek/ATTEN/Rigol); fails on generic brands (Keysight, Tektronix, Siglent) without manual crop; `transfer()` supports only yellow/cyan; 1–99% percentile clipping slightly attenuates sharp peaks.
-- **In-memory import jobs (`import_jobs.py`):** Lost on restart and incompatible with multi-worker deployments.
-- **Unseen validation:** No 10-handout unseen benchmark or new-instrument photo validation run yet; Gemini API quota requires fresh user authorization before any cloud calls.
+### Remaining Known Limitations (Honest Scope Boundaries)
+- **Non-SPICE specialty devices:** Optical sensors (photodiodes/LEDs), JFETs (`J`), coupled inductors/transformers (`K`), Zener/Schottky diodes, and real finite-slew-rate / rail-saturating op-amp macromodels are not in the allowlisted SPICE subset yet; circuits requiring them are surfaced cleanly as incomplete sections with warnings for instructor review.
+- **Relative phase tolerance near `0°`:** Always configure a non-zero absolute floor (`absolute`) on phase readings near zero degrees.
+- **Physical Android APK:** Rebuild `ScopeSense.apk` via `.\tools\build-android.ps1` before installing on a physical phone to include Phases 1–2 multi-section & Exam UI updates.
 
 ## 5. Phased Development Plan
 
@@ -127,7 +122,8 @@ All checks executed on branch `feat/validation-ux` using `%LOCALAPPDATA%\ScopeSe
 | **Phase 3** | Circuit Drawing, SPICE Accuracy & EE Robustness (connected schematic layout for op-amps/MOSFETs/CC/CB/PNP/diff-amp/active-filters, adaptive settling & RMS consistency, multi-sine support, EE operating-region diagnostics) | `feat/ee-simulation-schematics` | **Completed & Pushed (`cb58a4a`)** |
 | **Phase 4** | PDF & Handout Reading Improvements (generalized offline parsing, figure-aware step linking, unknown-value grouping fix, cleaner `clean_question`, disk-backed import cache) | `feat/handout-extraction` | **Completed & Pushed (`0028eee`)** |
 | **Phase 5** | Oscilloscope CV & Signal Processing (brand-agnostic grid/ROI detection, 4-color two-channel transfer, peak-preserving trace recovery, confidence scoring & actionable capture guidance) | `feat/scope-vision-pipeline` | **Completed & Pushed (`315732b`)** |
-| **Phase 6** | UX Polish, Browser E2E Verification & Unseen Academic Validation (10 unseen university handouts benchmark, 6 real scope photos validation, Bode label UX polish, `docs/unseen-validation.md`) | `feat/validation-ux` | **Completed (Ready for PR & Merge Approval)** |
+| **Phase 6** | UX Polish, Browser E2E Verification & Unseen Academic Validation (10 unseen university handouts benchmark, 6 real scope photos validation, Bode label UX polish, `docs/unseen-validation.md`) | `feat/validation-ux` | **Completed & Pushed (`fdad129`)** |
+| **Phase 7** | Universal Chunked Flash PDF Extraction, SPICE Sanitization/Aliasing, Symmetrical Diff-Pair & Wired Schematics, Shared-`?` UX (`feat/universal-pdf-schematics`) | `feat/universal-pdf-schematics` | **Completed (Ready for PR & Merge Approval)** |
 
 ## 6. Technical Decisions & Handoff Notes
 

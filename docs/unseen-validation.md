@@ -62,3 +62,18 @@ Evaluated with `vision.locate()`, `trace.trace_image()` (spike guard + capture q
   - Multi-section Student & Instructor workflows verified (11/11 steps, 0 JS console errors, screenshot verified).
   - Exam Mode zero-leak UI, Conceptual Hint enforcement, EE BJT Operating Region UI (`Q1 (Q200) · Active · Vbe 0.6681 V · Vce 6.5933 V`), and Instructor Result Release + Help Audit Log verified (8/8 steps, 0 JS console errors, screenshot verified).
   - Fixed Bode plot x-axis label formatting (`kHz` / `MHz`) so high-frequency labels never overlap.
+
+---
+
+## 4. Universal Chunked Gemini 3 Flash & Schematic Pipeline Validation (`feat/universal-pdf-schematics`)
+
+To solve sub-figure omission (`[a]`–`[e]`), node-label rejections (`vin+`/`vin-`), JEDEC model rejections (`1N914`, `2N3904`, `LM394`), variant contamination, and disconnected fallback drawings across *any* unseen multi-experiment handout, the extraction, SPICE, and schematic layers were upgraded universally (zero PDF-specific hardcoding):
+
+- **Model & chunking:** Default handout reader upgraded from single-shot `gemini-3.1-flash-lite` (`thinkingLevel=MINIMAL`) to heading-aligned chunked **`gemini-3-flash-preview`** (`<= 6` pages/chunk, reasoning enabled, `MAX_CIRCUITS=28`, plus optional `Pro` / `Fast` / `OpenAI-compatible` providers).
+- **Universal SPICE layer:** Automatic node-name sanitization (`vin+`→`vin_p`, `vin-`→`vin_m`), JEDEC part aliasing (`1N914`→`D1N4148`, `1N400x`→`DRECT`, `2N3904`/`BC547`/`LM394`→`QNPN`, etc., excluding specialty diodes like Zener), lowercase unit suffix parsing (`6.8nf`, `10uf`, `1.5Meg`), ideal op-amp dynamic rail-clipping diagnostics, and `?`-variant isolation.
+- **Universal schematic layer:** Removed dead `schemdraw` rectangle fallback; added symmetrical Differential Pair renderer, upgraded Op-Amp/Feedback/Diode renderer with supply rail pins, and added orthogonal net-bus wire routing for arbitrary multi-stage circuits.
+
+| Handout (Chunked `gemini-3-flash-preview`) | Pages | Chunks | Time (s) | Circuits Extracted | Sub-Figures `[a]–[e]` | Simulated Immediately | Student-Design (`?`) Flagged | Need Manual Wiring Edit | `<rect>` Fallback Boxes |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| **MIT 6.101 · Lab 4** (Diff Pair, Op-Amps `3[a]–[e]`, Filters `4[a]–[b]`, Rectifiers `5[a]–[b]`, Push-Pull `5[a]–[b]`, PPG) | 20 | 4 (`1–6`, `7–12`, `13–15`, `16–20`) | 34.30 | **20** *(was 7)* | **100% separated** (`3[a]–[e]` 5/5, `4[a]–[b]` 2/2, `5[a]–[b]` 4/4) | **7** *(Diff Pair 20.9 dB & 40.3 dB, Inv Op-Amp, Follower, Differentiator, Improved Rectifier)* | **11** | **2** *(PPG `6.8nf` fixed right after via `clean_value`)* | **0** |
+| **MIT 6.101 · Lab 3** (Unseen BJT Biasing + 3-Transistor Push-Pull Audio Amp + RLC) | 12 | 2 (`1–6`, `7–12`) | 17.08 | **8** | All parts (`1a`, `1b` variants, Exp 3, Exp 4, Fig 5) | **1** *(3-Transistor Push-Pull Amp: DC 1.11 V, 1.06 Vpp, 20.5 dB)* | **7** *(shared `R1, R2` fillable in 1 click)* | **0** | **0** |
