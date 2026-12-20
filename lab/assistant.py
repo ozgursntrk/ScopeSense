@@ -498,16 +498,24 @@ def coach(lab, s, query, feedback=False):
         re.I,
     )
     if m and not feedback:
-        new = change(lab.netlist, m[1], m[2].replace(",", "."), lab.config)
-        return {
-            "answer": f"{m[1].upper()} → {m[2]}\n"
-            + "\n".join(
-                f"{k.upper()}: {lab.simulation[k]:.5g} → {new[k]:.5g} {UNITS[k]}"
-                for k in ("dc", "gain", "vpp")
-            ),
-            "source": "ngspice · temporary circuit",
-            "simulation": new,
-        }
+        from .spice import parse
+
+        names = {name for name, _, _ in parse(lab.netlist)}
+        if m[1].upper() in names:
+            try:
+                new = change(lab.netlist, m[1], m[2].replace(",", "."), lab.config)
+            except ValueError:
+                new = None
+            if new is not None:
+                return {
+                    "answer": f"{m[1].upper()} → {m[2]}\n"
+                    + "\n".join(
+                        f"{k.upper()}: {lab.simulation[k]:.5g} → {new[k]:.5g} {UNITS[k]}"
+                        for k in ("dc", "gain", "vpp")
+                    ),
+                    "source": "ngspice · temporary circuit",
+                    "simulation": new,
+                }
     passages = retrieve(lab, q)
     citations = [{"page": i + 1, "quote": p.strip()[:400]} for _, i, p in passages]
     sim = {k: round(lab.simulation[k], 6) for k in UNITS}

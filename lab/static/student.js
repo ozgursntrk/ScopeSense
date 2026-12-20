@@ -5,12 +5,26 @@ const badge=r=>r?`<span class="${r.status}">${r.status}${r.error==null?'':' · '
 function measure(){
  const a=lab.analysis,ref=lab.simulation;
  show(`<div class="cols"><div>${section('Measurement log',`<p>Type a reading, then press Enter or Check. SI prefixes such as mV and kHz are accepted.</p><div class="table"><table><tr><th>Quantity</th><th>Expected</th><th>Reading</th><th>Result</th></tr>${lab.readings.map((r,i)=>`<tr><td><b>${esc(r.label)}</b><br><small>±${r.tolerance}%${r.absolute?' or '+r.absolute+' '+units[r.metric]:''}${r.frequency?' · at '+fmt(r.frequency)+' Hz':''}</small></td><td>${fmt(r.expected??ref[r.metric])} ${units[r.metric]}</td><td><input aria-label="${esc(r.label)}" id="v${i}" placeholder="${units[r.metric]}" value="${lab.values[i]?.value??''}" onkeydown="if(event.key==='Enter')check(${i})"><button class="text small" onclick="check(${i})">Check</button></td><td id="badge${i}">${badge(lab.values[i])}</td></tr>`).join('')}</table></div><div id="advice"></div><details><summary>Recent attempts</summary><div id="hist"></div></details>`)}</div>
- <div>${screen('wave','Output waveform',a.wave?.length?'Measured':ref.drive?'Input':'')}${section('Circuit under test',`<div class="schematic">${lab.svg}</div><small>Matching labels are connected. Node 0 is ground.</small><button class="text" onclick="enlargeCircuit()">Enlarge diagram</button><button class="text" onclick="download('png','diagram')">Download PNG</button><pre>${esc(lab.netlist)}</pre><button class="alt small" onclick="tab=3;bench()">Explore circuit →</button>`)}</div></div>`);
+ <div>${screen('wave','Output waveform',a.wave?.length?'Measured':ref.drive?'Input':'')}${section('Circuit under test',`<div class="schematic">${lab.svg}</div><small>Matching labels are connected. Node 0 is ground.</small><button class="text" onclick="enlargeCircuit()">Enlarge diagram</button><button class="text" onclick="download('png','diagram')">Download PNG</button><pre>${esc(lab.netlist)}</pre><button class="alt small" onclick="tab=3;currentAssignment?renderAssignment():bench()">Explore circuit →</button>`)}</div></div>`);
  plot('wave',ref.wave,a.wave?.length?a.wave:ref.drive||[]);historyList()
 }
 function historyList(){$('hist').innerHTML=lab.history.map(m=>`<p class="sm">${esc(lab.readings[m.idx].label)} · ${fmt(m.value)} ${badge(m)} <small>${new Date(m.created).toLocaleString()}</small></p>`).join('')||'<p>No readings yet.</p>'}
 async function check(i){
  let r=await act('measure',{idx:i,value:val('v'+i)});lab.values[i]=r;$('badge'+i).innerHTML=badge(r);lab.history.unshift({...r,idx:i,created:new Date()});historyList();
+ if(typeof currentAssignment!=='undefined'&&currentAssignment){
+  const s=currentAssignment.sections.find(x=>x.id===currentAssignment.active_section_id);
+  if(s){
+   s.done=Object.keys(lab.values).length;s.completed=s.count>0&&s.done>=s.count;
+   const pill=$('secPill'+s.id);
+   if(pill){pill.textContent=s.done+'/'+s.count;pill.className='pill'+(s.completed?' inside':'')}
+   const bar=$('assignProgress');
+   if(bar){
+    const td=currentAssignment.sections.reduce((acc,x)=>acc+(x.done||0),0);
+    const tc=Math.max(1,currentAssignment.sections.reduce((acc,x)=>acc+(x.count||0),0));
+    bar.style.width=Math.round(100*td/tc)+'%'
+   }
+  }
+ }
  $('advice').innerHTML=`<div class="note gap ${r.advice.length?'warn':''}">${esc(lab.readings[i].label)} · acceptable range ${fmt(r.expected-r.limit)} to ${fmt(r.expected+r.limit)} ${units[lab.readings[i].metric]}${r.advice.length?list(r.advice):''}</div>`
 }
 function prelab(){

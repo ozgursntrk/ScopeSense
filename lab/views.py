@@ -5,6 +5,7 @@ from pathlib import Path
 
 from django.contrib.auth import authenticate
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view
@@ -14,7 +15,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import AccessToken
 
-from . import assistant, signals
+from . import assignments, assistant, signals
 from .analytics import latest, stats, weekly
 from .exchange import read_circuit
 from .experiment_cases import run_variants
@@ -76,16 +77,23 @@ def filedata(req):
 
 
 def allowed(u):
+    if u.is_staff:
+        return Experiment.objects.filter(author=u)
     return (
-        Experiment.objects.filter(author=u)
-        if u.is_staff
-        else Experiment.objects.filter(published=True)
+        Experiment.objects.filter(
+            Q(published=True)
+            | Q(grouped=True, sessions__student=u)
+            | Q(grouped=True, section_links__assignment__progress_entries__student=u)
+        )
+        .distinct()
     )
 
 
 def summary(lab):
     return dict(
         id=lab.pk,
+        kind="experiment",
+        section_count=1,
         course=lab.config.get("course", ""),
         title=lab.title,
         summary=lab.summary,
@@ -108,7 +116,12 @@ def validation(req):
 @api_view(["GET"])
 def labs(req):
     u = req.user
-    qs = allowed(u).order_by("id")
+    # Keep standalone experiments clean; multi-section child experiments live under LabAssignment.
+    qs = (
+        Experiment.objects.filter(author=u, grouped=False)
+        if u.is_staff
+        else Experiment.objects.filter(published=True, grouped=False)
+    ).order_by("id")
     data = []
     from .catalog import LIBRARY
 
@@ -132,6 +145,9 @@ def labs(req):
             )
         )
     }
+    assignment_qs = assignments.allowed_assignments(u).order_by("-updated", "-id")
+    assignment_items = [assignments.assignment_summary(a, u) for a in assignment_qs]
+    data.extend(assignment_items)
     for lab in sorted(
         qs,
         key=lambda item: rank.get(
@@ -150,13 +166,107 @@ def labs(req):
             item["last"] = s.updated if s else None
             item["fault"] = s.analysis.get("label") if s else None
         data.append(item)
+    weekly_qs = Experiment.objects.filter(author=u) if u.is_staff else qs
     return Response(
         {
             "items": data,
-            "weekly": weekly(qs) if u.is_staff else None,
+            "assignments": assignment_items,
+            "weekly": weekly(weekly_qs) if u.is_staff else None,
             "azure": os.getenv("ENABLE_AZURE") == "1",
         }
     )
+
+
+@api_view(["GET"])
+@checked
+def assignments_list(req):
+    qs = assignments.allowed_assignments(req.user).order_by("-updated", "-id")
+    return Response({"items": [assignments.assignment_summary(a, req.user) for a in qs]})
+
+
+@api_view(["POST"])
+@checked
+def assignment_create(req):
+    if not req.user.is_staff:
+        raise PermissionDenied()
+    lab_group, duplicate = assignments.create_assignment(req.user, req.data)
+    payload = assignments.assignment_detail(lab_group, req.user)
+    payload["duplicate"] = duplicate
+    return Response(payload)
+
+
+@api_view(["GET"])
+@checked
+def assignment_view(req, pk):
+    lab_group = get_object_or_404(assignments.allowed_assignments(req.user), pk=pk)
+    sec_id = req.query_params.get("section")
+    return Response(assignments.assignment_detail(lab_group, req.user, sec_id))
+
+
+@api_view(["GET"])
+@checked
+def assignment_section(req, pk, section_pk):
+    lab_group = get_object_or_404(assignments.allowed_assignments(req.user), pk=pk)
+    return Response(assignments.assignment_detail(lab_group, req.user, section_pk))
+
+
+@api_view(["POST"])
+@checked
+def assignment_action(req, pk, action):
+    lab_group = get_object_or_404(assignments.allowed_assignments(req.user), pk=pk)
+    d = req.data
+    if action == "progress":
+        if req.user.is_staff:
+            raise PermissionDenied()
+        return Response(assignments.update_progress(lab_group, req.user, d))
+    if action == "report":
+        if req.user.is_staff:
+            raise PermissionDenied()
+        from .report import assignment_report
+
+        return download(assignment_report(lab_group, req.user), "pdf", "application/pdf")
+    if not req.user.is_staff:
+        raise PermissionDenied()
+    if action == "update":
+        updated, cloned = assignments.update_assignment(lab_group, d)
+        res = assignments.assignment_detail(updated, req.user)
+        res["cloned"] = cloned
+        return Response(res)
+    if action == "section-save":
+        updated, sec, cloned = assignments.save_section(lab_group, d)
+        res = assignments.assignment_detail(updated, req.user, sec.pk)
+        res["cloned"] = cloned
+        return Response(res)
+    if action == "section-approve":
+        sec = assignments.approve_section(
+            lab_group, d["section_id"], d.get("approved", True) is not False
+        )
+        return Response(assignments.assignment_detail(lab_group, req.user, sec.pk))
+    if action == "merge-sections":
+        updated, cloned = assignments.merge_sections(
+            lab_group, d["target_section_id"], d["source_section_id"]
+        )
+        res = assignments.assignment_detail(updated, req.user)
+        res["cloned"] = cloned
+        return Response(res)
+    if action == "split":
+        updated, child, cloned = assignments.split_assignment(
+            lab_group, d.get("section_ids") or [], d.get("title", "")
+        )
+        return Response(
+            {
+                "assignment": assignments.assignment_detail(updated, req.user),
+                "split_lab": assignments.assignment_summary(child, req.user),
+                "cloned": cloned,
+            }
+        )
+    if action == "publish":
+        published = assignments.publish_assignment(lab_group)
+        return Response(assignments.assignment_detail(published, req.user))
+    if action == "archive":
+        archived = assignments.archive_assignment(lab_group)
+        return Response(assignments.assignment_detail(archived, req.user))
+    raise ValueError("Unknown assignment operation.")
 
 
 def student_state(s):

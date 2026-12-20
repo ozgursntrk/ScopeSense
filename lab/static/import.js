@@ -35,7 +35,7 @@ async function followImport(info,token){
    throw Error(job.error)
   }
   if(job.result){
-   imported={...job.result,name:info.name,elapsed:job.seconds,cached:info.cached};
+   imported={...job.result,name:info.name,elapsed:job.seconds,cached:info.cached,importKey:info.id||('imp-'+Date.now()),labTitle:(info.name||'Imported lab').replace(/\.pdf$/i,'').slice(0,120)};
    if($('importStatus'))showImport();
    else toast('Handout ready. Open New experiment to review it.');
    return
@@ -78,15 +78,19 @@ function missingControl(d,i,key,j){
 function reviewCard(d,i){
  const missing=d.missing||[], opts=d.config||{};
  const title=esc(d.title||d.figure||'Circuit');
- const status=d.saved?'Saved':missing.length?'Values needed':!d.ok?'Edit wiring':d.check?'Check wiring':'Simulated';
+ const status=d.saved?'Saved':missing.length?'Values needed':!d.ok?'Incomplete':d.check?'Check wiring':'Simulated';
  const variants=(d.comparisons||[]).map(v=>'<tr><td>'+esc(v.label)+'</td><td>'+fmt(v.dc)+'</td><td>'+fmt(v.vpp)+'</td><td>'+fmt(v.gain)+'</td></tr>').join('');
  const warnings=(d.warnings||[]).map(String);
  return section((i+1)+' · '+title,`<div id="review${i}" class="spread">
- <label class="row"><input type="checkbox" id="pick${i}" ${d.saved||!d.ok?'disabled':!d.check?'checked':''}>Create a draft</label>
- <span class="pill">${status}</span></div>
+ <label class="row"><input type="checkbox" id="pick${i}" ${d.saved?'disabled':d.excluded?'':'checked'}>Include in lab</label>
+ <div class="row">
+  <button type="button" class="alt small" ${i===0?'disabled':''} onclick="reorderImport(${i},-1)">↑</button>
+  <button type="button" class="alt small" ${i===imported.circuits.length-1?'disabled':''} onclick="reorderImport(${i},1)">↓</button>
+  <span class="pill ${d.ok&&!d.check?'inside':!d.ok?'outside':'borderline'}">${status}</span>
+ </div></div>
  <small>${esc(d.figure)}${d.page?' · '+pageButton(d.page):''} · ${d.readings.length} readings · ${d.questions.length} graded · ${opts.discussion?.length||0} discussion</small>
  ${d.ok?tiles(d.simulation,['dc','vpp','gain','phase']):''}
- <div class="pair"><div class="schematic">${d.svg||'<p>Verify missing values and connections before simulating.</p>'}</div>
+ <div class="pair"><div class="schematic">${d.svg||'<p>Verify missing values and connections before simulating. Incomplete sections can still be saved inside the lab draft for later editing.</p>'}</div>
  <div><pre>${esc(d.netlist)}</pre>
  ${missing.length?`<div class="pair">${missing.map((name,j)=>missingControl(d,i,name,j)).join('')}</div>
  <button class="small" onclick="resolveCard(${i})">Apply & simulate locally</button>`:''}</div></div>
@@ -98,19 +102,28 @@ function reviewCard(d,i){
  ${variants?`<div class="table"><table><tr><th>Setting</th><th>DC (V)</th><th>Vpp</th><th>Gain (dB)</th></tr>${variants}</table></div>`:''}
  ${opts.discussion?.length?'<details><summary>Discussion questions</summary>'+list(opts.discussion)+'</details>':''}
  ${warnings.length?'<div class="note warn">'+list(warnings)+'</div>':''}
- <button class="text small" onclick="editImported(${i})">Open in editor</button>`)
+ <button class="text small" onclick="editImported(${i})">Open in single editor</button>`)
+}
+function reorderImport(i,delta){
+ const next=i+delta;
+ if(next<0||next>=imported.circuits.length)return;
+ const listArr=imported.circuits;
+ [listArr[i],listArr[next]]=[listArr[next],listArr[i]];
+ showImport();
 }
 function showImport(){
  const c=imported.circuits,steps=imported.steps||[];
  const ready=c.filter(d=>d.ok).length;
- const plan=steps.map(s=>`<tr><td>${pageButton(s.page)}</td><td>${esc(s.title)}</td><td>${s.circuit?'<a href="#review'+Number(s.circuit)+'">Circuit '+Number(s.circuit)+'</a>':'Needs review'}</td></tr>`).join('');
+ const unresolved=c.filter(d=>!d.ok||d.check).length;
+ const plan=steps.map(s=>`<tr><td>${pageButton(s.page)}</td><td>${esc(s.title)}</td><td>${s.circuit?'<a href="#review'+(Number(s.circuit)-1)+'">Section '+Number(s.circuit)+'</a>':'Needs review'}</td></tr>`).join('');
  $('main').innerHTML=`<button class="text" onclick="home()">← All experiments</button>
- <h1>Circuits in ${esc(imported.name)}</h1><p id="batchCount">${esc(imported.method)} · ${imported.cached?'Recent result · ':''}${imported.elapsed} s · ${ready} of ${c.length} simulated</p>
- <p>Compare each connection and drive setting with the original. A simulation can run with incorrect wiring.</p>
+ <h1>Review handout · ${esc(imported.name)}</h1><p id="batchCount">${esc(imported.method)} · ${imported.cached?'Recent result · ':''}${imported.elapsed} s · ${ready} of ${c.length} simulated${unresolved?' · '+unresolved+' need attention':''}</p>
+ <p>Default: one handout creates one multi-section lab draft. You can reorder, rename, split, merge, and approve each section separately inside the saved lab.</p>
+ <div class="card gap">${field('Lab title','importLabTitle',imported.labTitle||imported.name.replace(/\.pdf$/i,''))}</div>
  ${plan?section('Lab steps',`<div class="table"><table><tr><th>Page</th><th>Task</th><th>Review</th></tr>${plan}</table></div>`):''}
  ${imported.warnings.length?'<div class="note warn">'+list(imported.warnings)+'</div>':''}
  <div class="gap">${c.map((d,i)=>'<div id="wrap'+i+'">'+reviewCard(d,i)+'</div>').join('')}</div>
- <div class="actions"><button id="createBatch" onclick="createDrafts()">Create selected drafts</button><button class="alt" onclick="clearImportSession();home()">Close review</button></div>`;
+ <div class="actions"><button id="createBatch" onclick="createLabDraft()">Create lab draft</button><button class="alt" onclick="createSeparateDrafts()">Save as separate experiments</button><button class="alt" onclick="clearImportSession();home()">Close review</button></div>`;
  window.scrollTo(0,0)
 }
 async function resolveCard(i,recheck=false){
@@ -138,12 +151,46 @@ function editImported(i){
  $('main').insertAdjacentHTML('afterbegin','<button class="text" onclick="showImport()">← Return to handout review</button>');
  if(c.ok)simulate()
 }
-async function createDrafts(){
+async function createLabDraft(){
  const submit=$('createBatch');
  if(submit.disabled)return;
+ const picked=imported.circuits.filter((d,i)=>!d.saved&&$('pick'+i)?.checked);
+ if(!picked.length)return toast('Include at least one section.');
+ const title=(val('importLabTitle')||imported.name||'Imported lab').trim().slice(0,160);
+ imported.labTitle=title;
+ submit.disabled=true;
+ try{
+  const payload={
+   title,
+   summary:`${picked.length} section(s) imported from ${imported.name}.`,
+   source:imported.source,
+   pages:imported.pages,
+   steps:imported.steps||[],
+   import_key:imported.importKey,
+   sections:picked.map((d,idx)=>({
+    title:(d.title||d.figure||'Section '+(idx+1)).slice(0,160),
+    figure:d.figure||'',
+    page:d.page||null,
+    summary:d.summary||'',
+    netlist:d.netlist||'',
+    config:d.config||{},
+    readings:d.readings||[],
+    questions:d.questions||[],
+    incomplete_reason:!d.ok?(d.warnings||['Needs wiring or value review.']).join(' '):'',
+   })),
+  };
+  const created=await api('assignments/create',payload);
+  sessionStorage.removeItem(jobStorage);
+  await openAssignment(created.id);
+  toast(created.duplicate?'Opened existing lab draft.':'Lab draft created with '+created.sections.length+' sections.');
+ }catch(e){
+  submit.disabled=false;
+  toast(e.message);
+ }
+}
+async function createSeparateDrafts(){
  const selected=imported.circuits.filter((d,i)=>!d.saved&&d.ok&&$('pick'+i)?.checked);
  if(!selected.length)return toast('Select at least one simulated circuit.');
- submit.disabled=true;
  let made=0,failed=[];
  for(const d of selected){
   try{
@@ -156,6 +203,6 @@ async function createDrafts(){
  if(imported.circuits.every(d=>d.saved))sessionStorage.removeItem(jobStorage);
  const notice=document.createElement('div');
  notice.className=failed.length?'note warn':'note';
- notice.textContent=made+' draft(s) saved to All experiments. '+failed.join(' • ');
+ notice.textContent=made+' separate draft(s) saved to All experiments. '+failed.join(' • ');
  $('main').querySelector('h1').after(notice)
 }

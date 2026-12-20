@@ -121,10 +121,15 @@ def diagnose(m, ref, y=None):
         return "Excess noise"
     if (m.get("thd") or 0) > 6:
         base = np.array(ref["wave"])[:, 1]
-        if (
-            y is not None
-            and np.mean(np.isclose(y, np.max(y), atol=amp * 0.004)) > 0.13
-            and np.mean(np.isclose(base, np.max(base), atol=amp * 0.004)) < 0.13
+        if y is not None and (
+            (
+                np.mean(np.isclose(y, np.max(y), atol=amp * 0.004)) > 0.13
+                and np.mean(np.isclose(base, np.max(base), atol=amp * 0.004)) < 0.13
+            )
+            or (
+                np.mean(np.isclose(y, np.min(y), atol=amp * 0.004)) > 0.13
+                and np.mean(np.isclose(base, np.min(base), atol=amp * 0.004)) < 0.13
+            )
         ):
             return "Clipping"
         if (metrics(np.array(ref["wave"])[:, 0], base)["thd"] or 0) + 5 < m["thd"]:

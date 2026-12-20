@@ -209,3 +209,186 @@ def report(lab, s):
     )
     doc.build(items)
     return buf.getvalue()
+
+
+def assignment_report(assignment, user):
+    """Generate one unified PDF report covering every section of a multi-section lab."""
+    from .models import AssignmentProgress, Session
+
+    buf = BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=(595, 842),
+        leftMargin=44,
+        rightMargin=44,
+        topMargin=48,
+        bottomMargin=48,
+        title=assignment.title,
+    )
+
+    def p(txt, size=10, color="#163345"):
+        return Paragraph(
+            escape(str(txt)).replace("\n", "<br/>"),
+            ParagraphStyle(
+                "text",
+                fontName=font(),
+                fontSize=size,
+                leading=size * 1.36,
+                textColor=colors.HexColor(color),
+                spaceAfter=7,
+            ),
+        )
+
+    progress = AssignmentProgress.objects.filter(assignment=assignment, student=user).first()
+    sections = [
+        sec
+        for sec in assignment.sections.select_related("experiment").order_by("order", "id")
+        if sec.experiment.simulation and not sec.incomplete_reason
+    ]
+
+    status_tag = (
+        f"Submitted {timezone.localtime(progress.submitted_at).strftime('%Y-%m-%d %H:%M')}"
+        if progress and progress.submitted_at
+        else "Draft"
+    )
+    items = [
+        p("SCOPESENSE     /     MULTI-SECTION LAB REPORT", 10, "#00796e"),
+        p(assignment.title, 21),
+        p(
+            f"{user.username}    ·    {timezone.localdate()}    ·    "
+            f"{len(sections)} section{'s' if len(sections) != 1 else ''}    ·    {status_tag}"
+        ),
+    ]
+
+    # Overview table across all sections
+    overview = [["Section", "Source", "Completed", "Outside", "Signal check"]]
+    section_sessions = []
+    for idx, sec in enumerate(sections, 1):
+        exp = sec.experiment
+        sess = Session.objects.filter(lab=exp, student=user).first()
+        data = latest(sess) if sess else {}
+        outside = sum(1 for v in data.values() if v["status"] == "outside")
+        ref_loc = " · ".join(
+            part for part in (sec.figure, f"p. {sec.source_page}" if sec.source_page else "") if part
+        )
+        overview.append(
+            [
+                p(f"{idx}. {sec.title}", 9),
+                ref_loc or "—",
+                f"{len(data)} / {len(exp.readings)}",
+                str(outside),
+                sess.analysis.get("label", "—") if sess and sess.analysis else "—",
+            ]
+        )
+        section_sessions.append((idx, sec, exp, sess, data))
+
+    ov_table = Table(overview, colWidths=[185, 86, 70, 58, 102], repeatRows=1)
+    ov_table.setStyle(
+        TableStyle(
+            [
+                ("FONTNAME", (0, 0), (-1, -1), font()),
+                ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#10354a")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                (
+                    "ROWBACKGROUNDS",
+                    (0, 1),
+                    (-1, -1),
+                    [colors.HexColor("#eff6f6"), colors.white],
+                ),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    items.extend([ov_table, Spacer(1, 14)])
+
+    for idx, sec, exp, sess, data in section_sessions:
+        meta_parts = [f"Section {idx}"]
+        if sec.figure:
+            meta_parts.append(sec.figure)
+        if sec.source_page:
+            meta_parts.append(f"p. {sec.source_page}")
+        items.append(p("  ·  ".join(meta_parts).upper(), 9, "#00796e"))
+        items.append(p(sec.title, 15, "#10354a"))
+        if exp.summary:
+            items.append(p(exp.summary, 9, "#536b7b"))
+
+        rows = [["Measurement", "Expected", "Measured", "Error", "Status"]]
+        for i, f in enumerate(exp.readings):
+            key = f["metric"]
+            v = data.get(str(i))
+            unit = " " + UNITS[key]
+            rows.append(
+                [
+                    p(f["label"] + (f" at {f['frequency']:g} Hz" if f.get("frequency") else ""), 9),
+                    f"{target(exp.simulation, f):.5g}" + unit,
+                    f"{v['value']:.5g}" + unit if v else "—",
+                    f"{v['error']:.2f}%" if v and v["error"] is not None else "—",
+                    v["status"] if v else "pending",
+                ]
+            )
+        table = Table(rows, colWidths=[154, 104, 100, 66, 77], repeatRows=1)
+        table.setStyle(
+            TableStyle(
+                [
+                    ("FONTNAME", (0, 0), (-1, -1), font()),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#10354a")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    (
+                        "ROWBACKGROUNDS",
+                        (0, 1),
+                        (-1, -1),
+                        [colors.HexColor("#eff6f6"), colors.white],
+                    ),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
+            )
+        )
+        items.extend([table, Spacer(1, 10)])
+
+        sim = exp.simulation
+        analysis = sess.analysis if sess else {}
+        bode = sess.bode if sess else []
+        for title, a, b, log in [
+            ("Output voltage (V) vs time (ms)", sim.get("wave", []), analysis.get("wave", []), False),
+            ("AC gain (dB) vs frequency (Hz)", sim.get("ac", []), bode, True),
+        ]:
+            if a:
+                items.append(
+                    KeepTogether(
+                        [
+                            p(
+                                title
+                                + (
+                                    "    /    Teal reference, orange measured"
+                                    if b
+                                    else "    /    Reference only"
+                                ),
+                                9,
+                            ),
+                            graph(a, b, log),
+                            Spacer(1, 8),
+                        ]
+                    )
+                )
+        if analysis and analysis.get("label"):
+            items.append(
+                p("Signal check · " + analysis["label"] + "  —  " + " ".join(analysis.get("advice", [])), 9)
+            )
+        if sess and sess.notes.strip():
+            items.append(p("Section notes: " + sess.notes.strip(), 9))
+        items.append(Spacer(1, 12))
+
+    items.extend(
+        [
+            p("Overall lab discussion & interpretation", 13, "#00796e"),
+            p((progress.notes if progress and progress.notes else "") or "No overall discussion entered."),
+        ]
+    )
+    doc.build(items)
+    return buf.getvalue()

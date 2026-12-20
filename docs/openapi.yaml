@@ -40,9 +40,54 @@ paths:
         '200': {description: Anonymous validation metrics}
   /labs/:
     get:
-      summary: List published experiments or the instructor's own experiments
+      summary: List published experiments, multi-section lab assignments, or the instructor's own items
       responses:
         '200': {description: Summaries and role-specific progress}
+  /assignments/:
+    get:
+      summary: List multi-section lab assignments for the signed-in role
+      responses:
+        '200': {description: Assignment summaries}
+  /assignments/create/:
+    post:
+      summary: Create a grouped multi-section lab draft in one atomic transaction (idempotent on import_key)
+      responses:
+        '200': {description: Created or existing assignment detail}
+        '403': {description: Instructor role required}
+  /assignments/{id}/:
+    parameters:
+      - $ref: '#/components/parameters/LabId'
+    get:
+      summary: Get multi-section lab assignment overview, ordered sections and active section detail
+      responses:
+        '200': {description: Assignment and active section payload}
+        '404': {description: Unavailable assignment}
+  /assignments/{id}/section/{section_id}/:
+    parameters:
+      - $ref: '#/components/parameters/LabId'
+      - in: path
+        name: section_id
+        required: true
+        schema: {type: integer, minimum: 1}
+    get:
+      summary: Load a specific section on demand and persist active section for students
+      responses:
+        '200': {description: Assignment with requested active section}
+  /assignments/{id}/{action}/:
+    parameters:
+      - $ref: '#/components/parameters/LabId'
+      - in: path
+        name: action
+        required: true
+        schema:
+          type: string
+          enum: [progress, report, update, section-save, section-approve, merge-sections, split, publish, archive]
+    post:
+      summary: Update student progress/discussion, generate unified multi-section PDF report, or manage sections as instructor
+      responses:
+        '200': {description: Updated assignment JSON or combined PDF report}
+        '400': {description: Invalid section operation or unapproved required section}
+        '403': {description: Role mismatch}
   /labs/{id}/:
     parameters:
       - $ref: '#/components/parameters/LabId'

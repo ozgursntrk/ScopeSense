@@ -1,0 +1,92 @@
+# ScopeSense Project Status
+
+*Last updated: 2026-12-20 · Maintainer handoff log for EE 471*
+
+## 1. Current State & Repository Metadata
+
+- **Repository:** `https://github.com/ozgursntrk/ScopeSense`
+- **Base `main` commit:** `6875666` (`Merge pull request #7 from ozgursntrk/codex/sine-bjt-review`, 2026-12-20)
+- **Active working branch:** `feat/lab-assignments` (branched directly from `main` at `6875666`)
+- **Open GitHub PRs:** None (PRs #1–#7 are all merged into `main`)
+- **Latest CI run on `main` (`6875666`):** `ScopeSense checks` run `#50623747928` — **PASSED** (`api` + `android`)
+- **Preserved local untracked files (do not commit unless requested):** `Proposal/`, `ScopeSense-Antigravity.docx`, `ScopeSense-Antigravity.md`
+
+## 2. Verified Test Results (2026-12-20)
+
+All checks executed on branch `feat/lab-assignments` using `%LOCALAPPDATA%\ScopeSense\venv\Scripts\python.exe` and local Flutter 3.50.1:
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Python lint | `python -m ruff check .` | **PASS** (0 issues) |
+| Django test suite | `python manage.py test --noinput` | **PASS** (103/103 tests in 32.6 s) |
+| Flutter static analysis | `flutter analyze` (in `mobile/`) | **PASS** (0 issues) |
+| Flutter unit/widget tests | `flutter test` (in `mobile/`) | **PASS** (7/7 tests) |
+| Live Browser E2E | Isolated Waitress (`127.0.0.1:8473`), Student + Instructor flows | **PASS** (11/11 steps, 0 JS console errors) |
+
+## 3. Completed Features (Verified in Source)
+
+- **Backend & Persistence (`lab/models.py`, `lab/views.py`, `scope/settings.py`):**
+  - JWT-authenticated Django REST API with role separation (`is_staff` for instructors, published-only isolation for students) and per-(student, experiment) `Session` + `Measurement` persistence.
+  - Immutable revision protection when editing an `Experiment` that already has student sessions.
+- **SPICE Simulation & Verification (`lab/spice.py`, `lab/ltspice.py`, `lab/tolerances.py`, `lab/experiment_cases.py`):**
+  - Allowlisted SPICE subset (`R, C, L, V, I, D, Q, M, E`) with 11 built-in device models (`D1N4148`, `DRECT`, `DGEN`, `Q200`, `Q300`, `QNPN`, `QPNP`, `MEE`, `MSW`, `MN`, `MP`); directive injection rejected.
+  - Runs DC operating point (`.op`), 6-decade AC sweep (`.ac`), and 12-period transient (`.tran`, last 4 periods sampled) in isolated temp directories.
+  - Supports 0 Ω ideal shorts (`VZ...`), floating capacitor DC stabilization (`RREF...` 1 TΩ across plates without grounding), per-frequency reading interpolation, parameter sweeps, CMRR calculation (`VCM`/`V1`), Monte Carlo tolerance study, and LTspice cross-checking (≤ 0.0338% RMS/Vpp diff across 13 catalog circuits).
+- **Handout Import Pipeline (`lab/handout.py`, `lab/handout_reader.py`, `lab/local_import.py`, `lab/import_jobs.py`, `lab/bjt_layout.py`, `lab/netcompare.py`):**
+  - Background job queue (`import_jobs.py`, in-memory, 10-minute TTL, per-instructor isolation).
+  - Four import modes: `local` (literal SPICE rows + two narrow BJT PDF label layouts), `vision` (local Ollama `qwen3-vl:4b-instruct` up to 6 pages), `reviewed` (exact SHA-256 catalog matches), and opt-in `gemini` (full-PDF read, 110 s timeout, no auto-retry).
+  - Grouping of identical topology/probe variants, missing-value (`?`) resolution, single-sine normalization (`split_sine`), and local re-simulation without re-running extraction.
+- **Schematic Rendering & Exchange (`lab/schematic.py`, `lab/ladder.py`, `lab/layouts.py`, `lab/exchange.py`):**
+  - Connected SVG schematics for passive ladders (`ladder.py`), 13 catalog topologies (`layouts.py`), and single-stage resistor-loaded BJT circuits (`single_stage`).
+  - LTspice `.asc` / `.cir` / `.net` import/export for supported symbols.
+- **Oscilloscope Photo & Signal Analysis (`lab/vision.py`, `lab/trace.py`, `lab/scale.py`, `lab/signals.py`, `lab/classifier.py`):**
+  - Perspective correction and screen layout detection (`side-menu`, `soft-keys`, `wide`, `split-spectrum`, fallback `grid`).
+  - Color-contrast trace extraction (`yellow`, `cyan`, `green`, `magenta`), periodicity check, consistency veto against printed Vpp (±12%) and frequency (±8%), and two-channel fundamental gain/phase estimation (`transfer`).
+  - CSV waveform analysis, rule-based fault diagnostics, and an experimental synthetic-trained 1D CNN (`faults.pt`).
+- **Clients & Reports (`lab/static/*.js`, `mobile/lib/main.dart`, `lab/report.py`):**
+  - Vanilla JS browser workspace (instructor studio + student bench) and Flutter Android student app with JWT auth, measurements, pre-lab hints, scope capture, circuit exploration, voice/text assistant, and single-experiment ReportLab PDF export.
+
+## 4. Known Bugs, Electrical Issues & Technical Gaps
+
+### Resolved in Phase 1 (`feat/lab-assignments`)
+- **Single PDF – Single Lab architecture implemented:** Added reversible migration `lab/migrations/0002_lab_assignments.py` (`LabAssignment`, `LabSection`, `AssignmentProgress`, `Experiment.grouped`), `lab/assignments.py`, unified multi-section PDF report (`lab/report.py:assignment_report`), `/api/assignments/...` REST endpoints (`lab/views.py`, `scope/urls.py`, `docs/openapi.yaml`), instructor & student multi-section Web UI (`lab/static/assignment.js`, `import.js`, `app.js`, `student.js`, `style.css`), and Flutter Android multi-section navigation + unified report (`mobile/lib/main.dart`).
+- **Confirmed bugs fixed & covered by regression tests (`lab/test_assignments.py`):**
+  1. Fixed 1-based vs. 0-based anchor link mismatch in `lab/static/import.js`.
+  2. Fixed line index mismatch in `lab/tolerances.py` when `RREF` or shorted resistors precede a BJT.
+  3. Fixed over-broad what-if regex in `lab/assistant.py` `coach()` that returned HTTP 400 on ordinary questions mentioning `"current is ..."` or `"input is ..."`.
+  4. Fixed negative-rail / saturation clipping detection in `lab/signals.py` `diagnose()`.
+
+### Remaining Known Bugs & Technical Gaps
+1. **LTspice `pnp` pin order in `lab/schematic.py` (L17–18):** `LIB["pnp"]` uses identical pin coordinates to `npn` (`(64,0), (0,48), (64,96)`), whereas LTspice's `pnp.asy` places Emitter at top and Collector at bottom, risking C/E swap during `.asc` exchange (scheduled for Phase 3).
+2. **Over-aggressive qualitative question filter in `lab/handout.py` (L344–350):** `clean_question()` drops valid numerical questions containing words like `cutoff`, `bandwidth`, `resonant`, `impedance`, or `resistance` (scheduled for Phase 4).
+
+### Electrical Engineering & Simulation Gaps
+- **`expected()` RMS inconsistency (`lab/spice.py` L370):** `rms` at drive frequency includes DC (`sqrt(mean(wave**2))`), whereas `rms` at an explicit frequency returns `peak / sqrt(2)` (omitting DC and assuming linearity/no clipping).
+- **Fixed 12-cycle transient (`lab/spice.py` L187):** Slow-settling AC-coupled amplifiers (large coupling/bypass RC time constants) may not reach steady state within 8 cycles.
+- **Relative phase tolerance (`lab/spice.py` L375):** Percentage tolerance around `0°` can collapse near zero unless an absolute degree floor is always enforced.
+- **Limited device & op-amp models:** Ideal `E` + single-pole op-amp lacks rail saturation, slew rate, and bias current; no JFET (`J`), transformer (`K`), or multi-source sine normalization (`split_sine` aborts if >1 sine source exists).
+- **Disconnected fallback schematics (`lab/schematic.py` L65–86):** General circuits outside ladders/catalog/single-BJT render as disconnected boxes (`Rect`) for Q/M/E elements.
+
+### Architecture & Proposal Gaps (Priority Roadmap)
+- **No Single-PDF / Multi-Section Lab model yet:** Whole-handout import creates separate standalone `Experiment` records instead of one grouped `LabAssignment` with ordered `LabSection`s and a unified multi-section PDF report.
+- **No Practice / Exam mode enforcement yet:** Expected values, simulation arrays, reference plots, worked solutions, what-if/sweep/CIR/ASC endpoints, and LLM facts are always exposed to students.
+- **Oscilloscope CV overfitting:** `vision.py` uses hardcoded bezel/crop ratios for 4 scope styles (GW Instek/ATTEN/Rigol); fails on generic brands (Keysight, Tektronix, Siglent) without manual crop; `transfer()` supports only yellow/cyan; 1–99% percentile clipping slightly attenuates sharp peaks.
+- **In-memory import jobs (`import_jobs.py`):** Lost on restart and incompatible with multi-worker deployments.
+- **Unseen validation:** No 10-handout unseen benchmark or new-instrument photo validation run yet; Gemini API quota requires fresh user authorization before any cloud calls.
+
+## 5. Phased Development Plan
+
+| Phase | Scope | Target Branch | Status |
+| --- | --- | --- | --- |
+| **Phase 1** | Single PDF – Single Lab architecture (`LabAssignment`, `LabSection`, `LabProgress`, backward-compatible API, instructor section management, student multi-section workspace, unified multi-section PDF report, Flutter section navigation) + urgent confirmed bug fixes (`import.js`, `tolerances.py`, `assistant.py`, `signals.py`) | `feat/lab-assignments` | **Completed (Ready for PR)** |
+| **Phase 2** | Practice & Exam Modes (server-side policy engine in Django, full leak audit across `labs/`, `detail()`, `act()`, `assistant.py`, `report.py`, attempt/hint tracking, instructor release flow, Web + Flutter UI parity) | `feat/practice-exam-modes` | **Next** |
+| **Phase 3** | Circuit Drawing, SPICE Accuracy & EE Robustness (connected schematic layout for op-amps/MOSFETs/CC/CB/PNP/diff-amp/active-filters, adaptive settling & RMS consistency, multi-sine support, LTspice `pnp` fix, richer diagnostics) | `feat/ee-simulation-schematics` | Planned |
+| **Phase 4** | PDF & Handout Reading Improvements (generalized offline parsing, improved table/step-to-circuit matching, uncertainty flagging, cleaner `clean_question`, reduced unnecessary API calls) | `feat/handout-extraction` | Planned |
+| **Phase 5** | Oscilloscope CV & Signal Processing (brand-agnostic grid/ROI detection, 4-color two-channel transfer, peak-preserving trace recovery, confidence scoring & actionable capture guidance) | `feat/scope-vision-pipeline` | Planned |
+| **Phase 6** | UX Polish, Browser E2E Verification & Unseen Academic Validation (unseen university handouts benchmark, real scope photos/CSV validation, mobile responsiveness, full metrics table) | `feat/validation-ux` | Planned |
+
+## 6. Technical Decisions & Handoff Notes
+
+- **Backward compatibility first:** Legacy standalone `Experiment` records remain intact and are exposed as 1-section labs (`LabAssignment` + `LabSection`) via a reversible Django migration, keeping existing `Session` and `Measurement` rows preserved.
+- **Security & privacy:** Never commit `.env`, API keys, raw private PDFs, student photos, or SQLite DB files. Do not call paid APIs (Gemini, Azure) without explicit user approval.
+- **Verification before every PR:** Run `ruff check .`, `python manage.py test --noinput`, `flutter analyze`, `flutter test`, and `flutter build apk --release`, then verify both GitHub Actions jobs (`api` and `android`) pass before requesting merge approval into `main`.

@@ -48,6 +48,20 @@ String readingTolerance(Json field) {
 bool isCircuitFile(String filename) =>
     RegExp(r'\.(asc|cir|net)$', caseSensitive: false).hasMatch(filename);
 
+bool isGroupedLab(Json row) => row['kind'] == 'assignment';
+
+String catalogProgressText(Json row) {
+  final done = row['done'] ?? 0;
+  final count = row['count'] ?? 0;
+  final fault = row['fault'] ?? '';
+  if (isGroupedLab(row)) {
+    final ds = row['done_sections'] ?? 0;
+    final sc = row['section_count'] ?? 1;
+    return "$ds/$sc sections · $done / $count measurements   $fault".trimRight();
+  }
+  return "$done / $count measurements   $fault".trimRight();
+}
+
 List<String> sweepValues(String text) {
   final values = text
       .split(',')
@@ -172,6 +186,7 @@ class _WorkspaceState extends State<Workspace> {
   bool grounded = false;
   String modeCheck = '';
   Json? lab;
+  Json? assignment;
   Json? trial;
   List experiments = [];
   int tab = 0;
@@ -235,6 +250,7 @@ class _WorkspaceState extends State<Workspace> {
     final value = await api.request('labs');
     experiments = value['items'];
     lab = null;
+    assignment = null;
   }
 
   Future<void> login() async {
@@ -256,27 +272,48 @@ class _WorkspaceState extends State<Workspace> {
     await refresh();
   }
 
-  Future<void> open(int id) async {
-    final value = await api.request('labs/$id');
+  void _resetSectionState({bool keepTab = false}) {
     for (final key
         in inputs.keys
-            .where((k) => !['user', 'pass', 'host'].contains(k))
+            .where((k) => !['user', 'pass', 'host', 'overall_notes'].contains(k))
             .toList()) {
       inputs.remove(key)?.dispose();
     }
-    lab = value;
     diagram = null;
     transferResult = null;
     sweepRows = [];
     photoSettings = {};
     modeCheck = '';
-    tab = 0;
+    if (!keepTab) tab = 0;
     photo = null;
     trial = null;
     circuitNote = '';
     feedback = '';
     reply = '';
     warning = '';
+  }
+
+  Future<void> open(int id) async {
+    final value = await api.request('labs/$id');
+    inputs.remove('overall_notes')?.dispose();
+    assignment = null;
+    lab = value;
+    _resetSectionState();
+  }
+
+  Future<void> openAssignment(int id, [int? sectionId]) async {
+    final path = sectionId == null
+        ? 'assignments/$id'
+        : 'assignments/$id/section/$sectionId';
+    final value = await api.request(path);
+    final switching = assignment != null && assignment!['id'] == id;
+    assignment = value;
+    lab = value['active_section'];
+    if (!switching) {
+      inputs.remove('overall_notes')?.dispose();
+      controller('overall_notes', value['notes'] ?? '');
+    }
+    _resetSectionState(keepTab: switching);
   }
 
   Widget input(
@@ -421,20 +458,31 @@ class _WorkspaceState extends State<Workspace> {
     heading('My experiments'),
     for (final row in experiments)
       card([
-        if ((row['course'] ?? '').isNotEmpty)
+        if ((row['course'] ?? '').isNotEmpty || isGroupedLab(row))
           Text(
-            row['course'],
+            [
+              if ((row['course'] ?? '').isNotEmpty) row['course'],
+              if (isGroupedLab(row)) "${row['section_count']} sections",
+            ].join(' · '),
             style: const TextStyle(color: teal, fontWeight: FontWeight.bold),
           ),
         heading(row['title']),
-        Text(row['summary']),
+        Text(row['summary'] ?? ''),
         const SizedBox(height: 16),
-        LinearProgressIndicator(value: row['done'] / row['count'], color: teal),
-        const SizedBox(height: 8),
-        Text(
-          "${row['done']} / ${row['count']} measurements   ${row['fault'] ?? ''}",
+        LinearProgressIndicator(
+          value: (row['count'] ?? 0) > 0
+              ? ((row['done'] ?? 0) / row['count']).clamp(0.0, 1.0).toDouble()
+              : 0.0,
+          color: teal,
         ),
-        button('Open lab  →', () async => open(row['id'])),
+        const SizedBox(height: 8),
+        Text(catalogProgressText(row)),
+        button(
+          (row['done'] ?? 0) > 0 ? 'Resume lab  →' : 'Open lab  →',
+          () async => isGroupedLab(row)
+              ? openAssignment(row['id'])
+              : open(row['id']),
+        ),
       ]),
   ];
   List<Widget> measurements() => [
@@ -740,13 +788,24 @@ class _WorkspaceState extends State<Workspace> {
 
   Future<void> export(String ext) async {
     if (ext == 'pdf') {
-      await saveNotes();
+      if (assignment != null) {
+        await saveAssignmentProgress();
+      } else {
+        await saveNotes();
+      }
     }
+    final isGroupedPdf = ext == 'pdf' && assignment != null;
     final file = File(
-      '${(await getTemporaryDirectory()).path}/ScopeSense-${d['id']}.$ext',
+      '${(await getTemporaryDirectory()).path}/ScopeSense-${isGroupedPdf ? 'Lab-${assignment!['id']}' : d['id']}.$ext',
     );
     await file.writeAsBytes(
-      await act(ext == 'pdf' ? 'report' : ext, {}, null, true),
+      isGroupedPdf
+          ? await api.request(
+              'assignments/${assignment!['id']}/report',
+              json: {},
+              binary: true,
+            )
+          : await act(ext == 'pdf' ? 'report' : ext, {}, null, true),
     );
     final result = await OpenFilex.open(file.path);
     if (result.type != ResultType.done) {
@@ -1004,9 +1063,60 @@ class _WorkspaceState extends State<Workspace> {
     await act('notes', {'text': d['notes']});
   }
 
+  Future<void> saveAssignmentProgress({bool submit = false}) async {
+    if (assignment == null) return;
+    final res = await api.request(
+      'assignments/${assignment!['id']}/progress',
+      json: {
+        'active_section_id': assignment!['active_section_id'],
+        'notes': val('overall_notes'),
+        'submit': submit,
+      },
+    );
+    assignment!['notes'] = res['notes'];
+    assignment!['submitted_at'] = res['submitted_at'];
+  }
+
   List<Widget> report() => [
+    if (assignment != null)
+      card([
+        heading('Full lab report (${assignment!['sections'].length} sections)'),
+        for (int i = 0; i < assignment!['sections'].length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              "${i + 1}. ${assignment!['sections'][i]['title']} · ${assignment!['sections'][i]['done'] ?? 0}/${assignment!['sections'][i]['count']} readings",
+            ),
+          ),
+        const SizedBox(height: 10),
+        input(
+          'overall_notes',
+          'Overall lab discussion & interpretation',
+          initial: assignment!['notes'] ?? '',
+          lines: 5,
+        ),
+        Wrap(
+          children: [
+            button('Save discussion', () async {
+              await saveAssignmentProgress();
+              notify('Discussion saved');
+            }),
+            button(
+              assignment!['submitted_at'] != null ? 'Submitted' : 'Submit lab',
+              () async {
+                await saveAssignmentProgress(submit: true);
+                notify('Lab submitted');
+              },
+              outline: true,
+            ),
+          ],
+        ),
+        button('Open full lab PDF', () async => export('pdf')),
+      ]),
     card([
-      heading('Lab report draft'),
+      heading(
+        assignment != null ? 'Current section notes' : 'Lab report draft',
+      ),
       const Text(
         'Tables, available traces and errors are included. Write your own interpretation below.',
       ),
@@ -1024,7 +1134,8 @@ class _WorkspaceState extends State<Workspace> {
         ],
       ),
       if (feedback.isNotEmpty) Text(feedback),
-      button('Open PDF draft', () async => export('pdf')),
+      if (assignment == null)
+        button('Open PDF draft', () async => export('pdf')),
     ]),
   ];
   @override
@@ -1046,7 +1157,9 @@ class _WorkspaceState extends State<Workspace> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(
-            inLab ? d['title'] : 'ScopeSense',
+            inLab
+                ? (assignment != null ? assignment!['title'] : d['title'])
+                : 'ScopeSense',
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
           leading: inLab
@@ -1069,6 +1182,7 @@ class _WorkspaceState extends State<Workspace> {
                     : () => setState(() {
                         api.token = '';
                         lab = null;
+                        assignment = null;
                       }),
               ),
           ],
@@ -1077,6 +1191,44 @@ class _WorkspaceState extends State<Workspace> {
           child: Column(
             children: [
               if (busy) const LinearProgressIndicator(),
+              if (inLab && assignment != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: DropdownButtonFormField<int>(
+                    initialValue: assignment!['active_section_id'] as int,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Lab section',
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                    ),
+                    items: [
+                      for (int i = 0; i < assignment!['sections'].length; i++)
+                        DropdownMenuItem<int>(
+                          value: assignment!['sections'][i]['id'] as int,
+                          child: Text(
+                            "${i + 1}. ${assignment!['sections'][i]['title']} (${assignment!['sections'][i]['done'] ?? 0}/${assignment!['sections'][i]['count']})",
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: busy || recording
+                        ? null
+                        : (secId) {
+                            if (secId != null &&
+                                secId != assignment!['active_section_id']) {
+                              run(
+                                () => openAssignment(
+                                  assignment!['id'] as int,
+                                  secId,
+                                ),
+                              );
+                            }
+                          },
+                  ),
+                ),
               if (inLab)
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,

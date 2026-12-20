@@ -13,8 +13,61 @@ class Experiment(models.Model):
     readings = models.JSONField(default=list)
     simulation = models.JSONField(default=dict)
     published = models.BooleanField(default=False)
+    grouped = models.BooleanField(default=False)
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     updated = models.DateTimeField(auto_now=True)
+
+
+class LabAssignment(models.Model):
+    title = models.CharField(max_length=160)
+    summary = models.TextField(blank=True)
+    source = models.TextField(blank=True)
+    pages = models.JSONField(default=list)
+    config = models.JSONField(default=dict)
+    published = models.BooleanField(default=False)
+    archived = models.BooleanField(default=False)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+
+
+class LabSection(models.Model):
+    assignment = models.ForeignKey(
+        LabAssignment, related_name="sections", on_delete=models.CASCADE
+    )
+    experiment = models.ForeignKey(
+        Experiment, related_name="section_links", on_delete=models.CASCADE
+    )
+    order = models.PositiveIntegerField(default=0)
+    title = models.CharField(max_length=160)
+    figure = models.CharField(max_length=120, blank=True)
+    source_page = models.PositiveIntegerField(null=True, blank=True)
+    required = models.BooleanField(default=True)
+    approved = models.BooleanField(default=False)
+    incomplete_reason = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["order", "id"]
+
+
+class AssignmentProgress(models.Model):
+    assignment = models.ForeignKey(
+        LabAssignment, related_name="progress_entries", on_delete=models.CASCADE
+    )
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    active_section = models.ForeignKey(
+        LabSection, null=True, blank=True, on_delete=models.SET_NULL
+    )
+    notes = models.TextField(blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["assignment", "student"], name="one_assignment_per_student"
+            )
+        ]
 
 
 class Session(models.Model):

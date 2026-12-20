@@ -25,7 +25,10 @@ def study(net,cfg,options):
         if name.startswith("Q") and beta:
             # Each physical transistor has a separate model instance in this study.
             model=f"Qtrial{i}"
-            source[i]=" ".join([name,*pins,model])
+            line_idx=next(
+                idx for idx, line in enumerate(source) if line and line.split()[0].upper()==name
+            )
+            source[line_idx]=" ".join([name,*pins,model])
             source.append(f".model {model} {MODELS[val]}")
             nominal=float(re.search(r'Bf=(\d+)',MODELS[val])[1])
             varying.append((f"altermod {model} bf =",nominal,beta))

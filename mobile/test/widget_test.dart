@@ -59,4 +59,16 @@ void main() {
     expect(numText(null), '—');
     expect(numText(1.234567), '1.2346');
   });
+  test('grouped assignment progress formatting', () {
+    final grouped = <String, dynamic>{
+      'kind': 'assignment',
+      'section_count': 7,
+      'done_sections': 2,
+      'done': 4,
+      'count': 14,
+    };
+    expect(isGroupedLab(grouped), true);
+    expect(catalogProgressText(grouped), '2/7 sections · 4 / 14 measurements');
+    expect(isGroupedLab({'kind': 'experiment', 'done': 1, 'count': 5}), false);
+  });
 }
