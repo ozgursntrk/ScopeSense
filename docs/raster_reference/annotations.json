@@ -1,0 +1,88 @@
+{
+  "schema": "scopesense.raster_reference/1",
+  "notes": "Manually transcribed component boxes on a small development set of raster figures. Boxes are normalized [x1,y1,x2,y2] inside each crop; crop is normalized top-left coordinates on the rendered PDF page at scale 2. These are not an independent blind test set.",
+  "classes": [
+    "Resistor",
+    "Capacitor",
+    "Inductor",
+    "Transistor_BJT",
+    "Transistor_MOSFET",
+    "Voltage_src",
+    "Current_src",
+    "GND",
+    "Op-Amp",
+    "Diode"
+  ],
+  "cases": [
+    {
+      "id": "e153-lab10-p1",
+      "title": "E153 Lab 10 Figure 1: Class AB push-pull amplifier",
+      "pdf": "newlab/3.pdf",
+      "page": 1,
+      "render_scale": 2,
+      "crop": [0.2614, 0.0694, 0.7435, 0.5871],
+      "annotations": [
+        {"class": "Resistor", "box": [0.315, 0.193, 0.405, 0.302]},
+        {"class": "Resistor", "box": [0.318, 0.405, 0.405, 0.500]},
+        {"class": "Resistor", "box": [0.318, 0.522, 0.405, 0.618]},
+        {"class": "Resistor", "box": [0.315, 0.720, 0.405, 0.818]},
+        {"class": "Resistor", "box": [0.602, 0.381, 0.695, 0.476]},
+        {"class": "Resistor", "box": [0.602, 0.533, 0.695, 0.627]},
+        {"class": "Diode", "box": [0.328, 0.326, 0.397, 0.376]},
+        {"class": "Diode", "box": [0.329, 0.639, 0.396, 0.688]},
+        {"class": "Transistor_BJT", "box": [0.560, 0.247, 0.667, 0.375]},
+        {"class": "Transistor_BJT", "box": [0.560, 0.638, 0.665, 0.762]},
+        {"class": "GND", "box": [0.308, 0.870, 0.422, 0.925]},
+        {"class": "GND", "box": [0.590, 0.870, 0.705, 0.925]}
+      ]
+    },
+    {
+      "id": "e153-lab7-p1",
+      "title": "E153 Lab 7 Figure 1: Differential amplifier with current mirror",
+      "pdf": "newlab/5.pdf",
+      "page": 1,
+      "render_scale": 2,
+      "crop": [0.2859, 0.0631, 0.7271, 0.3725],
+      "annotations": [
+        {"class": "Resistor", "box": [0.140, 0.246, 0.207, 0.362]},
+        {"class": "Resistor", "box": [0.440, 0.245, 0.508, 0.357]},
+        {"class": "Resistor", "box": [0.640, 0.246, 0.708, 0.357]},
+        {"class": "Transistor_BJT", "box": [0.409, 0.420, 0.482, 0.564]},
+        {"class": "Transistor_BJT", "box": [0.669, 0.424, 0.739, 0.562]},
+        {"class": "Transistor_BJT", "box": [0.166, 0.650, 0.238, 0.786]},
+        {"class": "Transistor_BJT", "box": [0.522, 0.643, 0.597, 0.786]},
+        {"class": "GND", "box": [0.132, 0.834, 0.214, 0.897]},
+        {"class": "GND", "box": [0.545, 0.835, 0.631, 0.897]}
+      ]
+    },
+    {
+      "id": "eng100-lab5-p1",
+      "title": "ENG 100 Lab 5 Circuit I: RC band-pass buffer",
+      "pdf": "hold/1.pdf",
+      "page": 1,
+      "render_scale": 2,
+      "crop": [0.1389, 0.2841, 0.8742, 0.5145],
+      "annotations": [
+        {"class": "Resistor", "box": [0.141, 0.194, 0.245, 0.326]},
+        {"class": "Capacitor", "box": [0.273, 0.498, 0.352, 0.588]},
+        {"class": "Op-Amp", "box": [0.436, 0.144, 0.565, 0.518]},
+        {"class": "Capacitor", "box": [0.667, 0.145, 0.700, 0.387]},
+        {"class": "Resistor", "box": [0.743, 0.377, 0.784, 0.698]}
+      ]
+    },
+    {
+      "id": "ee3101-lab-p3",
+      "title": "EE 3101 Lab Part 1 Figure 1: NMOS constant-current source",
+      "pdf": "blind/2.pdf",
+      "page": 3,
+      "render_scale": 2,
+      "crop": [0.2451, 0.5145, 0.7680, 0.7765],
+      "annotations": [
+        {"class": "Resistor", "box": [0.811, 0.215, 0.844, 0.363]},
+        {"class": "Transistor_MOSFET", "box": [0.204, 0.460, 0.282, 0.617]},
+        {"class": "Transistor_MOSFET", "box": [0.758, 0.460, 0.831, 0.613]},
+        {"class": "GND", "box": [0.493, 0.853, 0.555, 0.910]}
+      ]
+    }
+  ]
+}

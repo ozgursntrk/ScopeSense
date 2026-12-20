@@ -1,0 +1,86 @@
+{
+  "schema": "scopesense.circuit_reference/1",
+  "cases": [
+    {
+      "id": "eceg351l-lab3-p1",
+      "title": "ECEG 351L Lab 3 Figure 1: BJT differential amplifier with current mirror",
+      "group": "vector",
+      "pdf": "newlab/0.pdf",
+      "page": 1,
+      "figure": "Figure 1",
+      "reference": "graphs/eceg351l-lab3-p1.json"
+    },
+    {
+      "id": "eceg351l-lab3-p2",
+      "title": "ECEG 351L Lab 3 Figure 2: Current mirror Norton test circuit",
+      "group": "vector",
+      "pdf": "newlab/0.pdf",
+      "page": 2,
+      "figure": "Figure 2",
+      "reference": "graphs/eceg351l-lab3-p2.json"
+    },
+    {
+      "id": "ece354-lab2-p2-fig1",
+      "title": "ECE354 Lab 2 Figure 1(a): NMOS current mirror",
+      "group": "vector",
+      "pdf": "newlab/1.pdf",
+      "page": 2,
+      "figure": "Figure 1",
+      "reference": "graphs/ece354-lab2-p2-fig1.json"
+    },
+    {
+      "id": "ece354-lab2-p2-fig2",
+      "title": "ECE354 Lab 2 Figure 1(b): NMOS cascode current mirror",
+      "group": "vector",
+      "pdf": "newlab/1.pdf",
+      "page": 2,
+      "figure": "Figure 2",
+      "reference": "graphs/ece354-lab2-p2-fig2.json"
+    },
+    {
+      "id": "ece354-lab2-p2-fig3",
+      "title": "ECE354 Lab 2 Figure 2: Common-source amplifier with PMOS current mirror",
+      "group": "vector",
+      "pdf": "newlab/1.pdf",
+      "page": 2,
+      "figure": "Figure 3",
+      "reference": "graphs/ece354-lab2-p2-fig3.json"
+    },
+    {
+      "id": "physics536-exp13-p1",
+      "title": "Physics 536 Experiment 13 Figure 1: Sallen-Key low-pass filter",
+      "group": "vector",
+      "pdf": "newlab/2.pdf",
+      "page": 1,
+      "figure": "Figure 1",
+      "reference": "graphs/physics536-exp13-p1.json"
+    },
+    {
+      "id": "ece3274-power-p1",
+      "title": "ECE 3274 Power Amplifier page 1: Bipolar 5 V supply stack",
+      "group": "vector",
+      "pdf": "newlab/4.pdf",
+      "page": 1,
+      "figure": "Figure 1",
+      "reference": "graphs/ece3274-power-p1.json"
+    },
+    {
+      "id": "e153-lab10-raster-p1",
+      "title": "E153 Lab 10 Figure 1: Class AB push-pull amplifier (raster page)",
+      "group": "raster",
+      "pdf": "newlab/3.pdf",
+      "page": 1,
+      "figure": "Figure 1",
+      "reference": "graphs/e153-lab10-raster-p1.json"
+    },
+    {
+      "id": "e153-lab7-raster-p1",
+      "title": "E153 Lab 7 Figure 1: Differential amplifier with current mirror (raster page)",
+      "group": "raster",
+      "pdf": "newlab/5.pdf",
+      "page": 1,
+      "figure": "Figure 1",
+      "reference": "graphs/e153-lab7-raster-p1.json"
+    }
+  ]
+}

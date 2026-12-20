@@ -1,0 +1,248 @@
+{
+  "schema": "scopesense.circuit_graph/1",
+  "page": 1,
+  "figure": {
+    "id": "figure-1",
+    "bbox": null
+  },
+  "components": [
+    {
+      "id": "V1",
+      "kind": "V",
+      "value": "0",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "vin"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "E1",
+      "kind": "E",
+      "value": "100k",
+      "model": null,
+      "pins": [
+        {
+          "name": "out",
+          "net": "out"
+        },
+        {
+          "name": "plus",
+          "net": "plus"
+        },
+        {
+          "name": "minus",
+          "net": "minus"
+        }
+      ]
+    },
+    {
+      "id": "R1",
+      "kind": "R",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "plus"
+        },
+        {
+          "name": "b",
+          "net": "node"
+        }
+      ]
+    },
+    {
+      "id": "R2",
+      "kind": "R",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "node"
+        },
+        {
+          "name": "b",
+          "net": "vin"
+        }
+      ]
+    },
+    {
+      "id": "R3",
+      "kind": "R",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "minus"
+        },
+        {
+          "name": "b",
+          "net": "out"
+        }
+      ]
+    },
+    {
+      "id": "R4",
+      "kind": "R",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "minus"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "C1",
+      "kind": "C",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "plus"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "C2",
+      "kind": "C",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "out"
+        },
+        {
+          "name": "b",
+          "net": "node"
+        }
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "name": "0",
+      "pins": [
+        {
+          "component": "V1",
+          "pin": "b"
+        },
+        {
+          "component": "R4",
+          "pin": "b"
+        },
+        {
+          "component": "C1",
+          "pin": "b"
+        }
+      ],
+      "ground": true
+    },
+    {
+      "name": "minus",
+      "pins": [
+        {
+          "component": "E1",
+          "pin": "minus"
+        },
+        {
+          "component": "R3",
+          "pin": "a"
+        },
+        {
+          "component": "R4",
+          "pin": "a"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "node",
+      "pins": [
+        {
+          "component": "R1",
+          "pin": "b"
+        },
+        {
+          "component": "R2",
+          "pin": "a"
+        },
+        {
+          "component": "C2",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "out",
+      "pins": [
+        {
+          "component": "E1",
+          "pin": "out"
+        },
+        {
+          "component": "R3",
+          "pin": "b"
+        },
+        {
+          "component": "C2",
+          "pin": "a"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "plus",
+      "pins": [
+        {
+          "component": "E1",
+          "pin": "plus"
+        },
+        {
+          "component": "R1",
+          "pin": "a"
+        },
+        {
+          "component": "C1",
+          "pin": "a"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vin",
+      "pins": [
+        {
+          "component": "V1",
+          "pin": "a"
+        },
+        {
+          "component": "R2",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    }
+  ]
+}

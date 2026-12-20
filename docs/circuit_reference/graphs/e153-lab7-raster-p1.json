@@ -1,0 +1,290 @@
+{
+  "schema": "scopesense.circuit_graph/1",
+  "page": 1,
+  "figure": {
+    "id": "figure-1",
+    "bbox": null
+  },
+  "components": [
+    {
+      "id": "V1",
+      "kind": "V",
+      "value": "12",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "12v"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "R1",
+      "kind": "R",
+      "value": "3.9k",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "12v"
+        },
+        {
+          "name": "b",
+          "net": "vout_n"
+        }
+      ]
+    },
+    {
+      "id": "R2",
+      "kind": "R",
+      "value": "3.9k",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "12v"
+        },
+        {
+          "name": "b",
+          "net": "vout_p"
+        }
+      ]
+    },
+    {
+      "id": "R3",
+      "kind": "R",
+      "value": "3.9k",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "12v"
+        },
+        {
+          "name": "b",
+          "net": "vbias"
+        }
+      ]
+    },
+    {
+      "id": "Q1",
+      "kind": "Q",
+      "value": "QNPN",
+      "model": "QNPN",
+      "pins": [
+        {
+          "name": "c",
+          "net": "vout_n"
+        },
+        {
+          "name": "b",
+          "net": "vi_p"
+        },
+        {
+          "name": "e",
+          "net": "tail1"
+        }
+      ]
+    },
+    {
+      "id": "Q2",
+      "kind": "Q",
+      "value": "QNPN",
+      "model": "QNPN",
+      "pins": [
+        {
+          "name": "c",
+          "net": "vout_p"
+        },
+        {
+          "name": "b",
+          "net": "vi_m"
+        },
+        {
+          "name": "e",
+          "net": "tail2"
+        }
+      ]
+    },
+    {
+      "id": "Q3",
+      "kind": "Q",
+      "value": "QNPN",
+      "model": "QNPN",
+      "pins": [
+        {
+          "name": "c",
+          "net": "vbias"
+        },
+        {
+          "name": "b",
+          "net": "vbias"
+        },
+        {
+          "name": "e",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "Q4",
+      "kind": "Q",
+      "value": "QNPN",
+      "model": "QNPN",
+      "pins": [
+        {
+          "name": "c",
+          "net": "tail1"
+        },
+        {
+          "name": "b",
+          "net": "tail2"
+        },
+        {
+          "name": "e",
+          "net": "0"
+        }
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "name": "0",
+      "pins": [
+        {
+          "component": "V1",
+          "pin": "b"
+        },
+        {
+          "component": "Q3",
+          "pin": "e"
+        },
+        {
+          "component": "Q4",
+          "pin": "e"
+        }
+      ],
+      "ground": true
+    },
+    {
+      "name": "12v",
+      "pins": [
+        {
+          "component": "V1",
+          "pin": "a"
+        },
+        {
+          "component": "R1",
+          "pin": "a"
+        },
+        {
+          "component": "R2",
+          "pin": "a"
+        },
+        {
+          "component": "R3",
+          "pin": "a"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "tail1",
+      "pins": [
+        {
+          "component": "Q1",
+          "pin": "e"
+        },
+        {
+          "component": "Q4",
+          "pin": "c"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "tail2",
+      "pins": [
+        {
+          "component": "Q2",
+          "pin": "e"
+        },
+        {
+          "component": "Q4",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vbias",
+      "pins": [
+        {
+          "component": "R3",
+          "pin": "b"
+        },
+        {
+          "component": "Q3",
+          "pin": "c"
+        },
+        {
+          "component": "Q3",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vi_m",
+      "pins": [
+        {
+          "component": "Q2",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vi_p",
+      "pins": [
+        {
+          "component": "Q1",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vout_n",
+      "pins": [
+        {
+          "component": "R1",
+          "pin": "b"
+        },
+        {
+          "component": "Q1",
+          "pin": "c"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vout_p",
+      "pins": [
+        {
+          "component": "R2",
+          "pin": "b"
+        },
+        {
+          "component": "Q2",
+          "pin": "c"
+        }
+      ],
+      "ground": false
+    }
+  ]
+}
