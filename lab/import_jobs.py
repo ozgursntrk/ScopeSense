@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import secrets
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +21,13 @@ _LOCK = threading.RLock()
 _JOBS = {}
 TTL = 600
 DISK_TTL = 24 * 3600
+DISK_CACHE = None  # None = auto (enabled in server, disabled under manage.py test)
+
+
+def _disk_cache_enabled():
+    if DISK_CACHE is not None:
+        return bool(DISK_CACHE)
+    return "test" not in sys.argv
 
 
 def _cache_file(digest_key):
@@ -73,7 +81,8 @@ def work(key, raw, provider, digest_key):
                 progress=progress,
                 reviewed_only=provider == "reviewed",
             )
-        _save_disk_cache(digest_key, data)
+        if _disk_cache_enabled():
+            _save_disk_cache(digest_key, data)
         final = {"stage": "Review results", "result": data}
     except ValueError as ex:
         final = {"stage": "Import stopped", "error": str(ex)[:350]}
@@ -101,7 +110,7 @@ def submit(owner, raw, provider, refresh=False):
         for key, job in reversed(_JOBS.items()):
             if job["digest"] == digest and ("end" not in job or ("result" in job and not refresh)):
                 return {"id": key, "cached": "result" in job}
-        if not refresh and provider == "gemini":
+        if not refresh and provider == "gemini" and _disk_cache_enabled():
             cached = _load_disk_cache(digest_key)
             if cached is not None:
                 key = secrets.token_urlsafe(24)

@@ -54,9 +54,9 @@ class HandoutExtractionTests(SimpleTestCase):
         raw = (EX / "RC-handout.pdf").read_bytes()
         base = {"circuits": [{"title": "RC", "netlist": NET, "metrics": ["vpp"], "page": 1}]}
         with tempfile.TemporaryDirectory() as td:
-            with patch("lab.import_jobs.settings.DATA", Path(td)), patch(
-                "lab.assistant.cloud", return_value=base
-            ) as mock_cloud:
+            with patch("lab.import_jobs.DISK_CACHE", True), patch(
+                "lab.import_jobs.settings.DATA", Path(td)
+            ), patch("lab.assistant.cloud", return_value=base) as mock_cloud:
                 import_jobs._JOBS.clear()
                 job1 = import_jobs.submit(999, raw, "gemini", refresh=False)
                 self.assertFalse(job1["cached"])

@@ -84,6 +84,55 @@ def verify_period(t, y):
     return m, similarity
 
 
+def _spike_guard(line, height):
+    """Clamp isolated extreme spike outliers without attenuating sharp triangle/rectifier peaks."""
+    lo, hi = np.percentile(line, [0.2, 99.8])
+    smooth = median_filter(line, size=max(5, (len(line) // 80) | 1), mode="nearest")
+    spike = np.abs(line - smooth) > max(4.0, height * 0.05)
+    return np.where(spike, np.clip(line, lo, hi), line)
+
+
+def assess_capture_quality(img, coverage, similarity, estimate, dx):
+    """Estimate capture reliability (0-1) and concrete user tips for low-quality photos."""
+    gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    glare = float(np.mean((img[:, :, 0] > 245) & (img[:, :, 1] > 245) & (img[:, :, 2] > 245)))
+    suggestions = []
+    if coverage < 0.78:
+        suggestions.append(
+            "Part of the trace was obscured or faint. Increase trace intensity, avoid menus, or use manual crop."
+        )
+    if similarity < 0.85:
+        suggestions.append(
+            "Waveform repeatability is moderate. Adjust time/div to display 3 to 5 stable cycles."
+        )
+    if glare > 0.04:
+        suggestions.append(
+            "Screen glare detected. Tilt the camera slightly or dim overhead lights to reduce reflections."
+        )
+    if sharpness < 35.0:
+        suggestions.append("Image appears slightly soft. Tap to focus on the oscilloscope graticule.")
+    if estimate is not None and abs(estimate - dx) > 1:
+        suggestions.append(
+            f"Detected roughly {estimate} horizontal divisions instead of {dx:g}. Verify division counts."
+        )
+
+    score = (
+        0.45 * min(1.0, max(0.0, (coverage - 0.50) / 0.45))
+        + 0.40 * min(1.0, max(0.0, (similarity - 0.65) / 0.33))
+        + 0.15 * (1.0 - min(1.0, glare / 0.08))
+    )
+    score = round(float(np.clip(score, 0.0, 1.0)), 3)
+    quality = "High" if score >= 0.80 else "Medium" if score >= 0.55 else "Low"
+    return {
+        "confidence": score,
+        "quality": quality,
+        "glare": round(glare, 4),
+        "sharpness": round(sharpness, 1),
+        "suggestions": suggestions,
+    }
+
+
 def trace_image(raw, options, screen=None):
     screen = screen or locate(raw)
     crop = options.get("crop")
@@ -105,7 +154,7 @@ def trace_image(raw, options, screen=None):
     ch = options.get("channel", "yellow")
     line, coverage = centerline(img, ch, "grid" if crop else screen.style)
     if not crop and screen.style != "grid":
-        line = np.clip(line, *np.percentile(line, [1, 99]))
+        line = _spike_guard(line, h)
     if not options.get("vdiv") or not options.get("sdiv"):
         raise ValueError("Check volts/div and seconds/div before extracting.")
     zero = bounded(options.get("zero", 50), 0, 100) / 100
@@ -117,6 +166,7 @@ def trace_image(raw, options, screen=None):
     estimate = None
     if len(peaks) > 4 and np.std(np.diff(peaks)) < 0.12 * np.mean(np.diff(peaks)):
         estimate = round(w / np.median(np.diff(peaks)))
+    qual = assess_capture_quality(img, coverage, similarity, estimate, dx)
     return (
         t,
         y,
@@ -129,22 +179,34 @@ def trace_image(raw, options, screen=None):
             "divx": dx,
             "divy": dy,
             "zero": 100 * zero,
+            **qual,
         },
     )
 
 
 def transfer(raw, opt):
-    """Use one camera time axis for two channels. No absolute ground is needed."""
+    """Use one camera time axis for two channels of any supported colours. No absolute ground needed."""
     from .signals import metrics
 
     screen = locate(raw)
-    reverse = opt.get("input") == "cyan"
+    in_ch = str(opt.get("input", "yellow")).lower()
+    if opt.get("output"):
+        out_ch = str(opt["output"]).lower()
+        ch_pairs = [(in_ch, "vdiv", "vpp"), (out_ch, "vdiv2", "vpp2")]
+        if in_ch == out_ch:
+            raise ValueError("Select two different trace colours for input and output.")
+        reverse = False
+    else:
+        # Backward-compatible yellow/cyan toggle
+        reverse = in_ch == "cyan"
+        ch_pairs = [("yellow", "vdiv", "vpp"), ("cyan", "vdiv2", "vpp2")]
+
     samples = []
-    for color, key in [("yellow", "vdiv"), ("cyan", "vdiv2")]:
-        t, y, _, info = trace_image(raw, {**opt, "channel": color, "vdiv": opt.get(key)}, screen)
+    for color, vkey, ppkey in ch_pairs:
+        t, y, _, info = trace_image(raw, {**opt, "channel": color, "vdiv": opt.get(vkey)}, screen)
         y = y - y.mean()
         m = metrics(t, y)
-        label = opt.get("vpp2" if color == "cyan" else "vpp")
+        label = opt.get(ppkey)
         if label and abs(m["vpp"] / bounded(label, 1e-10, 1e9) - 1) > 0.12:
             raise ValueError(
                 f"Check {color} Vpp. Curve reads {m['vpp']:.4g} V. Verify the label, scale and crop."
@@ -171,6 +233,8 @@ def transfer(raw, opt):
         "gain": float(20 * np.log10(abs(h))),
         "phase": float(np.angle(h, deg=True)),
         "frequency": f,
+        "period": 1.0 / f,
+        "confidence": round(min(ix["confidence"], iy["confidence"]), 3),
         "input": ix,
         "output": iy,
         "input_vpp": mx["vpp"],

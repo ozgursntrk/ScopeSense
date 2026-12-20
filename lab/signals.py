@@ -70,6 +70,7 @@ def metrics(t, y):
     a = np.linalg.lstsq(mat, y, rcond=None)[0]
     result.update(
         frequency=f,
+        period=1.0 / f,
         phase=math.degrees(math.atan2(a[2], a[1])),
         thd=100 * float(np.linalg.norm(a[3:]) / max(1e-12, np.linalg.norm(a[1:3]))),
         noise=float(np.sqrt(np.mean((y - mat @ a) ** 2))),
