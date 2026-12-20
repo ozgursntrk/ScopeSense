@@ -247,7 +247,7 @@ class UniversalSpiceAndSchematicTests(SimpleTestCase):
             self.assertTrue(post.call_args.args[0].endswith("/v1/chat/completions"))
 
         # Verify cache key separates quality presets so Flash & Flash-Lite never collide
-        self.assertEqual(import_jobs.CACHE_VERSION, "v3")
+        self.assertEqual(import_jobs.CACHE_VERSION, "v4")
         self.assertEqual(experiment_cases.sanitize_node("Vin+"), "vin_p")
         self.assertEqual(experiment_cases.sanitize_node("Vin-"), "vin_m")
         self.assertEqual(experiment_cases.sanitize_node("+15V"), "+15V")
@@ -256,3 +256,62 @@ class UniversalSpiceAndSchematicTests(SimpleTestCase):
         self.assertEqual(experiment_cases.clean_value("1.5Meg"), "1.5meg")
         self.assertEqual(experiment_cases.clean_value("10mv"), "10m")
         self.assertEqual(experiment_cases.clean_value("10f"), "10f")
+        # Single-letter component names normalize cleanly to C1/R1 (never CAUTO6)
+        cleaned = experiment_cases.normal_net(["V1 in 0 0", "R in out 1k", "C out 0 ?"])
+        self.assertIn("R1 in out 1k", cleaned)
+        self.assertIn("C1 out 0 ?", cleaned)
+        self.assertNotIn("AUTO", cleaned)
+
+    def test_diff_pair_with_active_tail_current_source_and_batched_repair(self):
+        net = (
+            "VCC rail_15 0 15\nVEE rail_n15 0 -15\nV1 vin_p 0 0\nV2 vin_m 0 0\n"
+            "R_B1 vin_p 0 10k\nR_B2 vin_m 0 10k\nQ1 c1 vin_p e1 QNPN\nQ2 out vin_m e2 QNPN\n"
+            "R_C1 rail_15 c1 12k\nR_C2 rail_15 out 12k\nR_E1 e1 x 470\nR_E2 e2 x 470\n"
+            "Q3 x b3 e3 QNPN\nR1 b3 rail_n15 1.8k\nR2 0 b3 15k\nRE_source e3 rail_n15 1000"
+        )
+        sim = spice.SpiceRunner().run(
+            net, {"source": "V1", "output": "out", "frequency": 1000, "amplitude": 0.05, "waveform": "sine"}
+        )
+        regions = {d["name"]: d["region"] for d in sim["ee"]["devices"]}
+        self.assertEqual(regions, {"Q1": "Active", "Q2": "Active", "Q3": "Active"})
+        drawing = schematic.svg(net)
+        self.assertNotIn("<rect", drawing)
+        for el in ("Q1", "Q2", "Q3", "RE_SOURCE", "R1", "R2"):
+            self.assertIn(f'data-element="{el}"', drawing)
+
+        # Verify batched visual self-repair fixes a floating-node op-amp draft cleanly
+        broken = handout.review(
+            {
+                "figure": "Fig 5a",
+                "page": 1,
+                "title": "Simple Rectifier",
+                "netlist": [
+                    "V1 vin 0 0",
+                    "E1 n_out 0 vin 2 100k",
+                    "D1 n_out out D1N4148",
+                    "R1 out 0 10k",
+                ],
+                "config": {"source": "V1", "output": "out", "frequency": 60, "amplitude": 2.5, "waveform": "sine"},
+            }
+        )
+        self.assertFalse(broken["ok"])
+        from pypdf import PdfWriter
+
+        w = PdfWriter()
+        w.add_blank_page(width=200, height=200)
+        buf = io.BytesIO()
+        w.write(buf)
+        fixed_reply = {
+            "fixes": [
+                {
+                    "index": 0,
+                    "netlist": ["V1 vin 0 0", "E1 n_out 0 vin out 100k", "D1 n_out out D1N4148", "R1 out 0 10k"],
+                    "config": {"source": "V1", "output": "out", "frequency": 60, "amplitude": 2.5, "waveform": "sine"},
+                    "note": "Connected inverting input directly to out",
+                }
+            ]
+        }
+        with patch("lab.assistant.cloud", return_value=fixed_reply):
+            repaired = handout_reader.repair_failed(buf.getvalue(), ["Page 1"], [broken])
+        self.assertTrue(repaired[0]["ok"])
+        self.assertTrue(any("Auto-repaired" in w for w in repaired[0]["warnings"]))

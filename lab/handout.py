@@ -45,7 +45,16 @@ def import_handout(raw, progress=None, *, quality="accurate", provider="gemini")
         if provider == "openai_compat"
         else f"Whole handout ({model_label})"
     )
-    return assemble(data, pages, progress, method=method)
+    out = assemble(data, pages, progress, method=method)
+    if out.get("circuits") and any(
+        not c.get("ok") and not c.get("missing") for c in out["circuits"]
+    ):
+        from .handout_reader import repair_failed
+
+        out["circuits"] = repair_failed(
+            raw, pages, out["circuits"], progress=progress, quality=quality, provider=provider
+        )
+    return out
 
 
 def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):

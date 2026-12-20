@@ -55,15 +55,28 @@ def sanitize_node(node):
 
 def normal_net(raw, notes=None):
     rows = raw if isinstance(raw, list) else str(raw or "").splitlines()
-    result = []
-    mapped = []
+    # Collect existing component names so single-letter parts (C, R, L) rename to C1, R1, L1
+    # rather than opaque names like CAUTO6.
+    parsed_lines = []
+    used_names = set()
     for line in rows[:100]:
         parts = str(line).strip().split()
         if not parts or parts[0].startswith(("*", "'", "`")):
             continue
+        parsed_lines.append(parts)
+        if len(parts[0]) > 1:
+            used_names.add(parts[0].upper())
+
+    result = []
+    mapped = []
+    for parts in parsed_lines:
         kind = parts[0][0].upper()
         if len(parts[0]) == 1 and kind in "RLCVIDQME":
-            parts[0] = kind + "AUTO" + str(len(result) + 1)
+            n = 1
+            while f"{kind}{n}" in used_names:
+                n += 1
+            parts[0] = f"{kind}{n}"
+            used_names.add(parts[0])
         if kind in "RCLVI" and len(parts) >= 3:
             val = " ".join(parts[3:])
             if kind in "VI":

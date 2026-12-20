@@ -207,6 +207,17 @@ def cloud(
 
                 time.sleep(1.5)
                 continue
+            if response.status_code == 429 and attempt == 0:
+                # Only wait once for short per-minute (RPM) bursts; never wait on daily quota exhaustion.
+                body_txt = response.text or ""
+                if "PerDay" not in body_txt and "daily" not in body_txt.lower():
+                    m_delay = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', body_txt)
+                    wait_s = float(m_delay[1]) + 1.0 if m_delay else 12.0
+                    if wait_s <= 25.0:
+                        import time
+
+                        time.sleep(wait_s)
+                        continue
             break
         response.raise_for_status()
         answer = "".join(
@@ -226,9 +237,12 @@ def cloud(
             else None
         )
         if status == 429:
-            raise ValueError(
-                "Gemini quota or rate limit reached. Try later or choose offline import."
-            ) from ex
+            hint = (
+                " Switch Processing to 'Gemini Flash-Lite' (separate quota), configure an external vision API, or try later."
+                if "flash-lite" not in model
+                else " Try later or choose offline import."
+            )
+            raise ValueError(f"Gemini quota or rate limit reached for {model}.{hint}") from ex
         setting = "GEMINI_HANDOUT_MODEL" if quick else "GEMINI_MODEL"
         detail = f" HTTP {status}." if status else ""
         raise ValueError(

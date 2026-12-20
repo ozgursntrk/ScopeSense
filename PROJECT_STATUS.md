@@ -20,7 +20,7 @@ All checks executed on branch `feat/schematic-convergence-polish` using `%LOCALA
 | Check | Command | Result |
 | --- | --- | --- |
 | Python lint | `python -m ruff check .` | **PASS** (0 issues) |
-| Django test suite | `python manage.py test --noinput` | **PASS** (130/130 tests) |
+| Django test suite | `python manage.py test --noinput` | **PASS** (131/131 tests) |
 | Flutter static analysis | `flutter analyze` (in `mobile/`) | **PASS** (0 issues) |
 | Flutter unit/widget tests | `flutter test` (in `mobile/`) | **PASS** (8/8 tests) |
 | Live Browser E2E (Multi-Section + Exam + EE) | Isolated Waitress (`127.0.0.1:8473` & `8474`) | **PASS** (19/19 steps, 0 JS console errors) |
@@ -54,11 +54,14 @@ All checks executed on branch `feat/schematic-convergence-polish` using `%LOCALA
 ## 4. Known Bugs, Electrical Issues & Technical Gaps
 
 ### Resolved in Phase 8 (`feat/schematic-convergence-polish`)
-- **Browser-verified schematic fixes (`lab/schematics_general.py`):**
-  - Added dedicated connected `_opamp_push_pull()` topology renderer for Op-Amp + complementary NPN/PNP push-pull output stages (internal or external feedback).
-  - Upgraded `_opamp_circuit()` to place series output elements (`D1`/`D2`) inline inside feedback loops (both Simple & Improved Precision Rectifiers), place auxiliary bias/LED networks in a non-overlapping wired bottom band (PPG), route minus-to-ground resistors horizontally without crossing the `+` input wire, render `0 V` standalone op-amp negative rails (`V_OP_NEG`) as `GND` pins, and draw crisp vector `-`/`+` glyphs inside op-amp triangles (zero charset/mojibake risk).
-  - Fixed Differential Pair `VEE` ground symbol orientation so it exits cleanly downward.
-- **SPICE floating-node diagnostics & nonlinear convergence (`lab/spice.py`, `lab/handout_reader.py`):**
+- **Batched visual SPICE self-repair (`lab/handout_reader.py`, `lab/handout.py`):** Added bounded single-pass batched repair (`repair_failed()`) that sends ONLY failed (non-`?`) circuits alongside their exact SPICE diagnostics and sliced source PDF pages for re-verification; reduced MIT 6.101 Lab 4 broken wiring count to **0 / 17** (`ok=9`, `need_vals=8`, `need_wiring=0`, `auto_repaired=2`, `AUTO_names=0`, `rects=0`). Tightened chunking (`MAX_PAGES_PER_CHUNK=7`, `min_span=5`) and added polite short-RPM `429` retry + clear quota guidance.
+- **Clean auto-naming & fresh cache rendering (`lab/experiment_cases.py`, `lab/import_jobs.py`):** Renamed single-letter components cleanly (`C`→`C1`, `R`→`R1`, eliminating `CAUTO6`), bumped cache version to `v4`, and re-render SVGs / re-check failed drafts locally on disk-cache hit so cached results never serve stale drawings.
+- **Browser-verified schematic upgrades (`lab/schematics_general.py`):**
+  - Expanded `_differential_pair()` to render 3-transistor active tail current sources (`Q3` + divider bias) and 4-transistor current mirrors (`Q3+Q4`) symmetrically beneath the differential pair (verified in real browser with 0 defects on 16-component active-tail diff pair).
+  - Added dedicated connected `_opamp_push_pull()` topology renderer for Op-Amp + complementary NPN/PNP push-pull stages (internal or external feedback, zero wire crossings).
+  - Upgraded `_opamp_circuit()` to place series output elements (`D1`/`D2`) inline inside feedback loops (Simple & Improved Precision Rectifiers), place auxiliary bias/LED networks in a non-overlapping wired bottom band (PPG), route minus-to-ground resistors horizontally without crossing the `+` input wire, render `0 V` standalone op-amp negative rails (`V_OP_NEG`) as `GND` pins, and draw crisp vector `-`/`+` glyphs inside op-amp triangles.
+  - Redesigned `general_svg()` fallback to KiCad-style local power ports + color-coded net flags + offset top-pin grounds (eliminating spider-web wires slicing through symbols).
+- **SPICE floating-node diagnostics & nonlinear convergence (`lab/spice.py`):**
   - Added `_floating_nodes()` pre-check raising exact actionable node messages (`Floating node '2' (only on E1)`) instead of generic failures.
   - Added automatic `relaxed=True` SPICE stabilization retry (`gmin=1e-10`, `rshunt=1e12`, `reltol=3e-3`, `method=gear`, `gminsteps=20`, `srcsteps=20`) enabling Class-B push-pull-in-feedback circuits to converge to 0.01% accuracy (`0.9999 Vpp` vs `1.000 Vpp` expected) without exposing local temp file paths in errors.
 

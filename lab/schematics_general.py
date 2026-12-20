@@ -803,46 +803,71 @@ def _opamp_push_pull(rows):
 
 
 def _differential_pair(rows):
-    """Symmetrical textbook schematic for 2-BJT or 2-MOSFET differential (long-tailed) pairs."""
+    """Symmetrical textbook schematic for BJT/MOSFET differential pairs (with resistive,
+    single-transistor active current source, or 2-transistor current-mirror tail)."""
     qs = [r for r in rows if r[0].startswith("Q")]
     ms = [r for r in rows if r[0].startswith("M")]
-    if len(qs) == 2 and not ms and not any(r[0].startswith("E") for r in rows):
-        q1, q2 = qs[0], qs[1]
+    if any(r[0].startswith("E") for r in rows):
+        return None
+    if 2 <= len(qs) <= 4 and not ms:
+        devs = qs
         is_mos = False
-        if q1[2] != q2[2]:
-            return None
-        c1, b1, e1 = q1[1]
-        c2, b2, e2 = q2[1]
-    elif len(ms) == 2 and not qs and not any(r[0].startswith("E") for r in rows):
-        q1, q2 = ms[0], ms[1]
+    elif 2 <= len(ms) <= 4 and not qs:
+        devs = ms
         is_mos = True
-        if q1[2] != q2[2]:
-            return None
-        c1, b1, e1, _ = q1[1]
-        c2, b2, e2, _ = q2[1]
     else:
         return None
 
-    others = [r for r in rows if r[0] not in (q1[0], q2[0])]
-    # Find shared tail node directly (e1 == e2 != "0") or via matched emitter/source resistors
+    # Find the matched differential input pair (q1, q2) sharing a tail node (directly or via Re1/Re2)
+    q1 = q2 = None
     tail_node = None
     re1 = re2 = None
-    if e1 == e2 and e1 != "0":
-        tail_node = e1
-    else:
-        r_e1 = [r for r in others if r[0].startswith("R") and e1 in r[1]]
-        r_e2 = [r for r in others if r[0].startswith("R") and e2 in r[1]]
-        for ra in r_e1:
-            na = ra[1][0] if ra[1][1] == e1 else ra[1][1]
-            for rb in r_e2:
-                nb = rb[1][0] if rb[1][1] == e2 else rb[1][1]
-                if na == nb and na != "0":
-                    tail_node = na
-                    re1, re2 = ra, rb
+    for i in range(len(devs)):
+        for j in range(i + 1, len(devs)):
+            da, db = devs[i], devs[j]
+            if da[2] != db[2]:
+                continue
+            ea, eb = da[1][2], db[1][2]
+            ca, cb = da[1][0], db[1][0]
+            ba, bb = da[1][1], db[1][1]
+            # Skip diode-connected mirror reference devices as diff-pair halves
+            if ba == ca or bb == cb or ba == bb:
+                continue
+            rem = [r for r in rows if r[0] not in (da[0], db[0])]
+            if ea == eb and ea != "0":
+                q1, q2, tail_node = da, db, ea
+                break
+            r_ea = [r for r in rem if r[0].startswith("R") and ea in r[1]]
+            r_eb = [r for r in rem if r[0].startswith("R") and eb in r[1]]
+            for ra in r_ea:
+                na = ra[1][0] if ra[1][1] == ea else ra[1][1]
+                for rb in r_eb:
+                    nb = rb[1][0] if rb[1][1] == eb else rb[1][1]
+                    if na == nb and na != "0":
+                        q1, q2, tail_node, re1, re2 = da, db, na, ra, rb
+                        break
+                if tail_node:
                     break
             if tail_node:
                 break
-    if not tail_node:
+        if tail_node:
+            break
+    if not (q1 and q2 and tail_node):
+        return None
+
+    c1, b1, e1 = q1[1][:3]
+    c2, b2, e2 = q2[1][:3]
+    others = [r for r in rows if r[0] not in (q1[0], q2[0])]
+    extra_devs = [d for d in devs if d[0] not in (q1[0], q2[0])]
+
+    # Identify active tail transistor Q3 (collector/drain connected to tail_node) & optional mirror Q4
+    tail_q = next((d for d in extra_devs if d[1][0] == tail_node), None)
+    mirror_q = None
+    if tail_q and len(extra_devs) == 2:
+        cand_m = next(d for d in extra_devs if d[0] != tail_q[0])
+        if cand_m[1][1] == tail_q[1][1]:
+            mirror_q = cand_m
+    if len(extra_devs) > (1 if tail_q and not mirror_q else (2 if mirror_q else 0)):
         return None
 
     # Identify positive / negative supply sources
@@ -861,10 +886,9 @@ def _differential_pair(rows):
                 neg_v, neg_rail = r, node
 
     drawn = {q1[0], q2[0]}
-    if re1:
-        drawn.add(re1[0])
-    if re2:
-        drawn.add(re2[0])
+    for elem in (re1, re2, tail_q, mirror_q):
+        if elem:
+            drawn.add(elem[0])
 
     rc1 = next(
         (r for r in others if r[0] not in drawn and r[0][0] in "RL" and {r[1][0], r[1][1]} == {c1, pos_rail}),
@@ -874,22 +898,50 @@ def _differential_pair(rows):
         (r for r in others if r[0] not in drawn and r[0][0] in "RL" and {r[1][0], r[1][1]} == {c2, pos_rail}),
         None,
     )
-    tail_elem = next(
-        (
-            r
-            for r in others
-            if r[0] not in drawn
-            and r[0][0] in "RI"
-            and tail_node in r[1]
-            and ({r[1][0], r[1][1]} == {tail_node, neg_rail} or {r[1][0], r[1][1]} == {tail_node, "0"})
-        ),
-        None,
-    )
-    for elem in (rc1, rc2, tail_elem):
+    tail_elem = None
+    tail_re = tail_rb_hi = tail_rb_lo = mirror_re = mirror_rref = None
+    if tail_q:
+        tq_b, tq_e = tail_q[1][1], tail_q[1][2]
+        tail_re = next(
+            (r for r in others if r[0] not in drawn and r[0].startswith("R") and tq_e in r[1] and ({r[1][0], r[1][1]} == {tq_e, neg_rail} or {r[1][0], r[1][1]} == {tq_e, "0"})),
+            None,
+        )
+        if mirror_q:
+            mq_c, mq_e = mirror_q[1][0], mirror_q[1][2]
+            mirror_re = next(
+                (r for r in others if r[0] not in drawn and r[0].startswith("R") and mq_e in r[1] and ({r[1][0], r[1][1]} == {mq_e, neg_rail} or {r[1][0], r[1][1]} == {mq_e, "0"})),
+                None,
+            )
+            mirror_rref = next(
+                (r for r in others if r[0] not in drawn and r[0].startswith("R") and mq_c in r[1] and ({r[1][0], r[1][1]} == {mq_c, pos_rail} or {r[1][0], r[1][1]} == {mq_c, "0"})),
+                None,
+            )
+        else:
+            tail_rb_lo = next(
+                (r for r in others if r[0] not in drawn and r[0].startswith("R") and tq_b in r[1] and ({r[1][0], r[1][1]} == {tq_b, neg_rail} or (neg_rail is None and {r[1][0], r[1][1]} == {tq_b, "0"}))),
+                None,
+            )
+            tail_rb_hi = next(
+                (r for r in others if r[0] not in drawn and r[0].startswith("R") and tq_b in r[1] and r is not tail_rb_lo and ({r[1][0], r[1][1]} == {tq_b, "0"} or {r[1][0], r[1][1]} == {tq_b, pos_rail})),
+                None,
+            )
+    else:
+        tail_elem = next(
+            (
+                r
+                for r in others
+                if r[0] not in drawn
+                and r[0][0] in "RI"
+                and tail_node in r[1]
+                and ({r[1][0], r[1][1]} == {tail_node, neg_rail} or {r[1][0], r[1][1]} == {tail_node, "0"})
+            ),
+            None,
+        )
+
+    for elem in (rc1, rc2, tail_elem, tail_re, tail_rb_hi, tail_rb_lo, mirror_re, mirror_rref):
         if elem:
             drawn.add(elem[0])
 
-    # Input sources & base pull-down resistors for left (b1) and right (b2)
     rb1 = next(
         (r for r in others if r[0] not in drawn and r[0].startswith("R") and {r[1][0], r[1][1]} == {b1, "0"}),
         None,
@@ -914,13 +966,15 @@ def _differential_pair(rows):
     if len(leftovers) > 4:
         return None
 
-    cv = Canvas(1000, 620 if not leftovers else 700)
-    top_y = 62
-    q_y = 255
+    has_active_tail = tail_q is not None
+    top_y = 60
+    q_y = 245
     q1_x, q2_x = 370, 630
     mid_x = 500
-    tail_y = 405 if (re1 or re2) else 325
-    bot_y = 550
+    tail_y = 395 if (re1 or re2) else 320
+    bot_y = (675 if tail_re else 595) if has_active_tail else 545
+    canvas_h = bot_y + (95 if leftovers else 55)
+    cv = Canvas(1000, canvas_h)
 
     # Top supply rail
     if pos_rail:
@@ -932,14 +986,15 @@ def _differential_pair(rows):
 
     # Bottom negative rail
     if neg_rail:
-        cv.wire((95, bot_y), (mid_x, bot_y), color=RAIL)
-        cv.text(mid_x + 12, bot_y + 4, f"{neg_rail} ({neg_v[2]} V)" if neg_v else neg_rail, "start", RAIL, 13, "bold")
+        rail_end_x = max(mid_x, 560)
+        cv.wire((95, bot_y), (rail_end_x, bot_y), color=RAIL)
+        cv.text(rail_end_x + 12, bot_y + 4, f"{neg_rail} ({neg_v[2]} V)" if neg_v else neg_rail, "start", RAIL, 13, "bold")
     if neg_v:
-        cv.two_pin(neg_v[0], neg_v[1], neg_v[2], 95, bot_y, 95, 445, side=-1)
-        cv.wire((95, 445), (60, 445))
-        cv.ground(60, 445)
+        cv.two_pin(neg_v[0], neg_v[1], neg_v[2], 95, bot_y, 95, bot_y - 105, side=-1)
+        cv.wire((95, bot_y - 105), (60, bot_y - 105))
+        cv.ground(60, bot_y - 105)
 
-    # Draw matched transistor pair (Q2 mirrored facing Q1)
+    # Draw matched differential pair (Q2 mirrored facing Q1)
     if is_mos:
         cv.mosfet(q1[0], q1[1], q1[2], q1_x, q_y, mirror=False)
         cv.mosfet(q2[0], q2[1], q2[2], q2_x, q_y, mirror=True)
@@ -976,8 +1031,70 @@ def _differential_pair(rows):
     cv.wire((q1_x, tail_y), (q2_x, tail_y))
     cv.node_label(mid_x, tail_y, tail_node, dx=8, dy=-10)
 
-    # Tail resistor / current source to -Vee or ground
-    if tail_elem:
+    # Tail stage: active transistor current source (+ optional bias divider or mirror Q4) OR tail resistor/I
+    if tail_q:
+        tq_y = tail_y + 100
+        if is_mos:
+            cv.mosfet(tail_q[0], tail_q[1], tail_q[2], mid_x, tq_y, mirror=False)
+        else:
+            cv.bjt(tail_q[0], tail_q[1], tail_q[2], mid_x, tq_y, mirror=False)
+        cv.wire((mid_x, tail_y), (mid_x, tq_y - 48))
+        if tail_re:
+            cv.node_label(mid_x, tq_y + 48, tail_q[1][2], dx=10, dy=4)
+            cv.two_pin(tail_re[0], tail_re[1], tail_re[2], mid_x, tq_y + 48, mid_x, bot_y, side=1)
+            if "0" in tail_re[1]:
+                cv.ground(mid_x, bot_y)
+            else:
+                cv.dot(mid_x, bot_y, color=RAIL)
+        else:
+            cv.wire((mid_x, tq_y + 48), (mid_x, bot_y), color=RAIL if neg_rail else INK)
+            if neg_rail:
+                cv.dot(mid_x, bot_y, color=RAIL)
+            else:
+                cv.ground(mid_x, bot_y)
+
+        tq_bx = mid_x - 70
+        cv.node_label(tq_bx, tq_y, tail_q[1][1], dx=-8, dy=-10, anchor="end")
+        if mirror_q:
+            mq_x = 320
+            if is_mos:
+                cv.mosfet(mirror_q[0], mirror_q[1], mirror_q[2], mq_x, tq_y, mirror=True)
+            else:
+                cv.bjt(mirror_q[0], mirror_q[1], mirror_q[2], mq_x, tq_y, mirror=True)
+            cv.wire((mq_x + 70, tq_y), (tq_bx, tq_y))
+            cv.wire((mq_x, tq_y - 48), (mq_x, tq_y - 68), (mq_x + 70, tq_y - 68), (mq_x + 70, tq_y))
+            if mirror_re:
+                cv.two_pin(mirror_re[0], mirror_re[1], mirror_re[2], mq_x, tq_y + 48, mq_x, bot_y, side=-1)
+                cv.dot(mq_x, bot_y, color=RAIL)
+            else:
+                cv.wire((mq_x, tq_y + 48), (mq_x, bot_y), color=RAIL)
+                cv.dot(mq_x, bot_y, color=RAIL)
+            if mirror_rref:
+                cv.two_pin(mirror_rref[0], mirror_rref[1], mirror_rref[2], mq_x, tq_y - 48, mq_x, tq_y - 140, side=-1)
+                if "0" in mirror_rref[1]:
+                    cv.ground(mq_x, tq_y - 140)
+                else:
+                    cv.text(mq_x, tq_y - 150, f"+{pos_rail}", "middle", RAIL, 12, "bold")
+        else:
+            div_x = 340
+            if tail_rb_lo or tail_rb_hi:
+                cv.wire((div_x, tq_y), (tq_bx, tq_y))
+                cv.dot(div_x, tq_y)
+            if tail_rb_lo:
+                cv.two_pin(tail_rb_lo[0], tail_rb_lo[1], tail_rb_lo[2], div_x, tq_y, div_x, bot_y, side=-1)
+                if neg_rail and neg_rail in tail_rb_lo[1]:
+                    cv.dot(div_x, bot_y, color=RAIL)
+                else:
+                    cv.ground(div_x, bot_y)
+            if tail_rb_hi:
+                top_b = tq_y - 90
+                cv.two_pin(tail_rb_hi[0], tail_rb_hi[1], tail_rb_hi[2], div_x, top_b, div_x, tq_y, side=-1)
+                if "0" in tail_rb_hi[1]:
+                    cv.wire((div_x, top_b), (div_x - 32, top_b))
+                    cv.ground(div_x - 32, top_b)
+                elif pos_rail in tail_rb_hi[1]:
+                    cv.text(div_x, top_b - 10, f"+{pos_rail}", "middle", RAIL, 12, "bold")
+    elif tail_elem:
         cv.two_pin(tail_elem[0], tail_elem[1], tail_elem[2], mid_x, tail_y, mid_x, bot_y, side=1)
         if "0" in tail_elem[1]:
             cv.ground(mid_x, bot_y)
@@ -989,29 +1106,29 @@ def _differential_pair(rows):
     cv.node_label(b1_x, q_y, b1, dx=-8, dy=-12, anchor="end")
     if rb1:
         cv.wire((b1_x, q_y), (255, q_y))
-        cv.two_pin(rb1[0], rb1[1], rb1[2], 255, q_y, 255, 390, side=1)
-        cv.ground(255, 390)
+        cv.two_pin(rb1[0], rb1[1], rb1[2], 255, q_y, 255, 370, side=1)
+        cv.ground(255, 370)
     if vin1:
         cv.wire((255 if rb1 else b1_x, q_y), (175, q_y))
-        cv.two_pin(vin1[0], vin1[1], vin1[2], 175, q_y, 175, 390, side=-1, ac_source=(vin1[2] == "0"))
-        cv.ground(175, 390)
+        cv.two_pin(vin1[0], vin1[1], vin1[2], 175, q_y, 175, 370, side=-1, ac_source=(vin1[2] == "0"))
+        cv.ground(175, 370)
 
     # Right input (b2)
     b2_x = q2_x + 70
     cv.node_label(b2_x, q_y, b2, dx=8, dy=-12, anchor="start")
     if rb2:
         cv.wire((b2_x, q_y), (745, q_y))
-        cv.two_pin(rb2[0], rb2[1], rb2[2], 745, q_y, 745, 390, side=-1)
-        cv.ground(745, 390)
+        cv.two_pin(rb2[0], rb2[1], rb2[2], 745, q_y, 745, 370, side=-1)
+        cv.ground(745, 370)
     if vin2:
         cv.wire((745 if rb2 else b2_x, q_y), (825, q_y))
-        cv.two_pin(vin2[0], vin2[1], vin2[2], 825, q_y, 825, 390, side=1, ac_source=(vin2[2] == "0"))
-        cv.ground(825, 390)
+        cv.two_pin(vin2[0], vin2[1], vin2[2], 825, q_y, 825, 370, side=1, ac_source=(vin2[2] == "0"))
+        cv.ground(825, 370)
 
-    # Render any auxiliary elements (e.g. collector bypass or load resistors)
+    # Render any auxiliary elements below the main schematic without collisions
     for idx, (ename, ep, eval_) in enumerate(leftovers):
-        lx = 180 + idx * 210
-        ly = 635
+        lx = 160 + idx * 215
+        ly = bot_y + 52
         cv.two_pin(ename, ep, eval_, lx, ly, lx + 140, ly)
         cv.node_label(lx, ly, ep[0])
         cv.node_label(lx + 140, ly, ep[1])
@@ -1020,7 +1137,8 @@ def _differential_pair(rows):
 
 
 def general_svg(rows):
-    """Render any valid SPICE netlist with real electronic symbols and wired signal/rail nets."""
+    """Render any valid SPICE netlist cleanly with real electronic symbols, local power ports,
+    and KiCad-style color-coded net flags (zero wire collisions across arbitrary topologies)."""
     specialized = (
         _single_transistor_extended(rows)
         or _differential_pair(rows)
@@ -1030,8 +1148,8 @@ def general_svg(rows):
     if specialized:
         return specialized
 
-    # General topological left-to-right layout with real vector symbols AND orthogonal net wires.
-    pos_rails, neg_rails = set(), set()
+    pos_rails, neg_rails = {}, {}
+    rail_v_names = set()
     for name, pins, val in rows:
         if name.startswith("V") and "0" in pins:
             node = pins[0] if pins[1] == "0" else pins[1]
@@ -1040,9 +1158,11 @@ def general_svg(rows):
             except ValueError:
                 v = 0
             if v > 0 and node.lower() not in ("in", "vin", "sig"):
-                pos_rails.add(node)
+                pos_rails[node] = f"+{v:g} V"
+                rail_v_names.add(name)
             elif v < 0:
-                neg_rails.add(node)
+                neg_rails[node] = f"{v:g} V"
+                rail_v_names.add(name)
 
     adj = defaultdict(list)
     for idx, (name, pins, _) in enumerate(rows):
@@ -1053,9 +1173,14 @@ def general_svg(rows):
     dist = {}
     q = deque()
     for idx, (name, pins, _) in enumerate(rows):
-        if name[0] in ("V", "I"):
+        if name[0] in ("V", "I") and name not in rail_v_names:
             dist[idx] = 0
             q.append(idx)
+    if not q:
+        for idx, (name, _, _) in enumerate(rows):
+            if name[0] in ("V", "I"):
+                dist[idx] = 0
+                q.append(idx)
     while q:
         cur = q.popleft()
         for n in rows[cur][1]:
@@ -1065,102 +1190,80 @@ def general_svg(rows):
                     q.append(nxt)
     ordered = sorted(
         range(len(rows)),
-        key=lambda i: (dist.get(i, 99), rows[i][0][0] not in "VI", rows[i][0]),
+        key=lambda i: (rows[i][0] in rail_v_names, dist.get(i, 99), rows[i][0][0] not in "VI", rows[i][0]),
     )
 
-    cols = min(5, max(2, (len(rows) + 1) // 2))
-    col_w, row_h = 215, 200
+    cols = min(4, max(2, len(rows)))
+    col_w, row_h = 225, 195
     n_rows = (len(ordered) + cols - 1) // cols
-    width = max(760, 120 + cols * col_w)
-    height = max(400, 175 + n_rows * row_h)
+    width = max(560, 80 + cols * col_w)
+    height = max(320, 90 + n_rows * row_h)
     cv = Canvas(width, height)
 
-    top_y = 42
-    neg_y = height - 86 if neg_rails else None
-    bot_y = height - 42
-    if pos_rails:
-        cv.wire((50, top_y), (width - 50, top_y), color=RAIL)
-        cv.text(56, top_y - 10, "+Rail: " + ", ".join(sorted(pos_rails)), "start", RAIL, 12, "bold")
-    if neg_rails:
-        cv.wire((50, neg_y), (width - 50, neg_y), color=RAIL)
-        cv.text(56, neg_y - 8, "-Rail: " + ", ".join(sorted(neg_rails)), "start", RAIL, 12, "bold")
-    cv.wire((50, bot_y), (width - 50, bot_y), color=INK)
-    cv.ground(width / 2, bot_y)
+    net_palette = ("#00796d", "#1d5b8c", "#9a4a1a", "#664085", "#2b6e3f", "#8c3b5b", "#3d5a80")
+    signal_nets = sorted(
+        {n for _, pins, _ in rows for n in pins if n != "0" and n not in pos_rails and n not in neg_rails}
+    )
+    net_color = {n: net_palette[i % len(net_palette)] for i, n in enumerate(signal_nets)}
 
-    # Record pin coordinates per signal net so we can route orthogonal connecting wires
-    net_pins = defaultdict(list)
-
-    def _attach_pin(node, px, py, row_idx, label_dx=8, label_dy=-9, anchor="start", prefix=""):
+    def _port(node, px, py, *, align="start", dx=8, dy=0, prefix="", top_pin=False):
         if node == "0":
-            if row_idx == n_rows - 1 and not neg_rails:
-                cv.wire((px, py), (px, bot_y))
-                cv.dot(px, bot_y, color=INK)
+            if top_pin:
+                cv.wire((px, py), (px + 26, py))
+                cv.ground(px + 26, py)
             else:
                 cv.ground(px, py)
-        elif node in pos_rails:
-            if row_idx == 0:
-                cv.wire((px, py), (px, top_y), color=RAIL)
-                cv.dot(px, top_y, color=RAIL)
-            cv.text(px + 6, py - 6, f"+{node}", "start", RAIL, 12, "bold")
-        elif node in neg_rails:
-            if row_idx == n_rows - 1:
-                cv.wire((px, py), (px, neg_y), color=RAIL)
-                cv.dot(px, neg_y, color=RAIL)
-            cv.text(px + 6, py + 12, f"-{node}", "start", RAIL, 12, "bold")
-        else:
-            cv.node_label(px, py, f"{prefix}{node}", dx=label_dx, dy=label_dy, anchor=anchor)
-            net_pins[node].append((px, py, row_idx))
+            return
+        if node in pos_rails:
+            cv.wire((px, py), (px, py - 14), color=RAIL)
+            cv.wire((px - 10, py - 14), (px + 10, py - 14), color=RAIL, width=2.4)
+            cv.text(px, py - 20, f"{node} ({pos_rails[node]})", "middle", RAIL, 11, "bold")
+            return
+        if node in neg_rails:
+            cv.wire((px, py), (px, py + 14), color=RAIL)
+            cv.wire((px - 10, py + 14), (px + 10, py + 14), color=RAIL, width=2.4)
+            cv.text(px, py + 28, f"{node} ({neg_rails[node]})", "middle", RAIL, 11, "bold")
+            return
+        col = net_color.get(node, TEAL)
+        cv.dot(px, py, color=col)
+        lbl = f"{prefix}{node}"
+        cv.text(px + dx, py + dy, lbl, align, col, 12, "bold")
 
     for slot, ridx in enumerate(ordered):
         name, pins, val = rows[ridx]
         col = slot % cols
         row = slot // cols
-        cx = 125 + col * col_w
-        cy = 140 + row * row_h
+        cx = 135 + col * col_w
+        cy = 125 + row * row_h
         k = name[0]
 
         if k == "Q":
-            cv.bjt(name, pins, val, cx + 25, cy)
+            cv.bjt(name, pins, val, cx + 18, cy)
             c, b, e = pins
-            _attach_pin(c, cx + 25, cy - 48, row, prefix="C:")
-            _attach_pin(b, cx - 45, cy, row, label_dx=-6, label_dy=-10, anchor="end", prefix="B:")
-            _attach_pin(e, cx + 25, cy + 48, row, label_dx=8, label_dy=14, prefix="E:")
+            _port(c, cx + 18, cy - 48, dx=8, dy=-6, prefix="C:", top_pin=True)
+            _port(b, cx - 52, cy, align="end", dx=-8, dy=-6, prefix="B:")
+            _port(e, cx + 18, cy + 48, dx=8, dy=14, prefix="E:")
         elif k == "M":
-            cv.mosfet(name, pins, val, cx + 25, cy)
+            cv.mosfet(name, pins, val, cx + 18, cy)
             d_n, g_n, s_n, b_n = pins
-            _attach_pin(d_n, cx + 25, cy - 48, row, prefix="D:")
-            _attach_pin(g_n, cx - 45, cy, row, label_dx=-6, label_dy=-10, anchor="end", prefix="G:")
-            _attach_pin(s_n, cx + 25, cy + 48, row, label_dx=8, label_dy=14, prefix="S:")
+            _port(d_n, cx + 18, cy - 48, dx=8, dy=-6, prefix="D:", top_pin=True)
+            _port(g_n, cx - 52, cy, align="end", dx=-8, dy=-6, prefix="G:")
+            _port(s_n, cx + 18, cy + 48, dx=8, dy=14, prefix="S:")
             if b_n != s_n:
-                cv.text(cx + 25, cy + 68, f"B:{b_n}", "middle", TEAL, 11)
+                cv.text(cx + 18, cy + 68, f"B:{b_n}", "middle", TEAL, 11)
         elif k == "E":
-            cv.opamp(name, pins, val, cx + 10, cy)
+            cv.opamp(name, pins, val, cx, cy)
             out_n, ref_n, plus_n, minus_n = pins
-            _attach_pin(minus_n, cx - 55, cy - 26, row, label_dx=-6, label_dy=-8, anchor="end", prefix="-:")
-            _attach_pin(plus_n, cx - 55, cy + 26, row, label_dx=-6, label_dy=14, anchor="end", prefix="+:")
-            _attach_pin(out_n, cx + 75, cy, row, label_dx=6, label_dy=-6, prefix="out:")
+            _port(minus_n, cx - 65, cy - 26, align="end", dx=-8, dy=-4, prefix="-:")
+            _port(plus_n, cx - 65, cy + 26, align="end", dx=-8, dy=12, prefix="+:")
+            _port(out_n, cx + 65, cy, dx=8, dy=-4, prefix="out:")
             if ref_n != "0":
-                cv.text(cx + 10, cy + 72, f"ref:{ref_n}", "middle", TEAL, 11)
+                cv.text(cx, cy + 72, f"ref:{ref_n}", "middle", TEAL, 11)
         else:
-            y1, y2 = cy - 46, cy + 46
+            y1, y2 = cy - 42, cy + 42
             is_ac = k == "V" and val == "0"
             cv.two_pin(name, pins, val, cx, y1, cx, y2, ac_source=is_ac)
-            _attach_pin(pins[0], cx, y1, row)
-            _attach_pin(pins[1], cx, y2, row, label_dx=8, label_dy=14)
-
-    # Route orthogonal horizontal channel buses between pins that share a signal net
-    wire_palette = ("#00796d", "#2a6f97", "#7f4f24", "#5c4d7d", "#2d6a4f", "#9c6644")
-    for net_idx, (net_name, pts) in enumerate(sorted(net_pins.items())):
-        if len(pts) < 2:
-            continue
-        color = wire_palette[net_idx % len(wire_palette)]
-        # Pick a clean horizontal routing bus lane in the inter-row gap
-        avg_row = round(sum(p[2] for p in pts) / len(pts))
-        lane_y = 68 + avg_row * row_h + (net_idx % 4) * 7
-        xs = [p[0] for p in pts]
-        cv.wire((min(xs), lane_y), (max(xs), lane_y), color=color, width=1.4)
-        for px, py, _ in pts:
-            cv.wire((px, py), (px, lane_y), color=color, width=1.4)
-            cv.dot(px, lane_y, color=color)
+            _port(pins[0], cx, y1, dx=8, dy=-6, top_pin=True)
+            _port(pins[1], cx, y2, dx=8, dy=14)
 
     return cv.render()
