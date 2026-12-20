@@ -48,6 +48,10 @@ VERIFY AGAINST THE DRAWN SCHEMATIC:
 - In differential pairs create distinct V rows for both inputs (e.g. V1 vin_p 0 0 and V2 vin_m 0 0) and
   select exactly one V source ID for config.source.
 - For current mirrors check the diode-connected device, shared bases and load current path.
+- For op-amps, connect every input pin (+ and -) to a real circuit node (never leave a pin number like
+  '2' disconnected when the schematic wires feedback from 'out' directly back to the inverting input).
+- Check ground triangles vs power rail labels (+15V / -15V) carefully; do not connect grounded resistors
+  to vcc.
 - Omit components/leads explicitly described as unconnected or open instead of leaving floating nodes.
 - Never leave unused internal terminal nodes or reuse a power supply as an AC signal source.
 - Always specify config.source and config.output as SINGLE names of existing components and nodes.

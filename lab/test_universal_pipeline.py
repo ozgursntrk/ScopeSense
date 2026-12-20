@@ -122,19 +122,48 @@ class UniversalSpiceAndSchematicTests(SimpleTestCase):
             "V1 vin 0 0\n"
             "Vcc vcc 0 15\n"
             "Vee vee 0 -15\n"
-            "R1 inv 0 10k\n"
-            "R2 inv out 10k\n"
-            "E1 opout 0 vin inv 100k\n"
-            "Q1 vcc opout out QNPN\n"
-            "Q2 vee opout out QPNP\n"
+            "R1 0 2 10k\n"
+            "R2 2 out 10k\n"
+            "R3 vin 3 2k\n"
+            "E1 n_6 0 3 2 100k\n"
+            "Q1 vcc n_6 out QNPN\n"
+            "Q2 vee n_6 out QPNP\n"
             "RL out 0 2.2k"
         )
         drawing = schematic.svg(net)
         self.assertNotIn("<rect", drawing)
         self.assertIn("<path", drawing)
         self.assertIn("<polyline", drawing)
-        for elem in ("E1", "Q1", "Q2", "RL", "R1", "R2"):
+        for elem in ("E1", "Q1", "Q2", "RL", "R1", "R2", "R3"):
             self.assertIn(f'data-element="{elem}"', drawing)
+        # Verify Class-B push-pull inside op-amp feedback converges via relaxed solver fallback
+        sim = spice.SpiceRunner().run(
+            net, {"source": "V1", "output": "out", "frequency": 500, "amplitude": 0.25, "waveform": "sine"}
+        )
+        self.assertAlmostEqual(sim["vpp"], 1.0, delta=0.05)
+
+    def test_floating_node_diagnostic_and_precision_rectifier_series_feedback(self):
+        floating_net = (
+            "V1 vin 0 0\nVCC vcc 0 15\nVEE vee 0 -15\n"
+            "E1 n_out 0 vin 2 100k\nD1 n_out out D1N4148\nR1 out 0 10k"
+        )
+        with self.assertRaises(ValueError) as ctx:
+            spice.SpiceRunner().run(
+                floating_net,
+                {"source": "V1", "output": "out", "frequency": 60, "amplitude": 2.5, "waveform": "sine"},
+            )
+        self.assertIn("Floating node '2'", str(ctx.exception))
+
+        fixed_net = floating_net.replace("vin 2 100k", "vin out 100k")
+        sim = spice.SpiceRunner().run(
+            fixed_net,
+            {"source": "V1", "output": "out", "frequency": 60, "amplitude": 2.5, "waveform": "sine"},
+        )
+        self.assertGreater(sim["vpp"], 2.3)
+        drawing = schematic.svg(fixed_net)
+        self.assertNotIn("<rect", drawing)
+        self.assertIn('data-element="D1"', drawing)
+        self.assertIn('data-element="R1"', drawing)
 
     def test_chunk_planning_slicing_and_merging(self):
         pages = [f"Experiment {i // 3 + 1}: Section {i}\nBody text" if i % 3 == 0 else f"Page {i + 1}" for i in range(18)]

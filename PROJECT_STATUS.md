@@ -5,27 +5,22 @@
 ## 1. Current State & Repository Metadata
 
 - **Repository:** `https://github.com/ozgursntrk/ScopeSense`
-- **Base `main` commit:** `6875666` (`Merge pull request #7 from ozgursntrk/codex/sine-bjt-review`, 2026-12-20)
-- **Active working branch:** `feat/universal-pdf-schematics` (stacked on `feat/validation-ux` `fdad129`)
-- **Feature branches pushed to GitHub (ready for PR review & approved merge into `main`):**
-  - `origin/feat/lab-assignments` (`c5f9eb9`) — CI **PASSED** (`api` + `android`, run `#50633864080`)
-  - `origin/feat/practice-exam-modes` (`f797e04`) — CI **PASSED** (`api` + `android`, run `#50634960114`)
-  - `origin/feat/ee-simulation-schematics` (`cb58a4a`) — pushed
-  - `origin/feat/handout-extraction` (`0028eee`) — pushed
-  - `origin/feat/scope-vision-pipeline` (`315732b`) — pushed
-  - `origin/feat/validation-ux` (`fdad129`) — pushed
-  - `origin/feat/universal-pdf-schematics` — pushing now (contains cumulative Phases 1–7)
+- **Base `main` commit:** `59d2a29` (`Merge Phases 1-7`, 2026-12-20 — includes multi-section labs, exam mode, connected schematics, chunked Flash PDF import, and CV pipeline)
+- **Active working branch:** `feat/schematic-convergence-polish` (branched from updated `main` `59d2a29`)
+- **Feature branches pushed to GitHub:**
+  - `origin/main` (`59d2a29`) — **Merged & pushed** (Phases 1–7)
+  - `origin/feat/schematic-convergence-polish` — pushing now (browser-verified schematic polish + SPICE floating-node diagnosis & Class-B push-pull convergence fallback)
 - **Latest CI run on `main` (`6875666`):** `ScopeSense checks` run `#50623747928` — **PASSED** (`api` + `android`)
 - **Preserved local untracked files (do not commit unless requested):** `Proposal/`, `ScopeSense-Antigravity.docx`, `ScopeSense-Antigravity.md`
 
 ## 2. Verified Test Results (2026-12-20)
 
-All checks executed on branch `feat/universal-pdf-schematics` using `%LOCALAPPDATA%\ScopeSense\venv\Scripts\python.exe` and local Flutter 3.50.1:
+All checks executed on branch `feat/schematic-convergence-polish` using `%LOCALAPPDATA%\ScopeSense\venv\Scripts\python.exe` and local Flutter 3.50.1:
 
 | Check | Command | Result |
 | --- | --- | --- |
 | Python lint | `python -m ruff check .` | **PASS** (0 issues) |
-| Django test suite | `python manage.py test --noinput` | **PASS** (129/129 tests) |
+| Django test suite | `python manage.py test --noinput` | **PASS** (130/130 tests) |
 | Flutter static analysis | `flutter analyze` (in `mobile/`) | **PASS** (0 issues) |
 | Flutter unit/widget tests | `flutter test` (in `mobile/`) | **PASS** (8/8 tests) |
 | Live Browser E2E (Multi-Section + Exam + EE) | Isolated Waitress (`127.0.0.1:8473` & `8474`) | **PASS** (19/19 steps, 0 JS console errors) |
@@ -57,6 +52,15 @@ All checks executed on branch `feat/universal-pdf-schematics` using `%LOCALAPPDA
   - Vanilla JS browser workspace (instructor studio + student bench) and Flutter Android student app with JWT auth, measurements, pre-lab hints, scope capture, circuit exploration, voice/text assistant, and single-experiment ReportLab PDF export.
 
 ## 4. Known Bugs, Electrical Issues & Technical Gaps
+
+### Resolved in Phase 8 (`feat/schematic-convergence-polish`)
+- **Browser-verified schematic fixes (`lab/schematics_general.py`):**
+  - Added dedicated connected `_opamp_push_pull()` topology renderer for Op-Amp + complementary NPN/PNP push-pull output stages (internal or external feedback).
+  - Upgraded `_opamp_circuit()` to place series output elements (`D1`/`D2`) inline inside feedback loops (both Simple & Improved Precision Rectifiers), place auxiliary bias/LED networks in a non-overlapping wired bottom band (PPG), route minus-to-ground resistors horizontally without crossing the `+` input wire, render `0 V` standalone op-amp negative rails (`V_OP_NEG`) as `GND` pins, and draw crisp vector `-`/`+` glyphs inside op-amp triangles (zero charset/mojibake risk).
+  - Fixed Differential Pair `VEE` ground symbol orientation so it exits cleanly downward.
+- **SPICE floating-node diagnostics & nonlinear convergence (`lab/spice.py`, `lab/handout_reader.py`):**
+  - Added `_floating_nodes()` pre-check raising exact actionable node messages (`Floating node '2' (only on E1)`) instead of generic failures.
+  - Added automatic `relaxed=True` SPICE stabilization retry (`gmin=1e-10`, `rshunt=1e12`, `reltol=3e-3`, `method=gear`, `gminsteps=20`, `srcsteps=20`) enabling Class-B push-pull-in-feedback circuits to converge to 0.01% accuracy (`0.9999 Vpp` vs `1.000 Vpp` expected) without exposing local temp file paths in errors.
 
 ### Resolved in Phase 7 (`feat/universal-pdf-schematics`)
 - **Accuracy-first chunked PDF extraction (`lab/assistant.py`, `lab/handout_reader.py`, `lab/handout.py`, `lab/import_jobs.py`):** Upgraded default handout extraction from single-shot `gemini-3.1-flash-lite` (`MINIMAL`) to heading-aligned chunked **`gemini-3-flash-preview`** (`<= 6` pages/chunk, `MAX_CIRCUITS=28`, reasoning enabled, `503` retry) with selectable `Accurate (Flash)` / `Max Accuracy (Pro)` / `Fast (Flash-Lite)` presets and optional provider-agnostic `OpenAI-compatible` vision API support (`OPENAI_COMPAT_*`). Cache version bumped to `v3`.

@@ -158,7 +158,7 @@ def diagnostics(net, cfg):
         for name, nodes, val in rows:
             if name.startswith("V") and "0" in nodes:
                 other = nodes[0] if nodes[1] == "0" else nodes[1]
-                if counts[other] == 1 and scalar_or_none(val) not in (None, 0):
+                if counts[other] == 1 and scalar_or_none(val) is not None:
                     rail_only_nodes.add(other)
     lone = [n for n, k in counts.items() if n != "0" and k == 1 and n not in rail_only_nodes]
     if lone:

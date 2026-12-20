@@ -261,7 +261,7 @@ def circuit(net, cfg):
     return "\n".join(lines), out, f, a
 
 
-def deck(net, cfg, lt=False, *, cycles=12):
+def deck(net, cfg, lt=False, *, cycles=12, relaxed=False):
     lines, out, f, a = circuit(net, cfg)
     if lt:
         lines = re.sub(r"DC \S+ AC 1 SIN\(([^)]+)\)", r"SINE(\1) AC 1", lines)
@@ -270,8 +270,13 @@ def deck(net, cfg, lt=False, *, cycles=12):
         return f"ScopeSense\n{lines}\n.tran 0 {cycles / f:.12g} 0 {1 / (f * 256):.12g}\n.end\n"
     nodes, drive = probes(net, cfg)
     start = max(0, cycles - 4)
+    opts = (
+        "\n.options gmin=1e-10 rshunt=1e12 reltol=3e-3 method=gear gminsteps=20 srcsteps=20"
+        if relaxed
+        else ""
+    )
     return f"""ScopeSense
-{lines}
+{lines}{opts}
 .control
 set wr_singlescale
 op
@@ -432,15 +437,59 @@ def ee_checks(rows, bias, sim):
     return {"devices": devices, "notes": notes}
 
 
+def _floating_nodes(rows):
+    """Find non-ground nodes connected to only one non-supply, non-open-capacitor pin."""
+    from collections import Counter
+
+    counts = Counter(n for _, pins, _ in rows for n in pins)
+    open_caps = open_capacitors(rows)
+    has_e = any(name.startswith("E") for name, _, _ in rows)
+    floating = []
+    for name, pins, _ in rows:
+        if name in open_caps:
+            continue
+        if has_e and name.startswith("V") and "0" in pins:
+            # Standalone ideal-opamp supply rail metadata (Vcc/Vee) is intentionally one-ended.
+            continue
+        for n in pins:
+            if n != "0" and counts[n] == 1:
+                floating.append((n, name))
+    return floating
+
+
+def _ngspice_hint(log_path):
+    """Extract a concise actionable ngspice failure line when a simulation fails."""
+    if not log_path.is_file():
+        return ""
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+    for pattern in (
+        r"(?im)^.*singular matrix.*$",
+        r"(?im)^.*check node\s+\S+.*$",
+        r"(?im)^.*timestep too small.*$",
+        r"(?im)^.*no convergence.*$",
+        r"(?im)^Error:.*$",
+    ):
+        m = re.search(pattern, text)
+        if m:
+            return " ".join(m.group(0).split())[:140]
+    return ""
+
+
 class SpiceRunner:
     def __init__(self):
         self.exe = os.getenv("NGSPICE") or shutil.which("ngspice") or str(HOME / "ngspice_fftw.exe")
 
-    def _exec(self, net, cfg, cycles):
+    def _run_once(self, net, cfg, cycles, *, relaxed=False):
         _, out, f, a = circuit(net, cfg)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "lab.cir").write_text(deck(net, cfg, cycles=cycles), encoding="ascii")
+            (root / "lab.cir").write_text(
+                deck(net, cfg, cycles=cycles, relaxed=relaxed), encoding="ascii"
+            )
+            log_path = root / "batch.log"
             try:
                 res = subprocess.run(
                     [self.exe, "-n", "-b", "-o", "batch.log", "lab.cir"],
@@ -450,7 +499,7 @@ class SpiceRunner:
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 if res.returncode:
-                    raise ValueError()
+                    raise ValueError(_ngspice_hint(log_path))
                 nodes, _ = probes(net, cfg)
                 nodevals = np.loadtxt(root / "op.tsv", ndmin=2)[0, 1:]
                 bias = dict(zip(nodes, map(float, nodevals), strict=True))
@@ -464,12 +513,39 @@ class SpiceRunner:
                     or len(freq) < 90
                     or not all(np.isfinite(v).all() for v in (t, y, vin, freq, re_, im, nodevals))
                 ):
-                    raise ValueError()
-            except (OSError, ValueError, subprocess.TimeoutExpired, IndexError) as ex:
+                    raise ValueError(_ngspice_hint(log_path) or "Simulation diverged or produced non-finite values.")
+                return out, f, a, bias, freq, re_, im, t, y, vin
+            except subprocess.TimeoutExpired as ex:
+                raise ValueError("ngspice timed out while solving nonlinear dynamics.") from ex
+            except (OSError, ValueError, IndexError) as ex:
+                hint = _ngspice_hint(log_path)
+                if not hint and isinstance(ex, ValueError):
+                    hint = str(ex).strip()
+                raise ValueError(hint) from ex
+
+    def _exec(self, net, cfg, cycles):
+        rows = parse(net)
+        try:
+            return self._run_once(net, cfg, cycles, relaxed=False)
+        except ValueError as first_err:
+            # Check for obvious floating pins before retrying with relaxed solver options
+            floating = _floating_nodes(rows)
+            if floating:
+                desc = ", ".join(f"'{n}' (only on {el})" for n, el in floating[:3])
                 raise ValueError(
-                    "ngspice could not solve this circuit. Check the installation, floating nodes and source connections."
-                ) from ex
-        return out, f, a, bias, freq, re_, im, t, y, vin
+                    f"Floating node {desc}. Connect it to its feedback or reference node."
+                ) from first_err
+            # Retry once with standard SPICE convergence stabilization (gmin/rshunt/Gear)
+            # for nonlinear dead-zone stages (e.g. Class-B push-pull inside op-amp feedback).
+            try:
+                return self._run_once(net, cfg, cycles, relaxed=True)
+            except ValueError as second_err:
+                detail = str(second_err) or str(first_err)
+                suffix = f" ({detail})" if detail else ""
+                raise ValueError(
+                    "ngspice could not solve this circuit. Check floating nodes, feedback loops and source connections."
+                    + suffix
+                ) from second_err
 
     def run(self, net, cfg):
         rows = parse(net)
