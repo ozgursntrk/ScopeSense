@@ -13,7 +13,7 @@ ACCENT = "#a24b19"
 
 TOP, BOTTOM = 90, 290
 STEP = 170  # horizontal room for one series element
-SHUNT_GAP = 95  # room between two shunts on the same node
+SHUNT_GAP = 130  # room between two shunts on the same node
 LEFT = 90
 
 
@@ -127,9 +127,9 @@ def svg(rows):
             x += STEP
         xs.append(x)
         x += SHUNT_GAP * max(0, len(shunts.get(n, [])) - 1)
-    out_x = xs[-1] + (80 if shunts.get(chain[-1]) else 0)
-    right = max(out_x, xs[-1]) + 60
-    width = right + 70
+    last = xs[-1] + SHUNT_GAP * max(0, len(shunts.get(chain[-1], [])) - 1)
+    right = last + 60
+    width = right + max(70, 30 + 12 * len(chain[-1]))
 
     element(source, LEFT, BOTTOM, LEFT, TOP, "0")
     if xs[0] > LEFT:
@@ -148,7 +148,6 @@ def svg(rows):
         dot(xs[i], TOP)
         if i < len(chain) - 1:
             text(xs[i] - 8, TOP - 12, n, "end", TEAL, 15)
-    last = xs[-1] + SHUNT_GAP * max(0, len(shunts.get(chain[-1], [])) - 1)
     wire((last, TOP), (right, TOP))
     put(f'<circle cx="{right:g}" cy="{TOP}" r="5" fill="white"/>')
     text(right + 12, TOP + 5, chain[-1], "start", TEAL, 16)

@@ -151,3 +151,67 @@ class SchematicGeometryAuditTests(SimpleTestCase):
         net = "V1 a 0 0\nQ3 load a 0 QNPN\nQ4 load a 0 QPNP\nRL load 0 8"
         self.assertIn("collector and emitter", " ".join(experiment_cases.wiring_warnings(net)))
         self.assertFalse(experiment_cases.wiring_warnings(net.replace("load a 0 QPNP", "g a load QPNP")))
+
+    def test_output_port_past_last_parallel_load(self):
+        net = "V1 vin 0 0\nRS vin sense 1k\nL1 sense 0 5m\nRP sense 0 12k\nC1 sense 0 10n"
+        root = ET.fromstring(schematic.svg(net))
+        port = next(e for e in root.iter() if e.get("fill") == "white" and e.get("r") == "5")
+        ends = [float(e.get("data-ends").split()[0]) for e in root.iter() if e.get("data-ends")]
+        self.assertGreater(float(port.get("cx")), max(ends))
+
+    def test_emitter_arrows_and_feedback_endpoints(self):
+        # Two otherwise identical circuits, feedback from the driver vs the load.
+        base = """V1 vin 0 0
+VCC vp 0 15
+VEE vn 0 -15
+RIN vin 0 2k
+RG inv 0 10k
+RF inv {} 10k
+E1 drive 0 vin inv 100k
+Q1 vp drive out QNPN
+Q2 vn drive out QPNP
+RL out 0 2.2k"""
+        for target in ("out", "drive"):
+            net = base.format(target)
+            root = ET.fromstring(schematic.svg(net))
+            parts = {e.get("data-element"): e for e in root.iter() if e.get("data-element")}
+            self.assertIn("scale(1 -1)", parts["Q2"].get("transform"))
+            top = next(e for e in root if e.tag.endswith("g"))
+            positions = {n: xy for n,_,xy in _extract_elements(schematic.svg(net))}
+            pos = positions.__getitem__
+            x, y = pos("Q1")
+            x2,y2 = pos("Q2")
+            self.assertEqual(x,x2)
+            self.assertIn(f"{x:g},{y+48:g} {x:g},{y2-48:g}",[e.get("points") for e in top])
+            xf,yf = pos("RF")
+            ex,ey = pos("E1")
+            self.assertIn(f"{2*xf-275:g},{ey:g} {2*xf-275:g},{yf:g}",[e.get("points") for e in top])
+            self.assertEqual(2*xf-275, pos("RL")[0] if target=="out" else x-90)
+            result=spice.SpiceRunner().run(net,dict(source="V1",amplitude=.25,frequency=500,output="out"))
+            if target=="out":
+                self.assertAlmostEqual(result["vpp"],1,delta=.02)
+            else:
+                self.assertLess(result["vpp"],.05)
+
+    def test_cascaded_stages_follow_connectivity(self):
+        from .schematics_general import Canvas
+        from .stage_layout import cascade
+
+        for length in range(2,7):
+            net=["VS s 0 0","VP p 0 12","CIN s b0 10u"]
+            for i in range(length):
+                net.extend([f"Q{i} b{i+1} b{i} e{i} QNPN",f"RA{i} p b{i+1} 1k",f"RB{i} e{i} 0 100"])
+            for ordered in (net,net[::-1]):
+                rows=spice.parse("\n".join(ordered))
+                drawing=cascade(rows,Canvas())
+                elements=_extract_elements(drawing)
+                self.assertEqual({name:nodes for name,nodes,_ in elements},{n:" ".join(p) for n,p,_ in rows})
+                xs={name:pos[0] for name,_,pos in elements}
+                self.assertTrue(all(xs[f"Q{i}"]<xs[f"Q{i+1}"] for i in range(length-1)))
+
+    def test_pullup_uses_a_vertical_branch(self):
+        net="V1 src 0 0\nVS rail 0 12\nR9 y rail 5k\nR1 ref rail 2k\nR2 ref 0 1k\nE2 y 0 src ref 100k"
+        root=ET.fromstring(schematic.svg(net))
+        pull=next(e for e in root.iter() if e.get("data-element")=="R9")
+        self.assertIn("rotate(-90)", pull.get("transform"))
+        self.assertNotIn("Auxiliary",ET.tostring(root,encoding="unicode"))

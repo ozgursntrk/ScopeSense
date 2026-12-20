@@ -191,10 +191,12 @@ def review(item):
     try:
         checks = wiring_warnings(result["netlist"])
         if not result["ok"]:
+            from .ladder import svg as ladder_svg
             from .schematics_general import general_svg
             from .spice import parse
 
-            result["svg"] = general_svg(parse(result["netlist"], allow_missing=True))
+            rows = parse(result["netlist"], allow_missing=True)
+            result["svg"] = ladder_svg(rows) or general_svg(rows)
     except ValueError:
         checks = []
     if checks:
