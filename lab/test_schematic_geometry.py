@@ -94,7 +94,9 @@ class SchematicGeometryAuditTests(SimpleTestCase):
                 found = {name: nodes for name, nodes, _ in elems}
                 for name, pins, _ in rows:
                     self.assertIn(name, found, f"Missing {name} in {label}")
-                    self.assertEqual(found[name], " ".join(pins), f"Pin mismatch on {name} in {label}")
+                    self.assertEqual(
+                        found[name], " ".join(pins), f"Pin mismatch on {name} in {label}"
+                    )
 
                 # Verify NO two positioned component symbols overlap each other!
                 positioned = [(name, pos) for name, _, pos in elems if pos is not None]
@@ -130,18 +132,26 @@ class SchematicGeometryAuditTests(SimpleTestCase):
                     "R1 out 2 R1",
                     "R2 2 0 15k",
                 ],
-                "config": {"source": "V1", "output": "out", "frequency": 1000, "amplitude": 0.5, "waveform": "sine"},
+                "config": {
+                    "source": "V1",
+                    "output": "out",
+                    "frequency": 1000,
+                    "amplitude": 0.5,
+                    "waveform": "sine",
+                },
             }
         )
         self.assertEqual(lm6132["missing"], ["R1"])
         self.assertNotIn("Invalid SPICE value", " ".join(lm6132.get("warnings") or []))
 
     def test_unresolved_preview_does_not_invent_a_simulation(self):
-        result = handout.review({
-            "title": "Unknown divider",
-            "netlist": ["V1 a 0 0", "R1 a b ?", "R2 b 0 2k", "E1 z 0 b open 100k"],
-            "config": {"source": "V1", "output": "z", "frequency": 600, "amplitude": 1},
-        })
+        result = handout.review(
+            {
+                "title": "Unknown divider",
+                "netlist": ["V1 a 0 0", "R1 a b ?", "R2 b 0 2k", "E1 z 0 b open 100k"],
+                "config": {"source": "V1", "output": "z", "frequency": 600, "amplitude": 1},
+            }
+        )
         self.assertFalse(result["ok"])
         self.assertNotIn("simulation", result)
         self.assertIn("?", result["svg"])
@@ -150,7 +160,9 @@ class SchematicGeometryAuditTests(SimpleTestCase):
     def test_complementary_pins_must_be_reviewed(self):
         net = "V1 a 0 0\nQ3 load a 0 QNPN\nQ4 load a 0 QPNP\nRL load 0 8"
         self.assertIn("collector and emitter", " ".join(experiment_cases.wiring_warnings(net)))
-        self.assertFalse(experiment_cases.wiring_warnings(net.replace("load a 0 QPNP", "g a load QPNP")))
+        self.assertFalse(
+            experiment_cases.wiring_warnings(net.replace("load a 0 QPNP", "g a load QPNP"))
+        )
 
     def test_output_port_past_last_parallel_load(self):
         net = "V1 vin 0 0\nRS vin sense 1k\nL1 sense 0 5m\nRP sense 0 12k\nC1 sense 0 10n"
@@ -177,41 +189,124 @@ RL out 0 2.2k"""
             parts = {e.get("data-element"): e for e in root.iter() if e.get("data-element")}
             self.assertIn("scale(1 -1)", parts["Q2"].get("transform"))
             top = next(e for e in root if e.tag.endswith("g"))
-            positions = {n: xy for n,_,xy in _extract_elements(schematic.svg(net))}
+            positions = {n: xy for n, _, xy in _extract_elements(schematic.svg(net))}
             pos = positions.__getitem__
             x, y = pos("Q1")
-            x2,y2 = pos("Q2")
-            self.assertEqual(x,x2)
-            self.assertIn(f"{x:g},{y+48:g} {x:g},{y2-48:g}",[e.get("points") for e in top])
-            xf,yf = pos("RF")
-            ex,ey = pos("E1")
-            self.assertIn(f"{2*xf-275:g},{ey:g} {2*xf-275:g},{yf:g}",[e.get("points") for e in top])
-            self.assertEqual(2*xf-275, pos("RL")[0] if target=="out" else x-90)
-            result=spice.SpiceRunner().run(net,dict(source="V1",amplitude=.25,frequency=500,output="out"))
-            if target=="out":
-                self.assertAlmostEqual(result["vpp"],1,delta=.02)
+            x2, y2 = pos("Q2")
+            self.assertEqual(x, x2)
+            self.assertIn(f"{x:g},{y + 48:g} {x:g},{y2 - 48:g}", [e.get("points") for e in top])
+            xf, yf = pos("RF")
+            ex, ey = pos("E1")
+            self.assertIn(
+                f"{2 * xf - 275:g},{ey:g} {2 * xf - 275:g},{yf:g}", [e.get("points") for e in top]
+            )
+            self.assertEqual(2 * xf - 275, pos("RL")[0] if target == "out" else x - 90)
+            result = spice.SpiceRunner().run(
+                net, dict(source="V1", amplitude=0.25, frequency=500, output="out")
+            )
+            if target == "out":
+                self.assertAlmostEqual(result["vpp"], 1, delta=0.02)
             else:
-                self.assertLess(result["vpp"],.05)
+                self.assertLess(result["vpp"], 0.05)
 
     def test_cascaded_stages_follow_connectivity(self):
         from .schematics_general import Canvas
         from .stage_layout import cascade
 
-        for length in range(2,7):
-            net=["VS s 0 0","VP p 0 12","CIN s b0 10u"]
+        for length in range(2, 7):
+            net = ["VS s 0 0", "VP p 0 12", "CIN s b0 10u"]
             for i in range(length):
-                net.extend([f"Q{i} b{i+1} b{i} e{i} QNPN",f"RA{i} p b{i+1} 1k",f"RB{i} e{i} 0 100"])
-            for ordered in (net,net[::-1]):
-                rows=spice.parse("\n".join(ordered))
-                drawing=cascade(rows,Canvas())
-                elements=_extract_elements(drawing)
-                self.assertEqual({name:nodes for name,nodes,_ in elements},{n:" ".join(p) for n,p,_ in rows})
-                xs={name:pos[0] for name,_,pos in elements}
-                self.assertTrue(all(xs[f"Q{i}"]<xs[f"Q{i+1}"] for i in range(length-1)))
+                net.extend(
+                    [f"Q{i} b{i + 1} b{i} e{i} QNPN", f"RA{i} p b{i + 1} 1k", f"RB{i} e{i} 0 100"]
+                )
+            for ordered in (net, net[::-1]):
+                rows = spice.parse("\n".join(ordered))
+                drawing = cascade(rows, Canvas())
+                elements = _extract_elements(drawing)
+                self.assertEqual(
+                    {name: nodes for name, nodes, _ in elements},
+                    {n: " ".join(p) for n, p, _ in rows},
+                )
+                xs = {name: pos[0] for name, _, pos in elements}
+                self.assertTrue(all(xs[f"Q{i}"] < xs[f"Q{i + 1}"] for i in range(length - 1)))
 
     def test_pullup_uses_a_vertical_branch(self):
-        net="V1 src 0 0\nVS rail 0 12\nR9 y rail 5k\nR1 ref rail 2k\nR2 ref 0 1k\nE2 y 0 src ref 100k"
-        root=ET.fromstring(schematic.svg(net))
-        pull=next(e for e in root.iter() if e.get("data-element")=="R9")
+        net = "V1 src 0 0\nVS rail 0 12\nR9 y rail 5k\nR1 ref rail 2k\nR2 ref 0 1k\nE2 y 0 src ref 100k"
+        root = ET.fromstring(schematic.svg(net))
+        pull = next(e for e in root.iter() if e.get("data-element") == "R9")
         self.assertIn("rotate(-90)", pull.get("transform"))
-        self.assertNotIn("Auxiliary",ET.tostring(root,encoding="unicode"))
+        self.assertNotIn("Auxiliary", ET.tostring(root, encoding="unicode"))
+
+    def test_visual_repair_retains_unknowns_and_compares_original(self):
+        import io
+        from unittest.mock import patch
+
+        from pypdf import PdfWriter
+
+        from lab.handout_reader import needs_visual_repair, repair_failed
+
+        f = io.BytesIO()
+        w = PdfWriter()
+        w.add_blank_page(width=200, height=200)
+        w.write(f)
+        draft = handout.review(
+            {
+                "title": "Follower",
+                "page": 1,
+                "netlist": ["V1 sig 0 0", "E1 out 0 sig orphan 100k", "RL out 0 ?"],
+                "config": dict(source="V1", output="out", frequency=500, amplitude=1),
+            }
+        )
+        self.assertTrue(needs_visual_repair(draft))
+        for v in ("?", "1000"):
+            response = {
+                "fixes": [
+                    dict(index=0, netlist=["V1 sig 0 0", "E1 out 0 sig out 100k", "RL out 0 " + v])
+                ]
+            }
+            with patch("lab.assistant.cloud", return_value=response):
+                result = repair_failed(f.getvalue(), [""], [draft])[0]
+            self.assertIn("RL", result["missing"])
+            if v == "?":
+                self.assertIn("orphan", result["original_wiring"])
+                self.assertNotIn("orphan", result["netlist"])
+                self.assertFalse(needs_visual_repair(result))
+            else:
+                self.assertIs(result, draft)
+
+    def test_macro_names_do_not_replace_user_parts(self):
+        net = "V1 sig 0 0\nE1 out 0 sig out 100k\nROPE1 out 0 1k\nCOPE1 out 0 1n"
+        deck, *_ = spice.circuit(net, dict(source="V1", output="out"))
+        self.assertIn("ROPE1X ", deck)
+        self.assertIn("COPE1X ", deck)
+
+    def test_additional_feedback_and_bias_networks(self):
+        examples = [
+            "V1 s 0 0\nR1 s n 2k\nR2 n z 1k\nR3 p 0 1k\nE1 z 0 p n 100k",
+            "V1 s 0 0\nR1 s n 1k\nR2 n z 1meg\nC1 n z 10n\nE1 z 0 0 n 100k",
+            "V1 s 0 0\nC1 s n 2n\nR2 n z 3k\nE1 z 0 0 n 100k",
+            "V1 s 0 0\nV2 t 0 0\nRA s x 1k\nRB t x 2k\nRC x y 4k\nEA y 0 0 x 100k",
+            "V1 s 0 0\nE1 y 0 s y 100k",
+            "V1 s 0 0\nR1 z p 4k\nR2 p 0 1k\nE1 z 0 p s 100k",
+            "V1 p 0 10\nR1 z y 10k\nR2 y 0 1k\nR3 z x 1k\nC1 x 0 1u\nE1 z 0 y x 100k",
+            "V1 s 0 0\nV2 p 0 9\nRA p y 10k\nRB y 0 3k\nRPU p z 1k\nE1 z 0 s y 100k",
+            "V1 s 0 0\nVP p 0 8\nQA p s b QNPN\nQB p b z QNPN\nRL z 0 1k",
+            "V1 s 0 0\nVP p 0 9\nRA p n 100k\nRB n 0 10k\nC1 s x 10u\nRS x n 100\nQA p n z QNPN\nRL z 0 2k",
+            "V1 s 0 0\nR1 s x 10k\nR2 x z 20k\nE1 d 0 y x 100k\nQ1 z d 0 QNPN\nQ2 z d 0 QPNP\nRL z 0 3k",
+        ]
+        from lab.schematics_general import general_svg
+
+        for net in examples:
+            with self.subTest(net=net):
+                rows = spice.parse(net)
+                drawing = general_svg(rows)
+                elems = _extract_elements(drawing)
+                self.assertEqual(
+                    sorted((n, p) for n, p, _ in elems),
+                    sorted((n, " ".join(p)) for n, p, _ in rows),
+                )
+                root = ET.fromstring(drawing)
+                x, y, w, h = map(float, root.get("viewBox").split())
+                for label in root.iter("{http://www.w3.org/2000/svg}text"):
+                    self.assertTrue(x < float(label.get("x")) < x + w)
+                    self.assertTrue(y < float(label.get("y")) < y + h)

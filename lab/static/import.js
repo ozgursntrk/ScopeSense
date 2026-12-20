@@ -64,6 +64,49 @@ async function inspectPage(n){
  const data=await api('studio/preview',formData(importSource,{page:n}));
  if(current===imported&&$('batchCount'))expandSource(data.preview)
 }
+async function compareWiring(i){
+ const item=imported.circuits[i],source=importSource;
+ if(!source||!item.svg)return;
+ const box=document.createElement('dialog');
+ box.className='wire-compare';
+ box.setAttribute('aria-label','Compare wiring with source');
+ box.innerHTML=`<div class="spread"><strong>${esc(item.title)} · p. ${Number(item.page)}</strong>
+  <button class="alt small" type="button" data-close>Close</button></div>
+  <div class="pair gap"><div><div class="spread"><b>Handout</b><button type="button" class="text" data-zoom>Zoom in</button></div>
+  <div class="wire-page"><p>Rendering locally…</p></div></div>
+  <div><b>Extracted wiring</b><div class="schematic">${item.svg}</div>
+  ${item.wiring_issues?.length?`<div class="note warn">${item.wiring_issues.map(esc).join('<br>')}</div>`:''}
+  <p class="wire-pin" aria-live="polite">Select a symbol to check its connections.</p>
+  <small>Check feedback endpoints, ground, supply polarity and the selected output. A successful simulation does not verify wiring.</small>
+  ${item.saved?'':'<button class="text" data-edit type="button">Edit wiring</button>'}</div></div>`;
+ box.querySelector('[data-close]').onclick=()=>box.close();
+ const edit=box.querySelector('[data-edit]');
+ if(edit)edit.onclick=()=>{
+  box.close();
+  const field=$('wiring'+i);
+  if(field){field.closest('details').open=true;field.focus()}
+ };
+ box.querySelectorAll('[data-element][data-nodes]').forEach(el=>{
+  const name=el.dataset.element,pins=el.dataset.nodes.split(' ');
+  const labels=({Q:['Collector','Base','Emitter'],M:['Drain','Gate','Source','Body'],E:['Output','Reference','+','−'],D:['Anode','Cathode']})[name[0]]||[];
+  const description=name+' · '+pins.map((n,j)=>(labels[j]?labels[j]+' ':'')+(n==='0'?'GND':n)).join(' · ');
+  el.setAttribute('tabindex','0');el.setAttribute('role','button');el.setAttribute('aria-label',description);
+  el.onclick=()=>{
+   box.querySelector('.wire-pin').textContent=description;
+   box.querySelectorAll('[data-element]').forEach(g=>g.classList.toggle('wire-selected',g===el))
+  };
+  el.onkeydown=event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();el.onclick()}}
+ });
+ document.body.append(box);box.onclose=()=>box.remove();box.showModal();
+ const page=box.querySelector('.wire-page'),zoom=box.querySelector('[data-zoom]');
+ zoom.onclick=()=>{zoom.textContent=page.classList.toggle('zoomed')?'Fit page':'Zoom in'};
+ try{
+  const data=await api('studio/preview',formData(source,{page:item.page}));
+  if(!box.open)return;
+  const img=new Image();img.src='data:image/png;base64,'+data.preview;img.alt='Handout page '+item.page;
+  page.replaceChildren(img)
+ }catch(e){page.textContent=e.message}
+}
 function pageButton(page){
  return importSource&&Number.isInteger(page)&&page>0&&page<=Math.max(imported.pages.length,1)
   ?'<button type="button" class="text small" onclick="inspectPage('+page+')">View p. '+page+'</button>'
@@ -92,7 +135,7 @@ function reviewCard(d,i){
  </div></div>
  <small>${esc(d.figure)}${d.page?' · '+pageButton(d.page):''} · ${d.readings.length} readings · ${d.questions.length} graded · ${opts.discussion?.length||0} discussion</small>
  ${d.ok?tiles(d.simulation,['dc','vpp','gain','phase'])+eeSummaryHtml(d.simulation):''}
- <div class="cols"><div class="schematic">${d.svg?`${d.svg}<button type="button" class="text" onclick="enlargeCircuit(imported.circuits[${i}].svg)">Enlarge diagram</button><small>${d.ok?"Verify wiring against the handout.":"Wiring preview only. ? marks an unknown value."}</small>`:'<p>Verify missing values and connections before simulating. Incomplete sections can still be saved inside the lab draft for later editing.</p>'}</div>
+ <div class="cols"><div class="schematic">${d.svg?`${d.svg}<button type="button" class="text" onclick="enlargeCircuit(imported.circuits[${i}].svg)">Enlarge diagram</button>${importSource&&Number.isInteger(d.page)&&d.page>0?`<button type="button" class="text" onclick="compareWiring(${i})">Compare with PDF</button>`:''}<small>${d.ok?"Verify wiring against the handout.":"Wiring preview only. ? marks an unknown value."}</small>`:'<p>Verify missing values and connections before simulating. Incomplete sections can still be saved inside the lab draft for later editing.</p>'}</div>
  <div><pre>${esc(d.netlist)}</pre>
  ${missing.length?`<div class="pair">${missing.map((name,j)=>missingControl(d,i,name,j)).join('')}</div>
  <div class="row"><button class="small" onclick="resolveCard(${i})">Apply & simulate locally</button>${hasSharedMissing(i)?`<button type="button" class="alt small" onclick="resolveCard(${i},false,true)">Apply to all matching sections</button>`:''}</div>`:''}</div></div>
@@ -101,6 +144,7 @@ function reviewCard(d,i){
  <div class="pair">${field('Drive source','drive'+i,opts.source??'V1')}${field('Output node','output'+i,opts.output??'out')}
  ${field('Drive frequency (Hz)','freq'+i,opts.frequency??1000)}${field('Peak amplitude (V)','peak'+i,opts.amplitude??1)}</div>
  <button class="small" onclick="resolveCard(${i},true)">Recheck locally</button></details>`:''}
+ ${d.original_wiring?`<details><summary>Compare original wiring before AI repair</summary><pre>${esc(d.original_wiring)}</pre></details>`:''}
  ${variants?`<div class="table"><table><tr><th>Setting</th><th>DC (V)</th><th>Vpp</th><th>Gain (dB)</th></tr>${variants}</table></div>`:''}
  ${opts.discussion?.length?'<details><summary>Discussion questions</summary>'+list(opts.discussion)+'</details>':''}
  ${warnings.length?'<div class="note warn">'+list(warnings)+'</div>':''}
@@ -110,6 +154,10 @@ function reorderImport(i,delta){
  const next=i+delta;
  if(next<0||next>=imported.circuits.length)return;
  const listArr=imported.circuits;
+ for(const step of imported.steps||[]){
+  if(step.circuit===i+1)step.circuit=next+1;
+  else if(step.circuit===next+1)step.circuit=i+1
+ }
  [listArr[i],listArr[next]]=[listArr[next],listArr[i]];
  showImport();
 }

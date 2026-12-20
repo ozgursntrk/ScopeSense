@@ -201,7 +201,8 @@ def review(item):
         checks = []
     if checks:
         result["check"] = True
-        result["warnings"].extend(checks)
+        result["wiring_issues"] = checks
+        result["warnings"] = checks + result["warnings"]
     if not result["ok"]:
         return result
     cfg = result["config"]

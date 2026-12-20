@@ -58,7 +58,7 @@ def _refresh_cached_drawings(data):
                 issues = wiring_warnings(item["netlist"])
                 item = {**item, "svg": svg(item["netlist"])}
                 if issues:
-                    item.update(check=True, warnings=list(dict.fromkeys(warnings + issues)))
+                    item.update(check=True, wiring_issues=issues, warnings=list(dict.fromkeys(issues + warnings)))
             except ValueError:
                 pass
         elif not item.get("ok") and item.get("input"):

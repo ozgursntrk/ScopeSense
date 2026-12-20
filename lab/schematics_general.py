@@ -915,16 +915,20 @@ def _opamp_push_pull(rows):
     nc, nb, ne = npn[1]
     pc, pb, pe = pnp[1]
     # Complementary emitter-follower push-pull: shared bases driven by op_out and shared emitters at stage_out
-    if nc == pc or nb != op_out or pb != op_out or ne != pe or ne == "0":
+    # A shared collector may be an extraction error. Draw it literally.
+    joined = nc == pc and nc != "0" and ne == pe == "0"
+    if nb != op_out or pb != op_out or ne != pe:
         return None
-    stage_out = ne
+    if not joined and (nc == pc or ne == "0"):
+        return None
+    stage_out = nc if joined else ne
     others = [r for r in rows if r[0] not in (op_name, npn[0], pnp[0])]
 
-    pos_v = next((r for r in others if r[0].startswith("V") and nc in r[1] and "0" in r[1]), None)
-    neg_v = next((r for r in others if r[0].startswith("V") and pc in r[1] and "0" in r[1]), None)
+    pos_v = next((r for r in others if r[0].startswith("V") and nc != "0" and set(r[1]) == {nc,"0"}), None)
+    neg_v = next((r for r in others if r[0].startswith("V") and pc != "0" and set(r[1]) == {pc,"0"}), None)
     sig_vs = [r for r in others if r[0].startswith("V") and r not in (pos_v, neg_v)]
     passives = [r for r in others if not r[0].startswith("V")]
-    if len(sig_vs)>1 or any(pins[1]!="0" for _,pins,_ in sig_vs):
+    if (joined and (pos_v or neg_v)) or len(sig_vs)>1 or any(pins[1]!="0" for _,pins,_ in sig_vs):
         return None
 
     cv = Canvas(1020, 560)
@@ -934,27 +938,25 @@ def _opamp_push_pull(rows):
     out_x = 845
     min_y, pls_y = oy - 26, oy + 26
 
-    # Supply rails
-    cv.wire((580, top_y), (qx, top_y), color=RAIL)
-    cv.text(585, top_y - 10, f"+{nc}" + (f" ({pos_v[2]} V)" if pos_v else ""), "start", RAIL, 12, "bold")
-    cv.wire((580, bot_y), (qx, bot_y), color=RAIL)
-    cv.text(585, bot_y + 18, f"-{pc}" + (f" ({neg_v[2]} V)" if neg_v else ""), "start", RAIL, 12, "bold")
-    if pos_v:
-        cv.put(f'<g data-element="{escape(pos_v[0])}" data-nodes="{escape(" ".join(pos_v[1]))}">')
-        cv.dot(580, top_y, color=RAIL)
-        cv.put("</g>")
-    if neg_v:
-        cv.put(f'<g data-element="{escape(neg_v[0])}" data-nodes="{escape(" ".join(neg_v[1]))}">')
-        cv.dot(580, bot_y, color=RAIL)
-        cv.put("</g>")
+    for node, y, supply in ((nc, top_y, pos_v), (pc, bot_y, neg_v)):
+        if joined or node == "0":
+            cv.wire((qx, y), (qx-52, y))
+            cv.ground(qx-52, y)
+            continue
+        cv.wire((580, y), (qx, y), color=RAIL)
+        label = node
+        if supply:
+            name, pins, value = supply
+            cv.put(f'<g data-element="{escape(name)}" data-nodes="{escape(" ".join(pins))}">')
+            cv.dot(580, y, color=RAIL)
+            cv.put("</g>")
+            label += f" ({value} V)" if pins[0] == node else f" (-({value}) V)"
+        cv.text(585, y-10 if y==top_y else y+22, label, "start", RAIL, 14, "bold")
 
-    # Op-Amp & complementary push-pull pair
     cv.opamp(op_name, op_nodes, op_val, ox, oy)
-    cv.bjt(npn[0], npn[1], npn[2], qx, 175)
-    # Mirror vertically so the lower device has its emitter at the common output.
-    cv.bjt(pnp[0], pnp[1], pnp[2], qx, 385, invert=True)
+    cv.bjt(*npn, qx, 175, invert=joined)
+    cv.bjt(*pnp, qx, 385, invert=not joined)
 
-    # Collectors to rails, emitters joined at stage_out, bases driven by op_out
     cv.wire((qx, top_y), (qx, 127), color=RAIL)
     cv.dot(qx, top_y, color=RAIL)
     cv.wire((qx, 433), (qx, bot_y), color=RAIL)
@@ -988,7 +990,7 @@ def _opamp_push_pull(rows):
     src_nodes = {}
     for idx, (sname, sp, sval) in enumerate(sig_vs):
         sx = 85 + idx * 70
-        sy = 301
+        sy = min_y if sp[0]==minus_n or any(set(p[1])=={sp[0],minus_n} for p in passives) else pls_y
         cv.two_pin(sname, sp, sval, sx, sy, sx, 430, ac_source=(sval == "0"))
         cv.ground(sx, 430)
         cv.node_label(sx, sy, sp[0])
@@ -998,7 +1000,7 @@ def _opamp_push_pull(rows):
     load_n = 0
     for pname, pp, pval in passives:
         s = set(pp)
-        if s == {minus_n, nc} and minus_n != "0" and nc != "0":
+        if not joined and s == {minus_n, nc} and minus_n != "0" and nc != "0":
             cv.wire((120,top_y),(580,top_y),color=RAIL)
             cv.wire((120,min_y),(275,min_y))
             # Put the bias resistor in the vertical leg; keep feedback separate.
@@ -1028,7 +1030,11 @@ def _opamp_push_pull(rows):
         elif s == {minus_n, "0"}:
             # Draw minus-to-ground horizontally to the left so it never crosses the + input wire below
             bias = any(set(p[1]) == {minus_n,nc} for p in passives) and nc != "0"
-            if bias:
+            if any(minus_n in row[1] and set(row[1]) & src_nodes.keys() for row in passives):
+                cv.wire((275,min_y),(275,148))
+                cv.two_pin(pname,pp,pval,148,148,275,148)
+                cv.ground(148,148)
+            elif bias:
                 cv.two_pin(pname, pp, pval, 120, min_y, 0, min_y)
                 cv.ground(0,min_y)
             else:
@@ -1053,9 +1059,10 @@ def _opamp_push_pull(rows):
             cv.node_label(150, 145, pp[0])
             cv.node_label(275, 145, pp[1])
 
-    if plus_n in src_nodes:
-        sx, sy = src_nodes[plus_n]
-        cv.wire((sx, sy), (sx, pls_y), (275, pls_y))
+    for node, y in ((plus_n,pls_y),(minus_n,min_y)):
+        if node in src_nodes:
+            sx, sy = src_nodes[node]
+            cv.wire((sx, sy), (sx, y), (275, y))
 
     return cv.render()
 

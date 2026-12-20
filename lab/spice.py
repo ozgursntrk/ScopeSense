@@ -283,8 +283,8 @@ def circuit(net, cfg, *, clamp_opamp=True):
         ):
             # Physical rail-clamped op-amp macro: linear high-gain stage -> 1.6 MHz
             # stabilizing pole -> smooth C-infinity tanh rail limiter. Keeps .op/.ac/.tran
-            # linear to <1 ppm inside negative feedback while preventing unphysical ±500 kV
-            # open-loop comparator swings and guaranteeing convergence across diode/Class-B deadzones.
+            # bounded on open-loop swings. This is a teaching approximation,
+            # not a device-specific model of recovery, slew rate or drive current.
             g = scalar(val)
             tag = name.lower()
             n_int = f"opint_{tag}"
@@ -293,10 +293,13 @@ def circuit(net, cfg, *, clamp_opamp=True):
             rname = "ROP" + name
             cname = "COP" + name
             bname = "BOP" + name
+            generated = []
             for cand in (ename, rname, cname, bname):
                 while cand in names:
                     cand += "X"
                 names.add(cand)
+                generated.append(cand)
+            ename, rname, cname, bname = generated
             lines.append(f"{ename} {n_int} 0 {nodes[2]} {nodes[3]} {g:.10g}")
             lines.append(f"{rname} {n_int} {n_flt} 1k")
             lines.append(f"{cname} {n_flt} 0 100p")

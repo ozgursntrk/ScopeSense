@@ -2,7 +2,20 @@
 
 *Last updated: 2026-12-20 · Maintainer handoff log for EE 471*
 
-## 1. Current State & Repository Metadata
+## Schematic review checkpoint on feat/pro-schematic-engine
+
+This checkpoint supersedes the earlier Phase 9 task list below. Base main was 37db6f2. The branch started this review at 1096b25. Check the current branch tip with git log -1.
+
+- d5eeb61 added unresolved previews and structural warnings. 036b76d added stage placement, drawing bounds and feedback geometry tests. The follow-up adds source comparison, pin inspection and stricter checks on AI repair proposals.
+- Local verification passed 142 Django tests, Ruff, Flutter analysis and 8 Flutter tests. JavaScript syntax checks passed for import.js and student.js. No new provider requests were made. These checks do not validate a fresh cloud extraction or certify Exam isolation.
+- Chrome rendered a local test board at 530 CSS px per drawing. The 54 entries include 16 locally replayed drafts, 28 previously extracted examples and 10 test cases. Cases overlap. One raw unit suffix was normalized for the board. Bounding-box checks found no text/text or text/external-polyline intersections with a 1 px inset. This does not test every pin, curve, symbol or intersection. The comparison dialog was exercised with a local preview fixture.
+- The cached 16-section handout produced 16 previews and 6 simulations. Section values marked ? remain unknown. The source comparison exposed a reversed comparator, a parallel divider and two output stages with grounded emitters and incorrect feedback. The new diagnostics flag suspicious structures. They do not silently replace wiring. Feedback and polarity still need instructor inspection.
+- Reference check for a complementary output pair driven at 500 Hz, 0.5 Vpp with a 2.2 kOhm load and equal 10 kOhm feedback resistors gave 0.010797 Vpp with feedback before the output stage and 0.999889 Vpp after it. The ideal drive made the trial input shunts of 2 and 5 kOhm equivalent. This is a manually entered signal-path comparison with generic devices. Supply bypass capacitors were omitted.
+- In review, choose Compare with PDF and click a symbol to inspect pins. This requires the original file in the tab. Recheck locally after editing. Cached results preserve their previous extraction and may contain old simulation values. A new provider import may use quota.
+- Remaining work includes new blind holdout comparisons against instructor-traced circuits, distinguishing similarly drawn feedback paths, open-collector model fidelity, and compact routing for ambiguous or branching layouts. The cascade layout targets unambiguous base-driven BJT chains, not arbitrary graphs. Do not treat the older completion claims as fresh measurements.
+- Local launch uses port 8471. Do not commit the local review HTML, handouts, caches, credentials or test fixtures containing original pages. Ask the owner before merging into main.
+
+## 1. Previous State & Repository Metadata
 
 - **Repository:** `https://github.com/ozgursntrk/ScopeSense`
 - **Base `main` commit:** `37db6f2` (Phases 1–8 merged and pushed to `origin/main`)
@@ -137,7 +150,7 @@ All checks executed on branch `feat/schematic-convergence-polish` using `%LOCALA
 
 ## 6. Technical Decisions & Handoff Notes (Next-Chat Quick Start)
 
-### Immediate Next Steps on `feat/pro-schematic-engine`
+### Earlier Phase 9 plan on `feat/pro-schematic-engine`
 1. **Completed & Verified in Checkpoint 1 (`lab/spice.py`, `lab/test_universal_pipeline.py`):**
    - Replaced raw unbounded `E` op-amp voltage sources (which produced absurd `±500,000 V` on open-loop Comparators and `-1331 V` on single-supply PPG) with a physically stabilized rail-clamped macro (`EOP -> ROP 1k / COP 100p -> BOP tanh` using `_opamp_rails()`), skipped on `EGAIN` when `EBUF` is present so catalog single-pole Bode plots stay exact to 0.000%.
    - Verified 34/34 tests pass (`lab.test_ee_circuits`, `lab.test_universal_pipeline`, `lab.tests`), including Precision Rectifier, Op-Amp Push-Pull (`0.9999 Vpp`), Comparator (`±15.0000 V` exact), and Single-Supply `+5 V` clipping.
