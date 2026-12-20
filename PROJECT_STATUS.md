@@ -20,7 +20,7 @@ All checks executed on branch `feat/schematic-convergence-polish` using `%LOCALA
 | Check | Command | Result |
 | --- | --- | --- |
 | Python lint | `python -m ruff check .` | **PASS** (0 issues) |
-| Django test suite | `python manage.py test --noinput` | **PASS** (131/131 tests) |
+| Django test suite | `python manage.py test --noinput` | **PASS** (133/133 tests, incl. 10-topology automated SVG overlap & wiring audit) |
 | Flutter static analysis | `flutter analyze` (in `mobile/`) | **PASS** (0 issues) |
 | Flutter unit/widget tests | `flutter test` (in `mobile/`) | **PASS** (8/8 tests) |
 | Live Browser E2E (Multi-Section + Exam + EE) | Isolated Waitress (`127.0.0.1:8473` & `8474`) | **PASS** (19/19 steps, 0 JS console errors) |
@@ -60,7 +60,9 @@ All checks executed on branch `feat/schematic-convergence-polish` using `%LOCALA
   - Expanded `_differential_pair()` to render 3-transistor active tail current sources (`Q3` + divider bias) and 4-transistor current mirrors (`Q3+Q4`) symmetrically beneath the differential pair (verified in real browser with 0 defects on 16-component active-tail diff pair).
   - Added dedicated connected `_opamp_push_pull()` topology renderer for Op-Amp + complementary NPN/PNP push-pull stages (internal or external feedback, zero wire crossings).
   - Upgraded `_opamp_circuit()` to place series output elements (`D1`/`D2`) inline inside feedback loops (Simple & Improved Precision Rectifiers), place auxiliary bias/LED networks in a non-overlapping wired bottom band (PPG), route minus-to-ground resistors horizontally without crossing the `+` input wire, render `0 V` standalone op-amp negative rails (`V_OP_NEG`) as `GND` pins, and draw crisp vector `-`/`+` glyphs inside op-amp triangles.
-  - Redesigned `general_svg()` fallback to KiCad-style local power ports + color-coded net flags + offset top-pin grounds (eliminating spider-web wires slicing through symbols).
+  - Expanded `_single_transistor_current_source()` (connected single-BJT/MOSFET open-collector current source with negative/positive supply rail) and `_opamp_circuit()` (zero-overlap parallel shunts on `-` input + full inline Sallen-Key / MFB active-filter midpoint feedback loops).
+  - Upgraded `general_svg()` fallback to a **true channel-and-gutter orthogonal router** (dedicated empty vertical gutters between columns + empty horizontal routing channels between rows) so EVERY shared signal net is physically wired with zero wires slicing through component bodies, verified mathematically across 10 diverse circuit families by `lab/test_schematic_geometry.py`.
+  - Fixed `clean_value()` to normalize symbolic unprinted passive values (`R1 out 2 R1`, `R2 3 0 R2`, `C1 2 0 C`) to `?` instead of raising `Invalid SPICE value`.
 - **SPICE floating-node diagnostics & nonlinear convergence (`lab/spice.py`):**
   - Added `_floating_nodes()` pre-check raising exact actionable node messages (`Floating node '2' (only on E1)`) instead of generic failures.
   - Added automatic `relaxed=True` SPICE stabilization retry (`gmin=1e-10`, `rshunt=1e12`, `reltol=3e-3`, `method=gear`, `gminsteps=20`, `srcsteps=20`) enabling Class-B push-pull-in-feedback circuits to converge to 0.01% accuracy (`0.9999 Vpp` vs `1.000 Vpp` expected) without exposing local temp file paths in errors.

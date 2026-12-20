@@ -14,10 +14,20 @@ def seq(x):
     return x if isinstance(x, list) else []
 
 
-def clean_value(value):
-    """Convert unambiguous unit suffixes without interpreting arbitrary expressions."""
+def clean_value(value, *, kind=None, name=None):
+    """Convert unambiguous unit suffixes without interpreting arbitrary expressions.
+
+    When an LLM prints a passive's own symbolic name (e.g. 'R1 out 2 R1', 'R2 3 0 R2', 'C1 2 0 C')
+    because no numerical value is printed in the handout, normalize it to '?' so the instructor
+    is prompted to fill it rather than seeing an Invalid SPICE value error.
+    """
     v = str(value).strip().replace("µ", "u").replace("μ", "u").replace("Ω", "Ω")
     if v.lower() in MISSING or not v or re.fullmatch(r"\{[^{}]+\}", v):
+        return "?"
+    if kind in ("R", "C", "L") and (
+        (name and v.upper() == str(name).upper())
+        or re.fullmatch(r"[RrCcLl](?:[A-Za-z_][A-Za-z0-9_]*|[0-9]{1,3}|_[A-Za-z0-9_]+)?", v)
+    ):
         return "?"
     m = re.fullmatch(
         r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*"
@@ -81,7 +91,7 @@ def normal_net(raw, notes=None):
             val = " ".join(parts[3:])
             if kind in "VI":
                 val = re.sub(r"^DC\s+", "", val, flags=re.I)
-            parts = parts[:3] + [clean_value(val)]
+            parts = parts[:3] + [clean_value(val, kind=kind, name=parts[0])]
         # Sanitize schematic node names (e.g. vin+ -> vin_p, vin- -> vin_m) across all component types
         n_pins = {"Q": 3, "M": 4, "E": 4}.get(kind, 2)
         if kind in "RCLVIDQME" and len(parts) >= 1 + n_pins:

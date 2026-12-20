@@ -181,6 +181,87 @@ class Canvas:
         )
 
 
+def _single_transistor_current_source(rows):
+    """Draw a connected single-BJT or single-MOSFET current source/sink (open collector/drain)."""
+    qs = [r for r in rows if r[0][0] in ("Q", "M")]
+    if len(qs) != 1 or any(r[0][0] not in "QMRV" for r in rows):
+        return None
+    qname, qpins, qmodel = qs[0]
+    is_mos = qname.startswith("M")
+    c, b, e = qpins[:3]
+    if len({c, b, e}) != 3 or "0" in (c, b):
+        return None
+    others = [r for r in rows if r[0] != qname]
+    # Collector/drain must be the open output port (no resistor/supply directly on c)
+    if any(c in r[1] for r in others):
+        return None
+    vs = [r for r in others if r[0].startswith("V") and "0" in r[1]]
+    if len(vs) != 1:
+        return None
+    supply = vs[0]
+    rail = supply[1][0] if supply[1][1] == "0" else supply[1][1]
+    rs = [r for r in others if r[0].startswith("R")]
+    if len(rs) + 1 != len(others):
+        return None
+
+    re_part = next((r for r in rs if {r[1][0], r[1][1]} == {e, rail} or {r[1][0], r[1][1]} == {e, "0"}), None)
+    if e != "0" and not re_part:
+        return None
+    rem_r = [r for r in rs if r is not re_part]
+    r_rail = next((r for r in rem_r if {r[1][0], r[1][1]} == {b, rail}), None)
+    r_gnd = next((r for r in rem_r if {r[1][0], r[1][1]} == {b, "0"}), None)
+    used_r = [r for r in (re_part, r_rail, r_gnd) if r is not None]
+    if len(used_r) != len(rs):
+        return None
+
+    cv = Canvas(760, 480)
+    qx, qy = 500, 235
+    div_x = 320
+    bot_y = 425
+
+    # Bottom supply rail bus + supply source on the left
+    cv.wire((120, bot_y), (qx, bot_y), color=RAIL)
+    cv.text(qx + 12, bot_y + 4, f"{rail} ({supply[2]} V)", "start", RAIL, 13, "bold")
+    cv.two_pin(supply[0], supply[1], supply[2], 120, bot_y, 120, 315, side=-1)
+    cv.wire((120, 315), (85, 315))
+    cv.ground(85, 315)
+
+    # Transistor + open collector/drain output port at top
+    if is_mos:
+        cv.mosfet(qname, qpins, qmodel, qx, qy)
+    else:
+        cv.bjt(qname, qpins, qmodel, qx, qy)
+    cv.wire((qx, qy - 48), (qx, 95))
+    cv.node_label(qx, 95, f"{c} (to load)", dx=10, dy=4)
+
+    # Emitter/source resistor to bottom rail
+    if re_part:
+        cv.node_label(qx, qy + 48, e, dx=10, dy=4)
+        cv.two_pin(re_part[0], re_part[1], re_part[2], qx, qy + 48, qx, bot_y, side=1)
+        if rail in re_part[1]:
+            cv.dot(qx, bot_y, color=RAIL)
+        else:
+            cv.ground(qx, bot_y)
+    else:
+        cv.ground(qx, qy + 48)
+
+    # Base/gate bias divider wired cleanly into transistor base/gate
+    bx = qx - 70
+    cv.node_label(bx, qy, b, dx=-8, dy=-12, anchor="end")
+    if r_rail or r_gnd:
+        cv.wire((div_x, qy), (bx, qy))
+        cv.dot(div_x, qy)
+    if r_rail:
+        cv.two_pin(r_rail[0], r_rail[1], r_rail[2], div_x, qy, div_x, bot_y, side=-1)
+        cv.dot(div_x, bot_y, color=RAIL)
+    if r_gnd:
+        cv.two_pin(r_gnd[0], r_gnd[1], r_gnd[2], div_x, 105, div_x, qy, side=-1)
+        cv.wire((div_x, 105), (div_x - 32, 105))
+        cv.ground(div_x - 32, 105)
+
+    return cv.render()
+
+
 def _single_transistor_extended(rows):
     """Draw connected single BJT (CE with CO/RL, CC/emitter follower, CB) or single MOSFET (CS/CD)."""
     qs = [r for r in rows if r[0][0] in ("Q", "M")]
@@ -420,21 +501,39 @@ def _opamp_circuit(rows):
                 node_map[n].append(idx)
 
     series_in_pairs = []
+    mid_branches = []  # (branch_idx, mid, dest) for Sallen-Key / MFB feedback or ground shunt at mid
     for idx, (_, pp, _) in enumerate(passives):
         if idx in drawn or idx == out_series_idx:
             continue
         a, b = pp
         sn = a if a in src_set else (b if b in src_set else None)
         mid = b if sn == a else a
-        if sn and mid not in ("0", minus_n, plus_n, out_n, eff_out) and len(node_map[mid]) == 2:
-            other_idx = next(j for j in node_map[mid] if j != idx)
-            if other_idx not in drawn and other_idx != out_series_idx:
-                opp = passives[other_idx][1]
+        if sn and mid not in ("0", minus_n, plus_n, out_n, eff_out) and 2 <= len(node_map[mid]) <= 4:
+            siblings = [j for j in node_map[mid] if j != idx and j not in drawn and j != out_series_idx]
+            to_input = next(
+                (j for j in siblings if (passives[j][1][0] if passives[j][1][1] == mid else passives[j][1][1]) in (minus_n, plus_n)),
+                None,
+            )
+            if to_input is not None:
+                opp = passives[to_input][1]
                 target = opp[0] if opp[1] == mid else opp[1]
-                if target in (minus_n, plus_n):
-                    series_in_pairs.append((idx, other_idx, sn, mid, target))
+                extra_s = [j for j in siblings if j != to_input]
+                valid_extra = []
+                ok_extra = True
+                for j in extra_s:
+                    dest = passives[j][1][0] if passives[j][1][1] == mid else passives[j][1][1]
+                    if dest in (eff_out, out_n, "0"):
+                        valid_extra.append((j, mid, dest))
+                    else:
+                        ok_extra = False
+                        break
+                if ok_extra:
+                    series_in_pairs.append((idx, to_input, sn, mid, target))
                     drawn.add(idx)
-                    drawn.add(other_idx)
+                    drawn.add(to_input)
+                    for item_b in valid_extra:
+                        mid_branches.append(item_b)
+                        drawn.add(item_b[0])
 
     if out_series_idx is not None:
         drawn.add(out_series_idx)
@@ -547,6 +646,7 @@ def _opamp_circuit(rows):
         else:
             cv.two_pin(pname, pp, pval, x_right, y_right, x_left, y_left, side=side)
 
+    mid_coords = {}
     for idx, other_idx, sn, mid, target in series_in_pairs:
         pname, pp, pval = passives[idx]
         oname, opp, oval = passives[other_idx]
@@ -556,9 +656,47 @@ def _opamp_circuit(rows):
         cv.wire((sx, sy), (sx, ty))
         _oriented_two_pin(pname, pp, pval, sx, ty, sn, mx, ty)
         cv.node_label(mx, ty, mid)
+        mid_coords[mid] = (mx, ty)
         _oriented_two_pin(oname, opp, oval, mx, ty, mid, 360, ty)
 
+    mid_fb_level = 0
+    for b_idx, mid, dest in mid_branches:
+        bname, bpp, bval = passives[b_idx]
+        mx, ty = mid_coords[mid]
+        if dest == "0":
+            _oriented_two_pin(bname, bpp, bval, mx, ty, mid, mx, 425, side=-1)
+            cv.ground(mx, 425)
+        else:
+            fy = 78 - mid_fb_level * 44
+            mid_fb_level += 1
+            rx = eff_out_x if dest == eff_out else out_x + 25
+            cv.wire((mx, ty), (mx, fy))
+            cv.wire((rx, out_y), (rx, fy))
+            _oriented_two_pin(bname, bpp, bval, mx, fy, mid, rx, fy)
+
     min_branch = 0
+    min_shunt = 0
+    has_minus_src = any(
+        idx not in handled_roles
+        and idx not in aux_indices
+        and minus_n in passives[idx][1]
+        and (passives[idx][1][0] in src_nodes or passives[idx][1][1] in src_nodes)
+        for idx in range(len(passives))
+    )
+    min_shunt_count = sum(
+        1
+        for idx in range(len(passives))
+        if idx not in handled_roles
+        and idx not in aux_indices
+        and {passives[idx][1][0], passives[idx][1][1]} == {minus_n, "0"}
+        and {passives[idx][1][0], passives[idx][1][1]} != {eff_out, "0"}
+    )
+    # When shunts drop vertically from min_y (plus_n == "0"), end horizontal source resistors
+    # cleanly to the left of the shunt columns so resistors/diodes NEVER overlap each other.
+    min_src_end_x = max(195, 360 - min_shunt_count * 84) if (plus_n == "0" and min_shunt_count) else 345
+    if has_minus_src and min_src_end_x < 360:
+        cv.wire((min_src_end_x, min_y), (360, min_y))
+
     for idx, (pname, pp, pval) in enumerate(passives):
         if idx in handled_roles or idx in aux_indices:
             continue
@@ -586,13 +724,28 @@ def _opamp_circuit(rows):
             _oriented_two_pin(pname, pp, pval, lx, out_y, eff_out, lx, 425)
             cv.ground(lx, 425)
         elif s == {minus_n, "0"}:
-            # Draw minus-to-ground horizontally to the left so it never crosses the + input line below
-            _oriented_two_pin(pname, pp, pval, 215, min_y, "0", 360, min_y)
-            cv.ground(215, min_y)
+            if plus_n == "0":
+                # Area below min_y is clear because + input grounds near the triangle:
+                # place each parallel shunt element in its own vertical column (zero overlaps!).
+                sx_sh = 360 - min_shunt * 84
+                sh_side = 1 if min_shunt == 0 else -1
+                min_shunt += 1
+                cv.dot(sx_sh, min_y)
+                _oriented_two_pin(pname, pp, pval, sx_sh, min_y, minus_n, sx_sh, 425, side=sh_side)
+                cv.ground(sx_sh, 425)
+            elif not has_minus_src and min_shunt == 0:
+                min_shunt += 1
+                _oriented_two_pin(pname, pp, pval, 215, min_y, "0", 360, min_y)
+                cv.ground(215, min_y)
+            else:
+                # Additional shunts step cleanly upward above min_y with zero collisions
+                sy_sh = min_y - 52 - min_shunt * 48
+                min_shunt += 1
+                cv.wire((360, min_y), (360, sy_sh))
+                _oriented_two_pin(pname, pp, pval, 215, sy_sh, "0", 360, sy_sh)
+                cv.ground(215, sy_sh)
         elif s == {plus_n, "0"}:
-            px = 385 if any({p[1][0], p[1][1]} == {minus_n, "0"} for p in passives) else 360
-            if px != 360:
-                cv.wire((360, pls_y), (px, pls_y))
+            px = 360
             _oriented_two_pin(pname, pp, pval, px, pls_y, plus_n, px, 425, side=-1)
             cv.ground(px, 425)
         elif minus_n in s and (a in src_nodes or b in src_nodes):
@@ -601,8 +754,8 @@ def _opamp_circuit(rows):
             by = min_y - min_branch * 46
             min_branch += 1
             cv.wire((sx, sy), (sx, by))
-            _oriented_two_pin(pname, pp, pval, sx, by, sn, 345, by)
-            cv.wire((345, by), (345, min_y), (360, min_y))
+            _oriented_two_pin(pname, pp, pval, sx, by, sn, min_src_end_x, by)
+            cv.wire((min_src_end_x, by), (min_src_end_x, min_y), (360, min_y))
         elif plus_n in s and (a in src_nodes or b in src_nodes):
             sn = a if a in src_nodes else b
             sx, sy = src_nodes[sn]
@@ -1137,10 +1290,15 @@ def _differential_pair(rows):
 
 
 def general_svg(rows):
-    """Render any valid SPICE netlist cleanly with real electronic symbols, local power ports,
-    and KiCad-style color-coded net flags (zero wire collisions across arbitrary topologies)."""
+    """Render any valid SPICE netlist with real electronic symbols and true channel-routed wires.
+
+    Dedicated empty vertical gutters between columns and dedicated empty horizontal routing
+    channels between rows ensure EVERY shared signal net is physically wired WITHOUT ever
+    slicing through a component symbol.
+    """
     specialized = (
         _single_transistor_extended(rows)
+        or _single_transistor_current_source(rows)
         or _differential_pair(rows)
         or _opamp_push_pull(rows)
         or _opamp_circuit(rows)
@@ -1194,10 +1352,13 @@ def general_svg(rows):
     )
 
     cols = min(4, max(2, len(rows)))
-    col_w, row_h = 225, 195
+    # Wide cell pitch reserves clear empty vertical gutters (x_gutter) between columns and
+    # clear empty horizontal routing channels (y_channel) between rows so wires NEVER cross symbols.
+    col_w, row_h = 265, 255
+    x0, y0 = 145, 130
     n_rows = (len(ordered) + cols - 1) // cols
-    width = max(560, 80 + cols * col_w)
-    height = max(320, 90 + n_rows * row_h)
+    width = max(620, x0 + (cols - 1) * col_w + 175)
+    height = max(360, y0 + (n_rows - 1) * row_h + 175)
     cv = Canvas(width, height)
 
     net_palette = ("#00796d", "#1d5b8c", "#9a4a1a", "#664085", "#2b6e3f", "#8c3b5b", "#3d5a80")
@@ -1205,12 +1366,14 @@ def general_svg(rows):
         {n for _, pins, _ in rows for n in pins if n != "0" and n not in pos_rails and n not in neg_rails}
     )
     net_color = {n: net_palette[i % len(net_palette)] for i, n in enumerate(signal_nets)}
+    # Store (px, py, col, row, exit_dir) for each pin on every signal net
+    net_pins = defaultdict(list)
 
-    def _port(node, px, py, *, align="start", dx=8, dy=0, prefix="", top_pin=False):
+    def _port(node, px, py, col, row, *, exit_dir="right", align="start", dx=8, dy=0, prefix="", top_pin=False):
         if node == "0":
             if top_pin:
-                cv.wire((px, py), (px + 26, py))
-                cv.ground(px + 26, py)
+                cv.wire((px, py), (px + 44, py))
+                cv.ground(px + 44, py)
             else:
                 cv.ground(px, py)
             return
@@ -1224,46 +1387,78 @@ def general_svg(rows):
             cv.wire((px - 10, py + 14), (px + 10, py + 14), color=RAIL, width=2.4)
             cv.text(px, py + 28, f"{node} ({neg_rails[node]})", "middle", RAIL, 11, "bold")
             return
-        col = net_color.get(node, TEAL)
-        cv.dot(px, py, color=col)
-        lbl = f"{prefix}{node}"
-        cv.text(px + dx, py + dy, lbl, align, col, 12, "bold")
+        col_hex = net_color.get(node, TEAL)
+        cv.dot(px, py, color=col_hex)
+        cv.text(px + dx, py + dy, f"{prefix}{node}", align, col_hex, 12, "bold")
+        net_pins[node].append((px, py, col, row, exit_dir))
 
     for slot, ridx in enumerate(ordered):
         name, pins, val = rows[ridx]
         col = slot % cols
         row = slot // cols
-        cx = 135 + col * col_w
-        cy = 125 + row * row_h
+        cx = x0 + col * col_w
+        cy = y0 + row * row_h
         k = name[0]
 
         if k == "Q":
-            cv.bjt(name, pins, val, cx + 18, cy)
+            cv.bjt(name, pins, val, cx + 12, cy)
             c, b, e = pins
-            _port(c, cx + 18, cy - 48, dx=8, dy=-6, prefix="C:", top_pin=True)
-            _port(b, cx - 52, cy, align="end", dx=-8, dy=-6, prefix="B:")
-            _port(e, cx + 18, cy + 48, dx=8, dy=14, prefix="E:")
+            _port(c, cx + 12, cy - 48, col, row, exit_dir="right", dx=8, dy=-6, prefix="C:", top_pin=True)
+            _port(b, cx - 58, cy, col, row, exit_dir="left", align="end", dx=-8, dy=-6, prefix="B:")
+            _port(e, cx + 12, cy + 48, col, row, exit_dir="right", dx=8, dy=14, prefix="E:")
         elif k == "M":
-            cv.mosfet(name, pins, val, cx + 18, cy)
+            cv.mosfet(name, pins, val, cx + 12, cy)
             d_n, g_n, s_n, b_n = pins
-            _port(d_n, cx + 18, cy - 48, dx=8, dy=-6, prefix="D:", top_pin=True)
-            _port(g_n, cx - 52, cy, align="end", dx=-8, dy=-6, prefix="G:")
-            _port(s_n, cx + 18, cy + 48, dx=8, dy=14, prefix="S:")
+            _port(d_n, cx + 12, cy - 48, col, row, exit_dir="right", dx=8, dy=-6, prefix="D:", top_pin=True)
+            _port(g_n, cx - 58, cy, col, row, exit_dir="left", align="end", dx=-8, dy=-6, prefix="G:")
+            _port(s_n, cx + 12, cy + 48, col, row, exit_dir="right", dx=8, dy=14, prefix="S:")
             if b_n != s_n:
-                cv.text(cx + 18, cy + 68, f"B:{b_n}", "middle", TEAL, 11)
+                cv.text(cx + 12, cy + 68, f"B:{b_n}", "middle", TEAL, 11)
         elif k == "E":
             cv.opamp(name, pins, val, cx, cy)
             out_n, ref_n, plus_n, minus_n = pins
-            _port(minus_n, cx - 65, cy - 26, align="end", dx=-8, dy=-4, prefix="-:")
-            _port(plus_n, cx - 65, cy + 26, align="end", dx=-8, dy=12, prefix="+:")
-            _port(out_n, cx + 65, cy, dx=8, dy=-4, prefix="out:")
+            _port(minus_n, cx - 65, cy - 26, col, row, exit_dir="left", align="end", dx=-8, dy=-6, prefix="-:")
+            _port(plus_n, cx - 65, cy + 26, col, row, exit_dir="left", align="end", dx=-8, dy=14, prefix="+:")
+            _port(out_n, cx + 65, cy, col, row, exit_dir="right", dx=8, dy=-6, prefix="out:")
             if ref_n != "0":
                 cv.text(cx, cy + 72, f"ref:{ref_n}", "middle", TEAL, 11)
         else:
             y1, y2 = cy - 42, cy + 42
             is_ac = k == "V" and val == "0"
             cv.two_pin(name, pins, val, cx, y1, cx, y2, ac_source=is_ac)
-            _port(pins[0], cx, y1, dx=8, dy=-6, top_pin=True)
-            _port(pins[1], cx, y2, dx=8, dy=14)
+            _port(pins[0], cx, y1, col, row, exit_dir="right", dx=8, dy=-6, top_pin=True)
+            _port(pins[1], cx, y2, col, row, exit_dir="right", dx=8, dy=14)
+
+    # Channel-and-gutter orthogonal router: every vertical wire runs strictly inside empty
+    # inter-column gutters (cx + 108..148) and every horizontal trunk runs strictly inside
+    # empty inter-row channels (cy + 88..150), guaranteeing ZERO wires slice through symbols.
+    gutter_use = defaultdict(int)
+    channel_use = defaultdict(int)
+    for net_name in signal_nets:
+        pts = net_pins.get(net_name, [])
+        if len(pts) < 2:
+            continue
+        col_hex = net_color[net_name]
+        # Pick the empty horizontal channel directly below the lowest-index row touched by this net
+        base_row = min(p[3] for p in pts)
+        ch_slot = channel_use[base_row]
+        channel_use[base_row] += 1
+        lane_y = y0 + base_row * row_h + 90 + (ch_slot % 7) * 9
+
+        trunk_xs = []
+        for px, py, col, row, exit_dir in pts:
+            # Choose clear vertical gutter on the pin's exit side (never crossing component body!)
+            g_col = col if exit_dir == "right" else (col - 1)
+            g_slot = gutter_use[g_col]
+            gutter_use[g_col] += 1
+            if g_col < 0:
+                gx = 24 + (g_slot % 5) * 8
+            else:
+                gx = x0 + g_col * col_w + 105 + (g_slot % 6) * 8
+            cv.wire((px, py), (gx, py), (gx, lane_y), color=col_hex, width=1.6)
+            cv.dot(gx, lane_y, color=col_hex)
+            trunk_xs.append(gx)
+        if trunk_xs:
+            cv.wire((min(trunk_xs), lane_y), (max(trunk_xs), lane_y), color=col_hex, width=1.6)
 
     return cv.render()
