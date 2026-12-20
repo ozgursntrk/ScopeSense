@@ -11,7 +11,7 @@ Every rendered component carries `data-element` and `data-nodes` attributes matc
 SPICE netlist so tests can verify schematic-to-netlist consistency automatically.
 """
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from html import escape
 from math import atan2, degrees, hypot
 
@@ -29,11 +29,21 @@ class Canvas:
         self.width = width
         self.height = height
         self.parts = []
+        self.boxes = []
+        self.labels = []
+        self.local = False
 
     def put(self, s):
+        if s.startswith('<g ') and 'transform=' in s:
+            self.local = True
+        elif s == '</g>':
+            self.local = False
         self.parts.append(s)
 
     def wire(self, *points, color=INK, width=None):
+        if not self.local:
+            for (x, y), (u, v) in zip(points, points[1:]):
+                self.boxes.append((min(x,u)-2, min(y,v)-2, max(x,u)+2, max(y,v)+2))
         pts = " ".join(f"{x:g},{y:g}" for x, y in points)
         extra = ""
         if color != INK:
@@ -46,6 +56,10 @@ class Canvas:
         self.put(f'<circle cx="{x:g}" cy="{y:g}" r="3.8" fill="{color}" stroke="none"/>')
 
     def text(self, x, y, s, anchor="middle", color=INK, size=14, weight="normal"):
+        size = max(16, size + 3)
+        self.labels.append((x,y,str(s),anchor,color,size,weight))
+
+    def _label(self, x, y, s, anchor, color, size, weight):
         w = f' font-weight="{weight}"' if weight != "normal" else ""
         self.put(
             f'<text x="{x:g}" y="{y:g}" fill="{color}" stroke="none" text-anchor="{anchor}" '
@@ -66,6 +80,18 @@ class Canvas:
         """Draw a 2-terminal element (R, C, L, D, V, I) from nodes[0] at (x1,y1) to nodes[1] at (x2,y2)."""
         d = hypot(x2 - x1, y2 - y1) / 2
         u, v = (x1 + x2) / 2, (y1 + y2) / 2
+        horizontal = abs(x1 - x2) > abs(y1 - y2)
+        if abs(x1 - x2) < 1 or abs(y1 - y2) < 1:
+            self.boxes.append((min(x1, x2) - 2, min(y1, y2) - 2, max(x1, x2) + 2, max(y1, y2) + 2))
+            w, h = (24, 21) if horizontal else (21, 24)
+            self.boxes.append((u - w, v - h, u + w, v + h))
+        else:
+            # Diagonal element: approximate tilted body cleanly without blocking empty triangle corners
+            for t in (0.15, 0.5, 0.85):
+                px = x1 + t * (x2 - x1)
+                py = y1 + t * (y2 - y1)
+                r = 20 if t == 0.5 else 8
+                self.boxes.append((px - r, py - r, px + r, py + r))
         ang = degrees(atan2(y2 - y1, x2 - x1))
         k = name[0]
         lead = {"V": 20, "I": 20, "R": 24, "C": 5, "L": 24, "D": 12}.get(k, 20)
@@ -107,17 +133,29 @@ class Canvas:
         if abs(x1 - x2) < 1:
             anchor = "start" if side > 0 else "end"
             self.text(x1 + side * 25, v - 3, name, anchor, INK, 13, "bold")
-            self.text(x1 + side * 25, v + 13, disp_val, anchor, ACCENT, 12)
+            self.text(x1 + side * 25, v + 16, disp_val, anchor, ACCENT, 12)
+        elif abs(y1 - y2) < 1:
+            self.text(u, min(y1, y2) + (-18 if side > 0 else 30), f"{name}  {disp_val}", "middle", ACCENT, 13)
         else:
-            self.text(u, min(y1, y2) - 18 * side, f"{name}  {disp_val}", "middle", ACCENT, 13)
+            # Diagonal element (e.g., bridge rectifier diamond diode): offset outward along normal
+            dx_n = -(y2 - y1)
+            dy_n = x2 - x1
+            ln = hypot(dx_n, dy_n) or 1.0
+            # Point outward (up for side > 0, down for side < 0)
+            if (side > 0 and dy_n > 0) or (side < 0 and dy_n < 0):
+                dx_n, dy_n = -dx_n, -dy_n
+            off = 32
+            anchor = "end" if dx_n < -10 else ("start" if dx_n > 10 else "middle")
+            self.text(u + dx_n / ln * off, v + dy_n / ln * off + 5, f"{name}  {disp_val}", anchor, ACCENT, 13)
 
-    def bjt(self, name, nodes, model, x, y, *, mirror=False):
+    def bjt(self, name, nodes, model, x, y, *, mirror=False, invert=False):
         """Draw NPN/PNP BJT centered at (x, y). Pins: C=(x,y-48), B=(x-70*s,y), E=(x,y+48)."""
+        self.boxes.append((x-35 if mirror else x-70,y-48,x+70 if mirror else x+35,y+48))
         s = -1 if mirror else 1
         pnp = model == "QPNP"
         self.put(
             f'<g data-element="{escape(name)}" data-nodes="{escape(" ".join(nodes))}" '
-            f'transform="translate({x:g} {y:g}) scale({s} 1)">'
+            f'transform="translate({x:g} {y:g}) scale({s} {-1 if invert else 1})">'
         )
         self.put(f'<circle cx="-12" r="35" fill="{BG_SYM}" stroke="#9eb6bc" stroke-width="1.3"/>')
         self.wire((-70, 0), (-26, 0))
@@ -128,28 +166,34 @@ class Canvas:
         self.put(f'<path d="{arrow}" fill="{INK}"/>')
         self.put("</g>")
         anchor = "end" if mirror else "start"
-        self.text(x + 30 * s, y - 4, name, anchor, INK, 14, "bold")
-        self.text(x + 30 * s, y + 13, model, anchor, ACCENT, 12)
+        self.text(x + 42 * s, y - 4, name, anchor, INK, 14, "bold")
+        self.text(x + 42 * s, y + 16, model, anchor, ACCENT, 12)
 
-    def mosfet(self, name, nodes, model, x, y, *, mirror=False):
+    def mosfet(self, name, nodes, model, x, y, *, mirror=False, invert=False):
         """Draw NMOS/PMOS centered at (x, y). Pins: D=(x,y-48), G=(x-70*s,y), S=(x,y+48)."""
+        self.boxes.append((x-35 if mirror else x-70,y-48,x+70 if mirror else x+35,y+48))
         s = -1 if mirror else 1
         pmos = model == "MP"
         self.put(
             f'<g data-element="{escape(name)}" data-nodes="{escape(" ".join(nodes))}" '
-            f'transform="translate({x:g} {y:g}) scale({s} 1)">'
+            f'transform="translate({x:g} {y:g}) scale({s} {-1 if invert else 1})">'
         )
         self.put(f'<circle cx="-12" r="35" fill="{BG_SYM}" stroke="#9eb6bc" stroke-width="1.3"/>')
         self.wire((-70, 0), (-34, 0))
         self.wire((-34, -24), (-34, 24))
         self.wire((0, -48), (0, -18), (-25, -18), (-25, 18), (0, 18), (0, 48))
-        self.wire((-25, 0), (0, 0), (0, 18))
+        if nodes[3] == nodes[2]:
+            self.wire((-25, 0), (0, 0), (0, 18))
+        else:
+            self.wire((-25, 0), (32, 0))
         arrow = "M-10 0 L-21 -5 V5 Z" if pmos else "M-22 0 L-11 -5 V5 Z"
         self.put(f'<path d="{arrow}" fill="{INK}"/>')
         self.put("</g>")
         anchor = "end" if mirror else "start"
-        self.text(x + 30 * s, y - 4, name, anchor, INK, 14, "bold")
-        self.text(x + 30 * s, y + 13, model, anchor, ACCENT, 12)
+        self.text(x + 42 * s, y - 4, name, anchor, INK, 14, "bold")
+        if nodes[3] != nodes[2]:
+            self.node_label(x + 32*s, y, "B:"+nodes[3], dx=10*s, dy=-23, anchor=anchor)
+        self.text(x + 42 * s, y + 16, model, anchor, ACCENT, 12)
 
     def opamp(self, name, nodes, val, x, y):
         """Draw Op-Amp triangle centered at (x, y).
@@ -169,14 +213,36 @@ class Canvas:
         self.wire((-43, 26), (-33, 26), width=2.2)
         self.wire((-38, 21), (-38, 31), width=2.2)
         self.put("</g>")
-        self.text(x - 4, y - 2, name, "middle", TEAL, 13, "bold")
-        self.text(x - 4, y + 15, val, "middle", ACCENT, 11)
+        self.boxes.append((x-65,y-56,x+65,y+56))
+        self._label(x-10,y+5,name,"middle",TEAL,15,"bold")
+        self.text(x+40, y+49, f"A={val}", "start", ACCENT, 12)
 
     def render(self):
+        # Lay out labels after wires. Keep untransformed bounds in diagram coordinates.
+        boxes = self.boxes
+        for x,y,s,anchor,color,size,weight in self.labels:
+            width = sum(0.32 if ch in " .il1:" else 0.92 if ch in "MW@" else
+                        0.74 if ch.isupper() else 0.59 for ch in s) * size
+            x0 = x - {"start":0, "middle":width/2, "end":width}[anchor]
+            def place(dx, dy):
+                return (x0+dx-2,y+dy-size,x0+dx+width+2,y+dy+4)
+            shifts = [(0,0)] + [(dx*r,dy*r) for r in (5,10,16,23,33,46,64,85,110)
+                                for dx,dy in ((0,-1),(0,1),(1,0),(-1,0),(1,1),(-1,1),(1,-1),(-1,-1))]
+            for dx,dy in shifts:
+                left_edge,u,r,b = place(dx,dy)
+                if not any(left_edge < right and r > left and u < bottom and b > top
+                           for left,top,right,bottom in boxes):
+                    break
+            boxes.append(place(dx,dy))
+            self._label(x+dx,y+dy,s,anchor,color,size,weight)
+        left = min((b[0] for b in boxes),default=0)-20
+        top = min((b[1] for b in boxes),default=0)-20
+        w = max((b[2] for b in boxes),default=self.width)-left+20
+        h = max((b[3] for b in boxes),default=self.height)-top+20
         return (
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.width:g}" height="{self.height:g}" '
-            f'viewBox="0 0 {self.width:g} {self.height:g}">'
-            f'<g fill="none" stroke="{INK}" stroke-width="2.2" '
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:g}" height="{h:g}" '
+            f'viewBox="{left:g} {top:g} {w:g} {h:g}">'
+            f'<g fill="none" stroke="{INK}" stroke-width="2.5" '
             f'stroke-linejoin="round" stroke-linecap="round">{"".join(self.parts)}</g></svg>'
         )
 
@@ -386,7 +452,7 @@ def _single_transistor_extended(rows):
     # Input drive branch
     if drive:
         y_in = 248 if at == b else 296
-        x_drv = 75 if at == b else 845
+        x_drv = 75 if at == b else (935 if cout else 760)
         cv.two_pin(drive, pinmap[drive], vals[drive], x_drv, y_in, x_drv, 440, ac_source=True)
         cv.ground(x_drv, 440)
         cv.node_label(x_drv, y_in, src)
@@ -454,7 +520,10 @@ def _opamp_circuit(rows):
                 rv = scalar(r[2]) * (1 if sp[1] == "0" else -1)
             except ValueError:
                 rv = 0
-            if other and pin_counts[other] == 1:
+            if other and (pin_counts[other] == 1 or (
+                rv and other not in (minus_n,plus_n,out_n)
+                and any(out_n in p and other in p for _,p,_ in external)
+            )):
                 rail_sources.append((r, rv))
                 continue
             sources.append(r)
@@ -464,16 +533,17 @@ def _opamp_circuit(rows):
     # Detect a series output element between E's output pin and an outer feedback/load node
     # (e.g. improved precision rectifier D2: n_6 -> out with R2/D1 feedback, OR simple precision
     # rectifier D1: n_out -> out where out feeds directly back to minus_n with load R1 -> 0).
+    rails = {next(n for n in r[1] if n != "0"): v for r,v in rail_sources}
     out_series_idx = None
     eff_out = out_n
     direct_fb = any(
         {p[1][0], p[1][1]} == {out_n, minus_n} and not p[0].startswith("D") for p in passives
     )
-    if not direct_fb:
+    if not direct_fb and minus_n != out_n:
         for idx, (pname, pp, _) in enumerate(passives):
             if out_n in pp and "0" not in pp:
                 cand = pp[0] if pp[1] == out_n else pp[1]
-                if cand != plus_n and (
+                if cand not in rails and cand != plus_n and (
                     (cand == minus_n and any(j != idx and {passives[j][1][0], passives[j][1][1]} == {cand, "0"} for j in range(len(passives))))
                     or (
                         cand != minus_n
@@ -510,8 +580,9 @@ def _opamp_circuit(rows):
         mid = b if sn == a else a
         if sn and mid not in ("0", minus_n, plus_n, out_n, eff_out) and 2 <= len(node_map[mid]) <= 4:
             siblings = [j for j in node_map[mid] if j != idx and j not in drawn and j != out_series_idx]
+            active_inputs = tuple(n for n in (minus_n, plus_n) if n != "0")
             to_input = next(
-                (j for j in siblings if (passives[j][1][0] if passives[j][1][1] == mid else passives[j][1][1]) in (minus_n, plus_n)),
+                (j for j in siblings if (passives[j][1][0] if passives[j][1][1] == mid else passives[j][1][1]) in active_inputs),
                 None,
             )
             if to_input is not None:
@@ -538,6 +609,40 @@ def _opamp_circuit(rows):
     if out_series_idx is not None:
         drawn.add(out_series_idx)
 
+    # Detect 2-element series feedback chains (e.g. Wien bridge out --R1-- n1 --C1-- plus_n)
+    series_fb_pairs = []
+    for idx, (_, pp, _) in enumerate(passives):
+        if idx in drawn:
+            continue
+        a, b = pp
+        out_end = a if a in (eff_out, out_n) else (b if b in (eff_out, out_n) else None)
+        mid = b if out_end == a else a
+        if (
+            out_end
+            and mid not in ("0", minus_n, plus_n, out_n, eff_out)
+            and mid not in rails
+            and len(node_map[mid]) == 2
+        ):
+            sib = next((j for j in node_map[mid] if j != idx and j not in drawn), None)
+            if sib is not None:
+                sa, sb = passives[sib][1]
+                target = sb if sa == mid else sa
+                if target in (minus_n, plus_n) and target != "0":
+                    series_fb_pairs.append((idx, sib, out_end, mid, target))
+                    drawn.add(idx)
+                    drawn.add(sib)
+
+    rail_parts = []
+    for idx, (_, pins, _) in enumerate(passives):
+        if idx in drawn:
+            continue
+        for rail in rails:
+            if rail in pins:
+                node = pins[1] if pins[0] == rail else pins[0]
+                if node in (out_n,plus_n,minus_n) and node != "0":
+                    rail_parts.append((idx,rail,node))
+                    drawn.add(idx)
+                    break
     handled_roles = set(drawn)
     aux_indices = []
     for idx, (_, pp, _) in enumerate(passives):
@@ -562,7 +667,7 @@ def _opamp_circuit(rows):
     aux_rows = (len(aux_indices) + 2) // 3
     canvas_h = 520 + (aux_rows * 125 if aux_rows else 0)
     cv = Canvas(980, canvas_h)
-    ox, oy = 520, 275
+    ox, oy = 500, 275
     cv.opamp(op_name, op_nodes, op_val, ox, oy)
     min_x, min_y = ox - 65, oy - 26
     pls_x, pls_y = ox - 65, oy + 26
@@ -578,7 +683,7 @@ def _opamp_circuit(rows):
         else:
             neg_rail_n += 1
         ry = oy - 74 if is_pos else oy + 74
-        stem_y = oy - 34 if is_pos else oy + 34
+        stem_y = oy - 32 if is_pos else oy + 32
         cv.put(f'<g data-element="{escape(rname)}" data-nodes="{escape(" ".join(rpins))}">')
         cv.wire((ox + dx, stem_y), (ox + dx, ry), color=RAIL)
         cv.dot(ox + dx, ry, color=RAIL)
@@ -586,7 +691,7 @@ def _opamp_circuit(rows):
         cv.text(ox + dx + 10, ry + 4, lbl, "start", RAIL, 12, "bold")
         cv.put("</g>")
 
-    eff_out_x = 795 if out_series_idx is not None else 750
+    eff_out_x = 790 if out_series_idx is not None else 665
     if out_series_idx is not None:
         sname_o, spp_o, sval_o = passives[out_series_idx]
         cv.wire((out_x, out_y), (out_x + 35, out_y))
@@ -605,7 +710,8 @@ def _opamp_circuit(rows):
         cv.wire((min_x, min_y), (360, min_y))
         cv.node_label(360, min_y, minus_n, dx=-10, dy=-12, anchor="end")
     else:
-        cv.ground(min_x, min_y)
+        cv.wire((min_x,min_y),(min_x-30,min_y))
+        cv.ground(min_x-30,min_y)
     if plus_n != "0":
         cv.wire((pls_x, pls_y), (360, pls_y))
         cv.node_label(360, pls_y, plus_n, dx=-10, dy=18, anchor="end")
@@ -624,9 +730,22 @@ def _opamp_circuit(rows):
         anchor_pts[plus_n].append((360, pls_y))
     anchor_pts[eff_out].append((eff_out_x, out_y))
 
+    # Keep summing inputs in branch order even when source definitions are shuffled.
+    order = [n for _,pins,_ in passives if minus_n in pins for n in pins if n in src_set]
+    sources.sort(key=lambda r:order.index(r[1][0]) if r[1][0] in order else len(order))
     for idx, (sname, sp, sval) in enumerate(sources):
-        sx = 85 + idx * 82
-        sy = 215 + idx * 58
+        # Put the source terminal on its actual input row. Higher summing
+        # branches start further left so they do not pass through each other.
+        sn = sp[0]
+        targets = {n for _,pins,_ in passives if sn in pins for n in pins}
+        target = next((dest for _,_,src,_,dest in series_in_pairs if src == sn), None)
+        upper = sn == minus_n or (sn != plus_n and (minus_n in targets or target == minus_n))
+        sx = 135 - idx * 120
+        sy = min_y - idx * 88 if upper and sn != minus_n else min_y if upper else pls_y
+        if sn in (plus_n,minus_n) and idx:
+            sx = 105
+        if len(sources)>1 and sn == minus_n:
+            sx = 135 - 120 * len(sources)
         if sp[1] == "0":
             cv.two_pin(sname, sp, sval, sx, sy, sx, 425, ac_source=(sval == "0"))
             cv.ground(sx, 425)
@@ -646,6 +765,14 @@ def _opamp_circuit(rows):
         else:
             cv.two_pin(pname, pp, pval, x_right, y_right, x_left, y_left, side=side)
 
+    for idx,rail,node in rail_parts:
+        x,y = (eff_out_x,out_y) if node == out_n else (360,min_y if node==minus_n else pls_y)
+        rx = x + 78 if node == out_n else x - 85
+        ry = y - 116 if rails[rail]>0 else y+116
+        cv.wire((x,y),(rx,y))
+        _oriented_two_pin(*passives[idx],rx,y,node,rx,ry)
+        cv.wire((rx-10,ry),(rx+10,ry),color=RAIL)
+        cv.text(rx,ry-9 if ry<y else ry+20,f"{rail} ({rails[rail]:+g} V)",color=RAIL)
     mid_coords = {}
     for idx, other_idx, sn, mid, target in series_in_pairs:
         pname, pp, pval = passives[idx]
@@ -693,34 +820,39 @@ def _opamp_circuit(rows):
     )
     # When shunts drop vertically from min_y (plus_n == "0"), end horizontal source resistors
     # cleanly to the left of the shunt columns so resistors/diodes NEVER overlap each other.
-    min_src_end_x = max(195, 360 - min_shunt_count * 84) if (plus_n == "0" and min_shunt_count) else 345
+    min_src_end_x = max(195, 360 - min_shunt_count * 84) if (plus_n == "0" and min_shunt_count) else 360
     if has_minus_src and min_src_end_x < 360:
         cv.wire((min_src_end_x, min_y), (360, min_y))
 
+    plus_shunts = 0
     for idx, (pname, pp, pval) in enumerate(passives):
         if idx in handled_roles or idx in aux_indices:
             continue
         a, b = pp
         s = {a, b}
-        if s == {eff_out, minus_n} or s == {out_n, minus_n}:
-            fy = 140 - fb_level * 56
+        if minus_n != "0" and (s == {eff_out, minus_n} or s == {out_n, minus_n}):
+            fy = 140 - fb_level * 68
             fb_level += 1
             rx = eff_out_x if eff_out in s else out_x + 25
             cv.wire((360, min_y), (360, fy))
             cv.wire((rx, out_y), (rx, fy))
             _oriented_two_pin(pname, pp, pval, 360, fy, minus_n, rx, fy)
-        elif s == {eff_out, plus_n} or s == {out_n, plus_n}:
-            fy = 385 + pos_fb_level * 52
+        elif plus_n != "0" and (s == {eff_out, plus_n} or s == {out_n, plus_n}):
+            fy = 482 + pos_fb_level * 56
             pos_fb_level += 1
             rx = eff_out_x if eff_out in s else out_x + 25
-            cv.wire((360, pls_y), (360, fy))
+            cv.dot(398,pls_y)
+            cv.wire((398, pls_y), (398, fy))
             cv.wire((rx, out_y), (rx, fy))
-            _oriented_two_pin(pname, pp, pval, 360, fy, plus_n, rx, fy, side=-1)
+            _oriented_two_pin(pname, pp, pval, 398, fy, plus_n, rx, fy, side=-1)
         elif s == {eff_out, "0"}:
             lx = eff_out_x + out_load * 82
             out_load += 1
             if lx > eff_out_x:
                 cv.wire((eff_out_x, out_y), (lx, out_y))
+            if any(set(p[1]) == {eff_out,plus_n} for p in passives) and plus_n != "0":
+                lx += 115
+                cv.wire((eff_out_x,out_y),(lx,out_y))
             _oriented_two_pin(pname, pp, pval, lx, out_y, eff_out, lx, 425)
             cv.ground(lx, 425)
         elif s == {minus_n, "0"}:
@@ -735,8 +867,15 @@ def _opamp_circuit(rows):
                 cv.ground(sx_sh, 425)
             elif not has_minus_src and min_shunt == 0:
                 min_shunt += 1
-                _oriented_two_pin(pname, pp, pval, 215, min_y, "0", 360, min_y)
-                cv.ground(215, min_y)
+                has_min_rail = any(node == minus_n for _, _, node in rail_parts)
+                if has_min_rail:
+                    # Keep R2 clear of the vertical rail pull-up sitting at x=275
+                    cv.wire((245, min_y), (275, min_y))
+                    _oriented_two_pin(pname, pp, pval, 125, min_y, "0", 245, min_y)
+                    cv.ground(125, min_y)
+                else:
+                    _oriented_two_pin(pname, pp, pval, 215, min_y, "0", 360, min_y)
+                    cv.ground(215, min_y)
             else:
                 # Additional shunts step cleanly upward above min_y with zero collisions
                 sy_sh = min_y - 52 - min_shunt * 48
@@ -745,13 +884,17 @@ def _opamp_circuit(rows):
                 _oriented_two_pin(pname, pp, pval, 215, sy_sh, "0", 360, sy_sh)
                 cv.ground(215, sy_sh)
         elif s == {plus_n, "0"}:
-            px = 360
+            px = 360 - plus_shunts*110
+            plus_shunts += 1
+            if px != 360:
+                cv.wire((px,pls_y),(360,pls_y))
+                cv.dot(px,pls_y)
             _oriented_two_pin(pname, pp, pval, px, pls_y, plus_n, px, 425, side=-1)
             cv.ground(px, 425)
         elif minus_n in s and (a in src_nodes or b in src_nodes):
             sn = a if a in src_nodes else b
             sx, sy = src_nodes[sn]
-            by = min_y - min_branch * 46
+            by = min_y - min_branch * 88
             min_branch += 1
             cv.wire((sx, sy), (sx, by))
             _oriented_two_pin(pname, pp, pval, sx, by, sn, min_src_end_x, by)
@@ -761,6 +904,33 @@ def _opamp_circuit(rows):
             sx, sy = src_nodes[sn]
             cv.wire((sx, sy), (sx, pls_y))
             _oriented_two_pin(pname, pp, pval, sx, pls_y, sn, 360, pls_y)
+
+    # Render 2-element series feedback chains (e.g. Wien Bridge R1-C1 positive feedback) inline!
+    for idx_o, idx_i, out_end, mid, target in series_fb_pairs:
+        oname, opp, oval = passives[idx_o]
+        iname, ipp, ival = passives[idx_i]
+        rx = eff_out_x if out_end == eff_out else out_x + 25
+        if target == minus_n:
+            fy = 140 - fb_level * 68
+            fb_level += 1
+            lx = 360
+            cv.wire((lx, min_y), (lx, fy))
+            cv.wire((rx, out_y), (rx, fy))
+            mx = (lx + rx) / 2
+            _oriented_two_pin(iname, ipp, ival, lx, fy, minus_n, mx, fy)
+            cv.node_label(mx, fy, mid, dx=0, dy=-14, anchor="middle")
+            _oriented_two_pin(oname, opp, oval, mx, fy, mid, rx, fy)
+        else:
+            fy = 482 + pos_fb_level * 56
+            pos_fb_level += 1
+            lx = 398
+            cv.dot(lx, pls_y)
+            cv.wire((lx, pls_y), (lx, fy))
+            cv.wire((rx, out_y), (rx, fy))
+            mx = (lx + rx) / 2
+            _oriented_two_pin(iname, ipp, ival, lx, fy, plus_n, mx, fy, side=-1)
+            cv.node_label(mx, fy, mid, dx=0, dy=22, anchor="middle")
+            _oriented_two_pin(oname, opp, oval, mx, fy, mid, rx, fy, side=-1)
 
     # Render auxiliary components cleanly in a dedicated bottom band (never overlapping feedback!)
     # and connect shared nets with orthogonal wires.
@@ -827,15 +997,21 @@ def _opamp_push_pull(rows):
     nc, nb, ne = npn[1]
     pc, pb, pe = pnp[1]
     # Complementary emitter-follower push-pull: shared bases driven by op_out and shared emitters at stage_out
-    if nb != op_out or pb != op_out or ne != pe or ne == "0":
+    # A shared collector may be an extraction error. Draw it literally.
+    joined = nc == pc and nc != "0" and ne == pe == "0"
+    if nb != op_out or pb != op_out or ne != pe:
         return None
-    stage_out = ne
+    if not joined and (nc == pc or ne == "0"):
+        return None
+    stage_out = nc if joined else ne
     others = [r for r in rows if r[0] not in (op_name, npn[0], pnp[0])]
 
-    pos_v = next((r for r in others if r[0].startswith("V") and nc in r[1] and "0" in r[1]), None)
-    neg_v = next((r for r in others if r[0].startswith("V") and pc in r[1] and "0" in r[1]), None)
+    pos_v = next((r for r in others if r[0].startswith("V") and nc != "0" and set(r[1]) == {nc,"0"}), None)
+    neg_v = next((r for r in others if r[0].startswith("V") and pc != "0" and set(r[1]) == {pc,"0"}), None)
     sig_vs = [r for r in others if r[0].startswith("V") and r not in (pos_v, neg_v)]
     passives = [r for r in others if not r[0].startswith("V")]
+    if (joined and (pos_v or neg_v)) or len(sig_vs)>1 or any(pins[1]!="0" for _,pins,_ in sig_vs):
+        return None
 
     cv = Canvas(1020, 560)
     top_y, bot_y = 60, 500
@@ -844,31 +1020,31 @@ def _opamp_push_pull(rows):
     out_x = 845
     min_y, pls_y = oy - 26, oy + 26
 
-    # Supply rails
-    cv.wire((580, top_y), (qx, top_y), color=RAIL)
-    cv.text(585, top_y - 10, f"+{nc}" + (f" ({pos_v[2]} V)" if pos_v else ""), "start", RAIL, 12, "bold")
-    cv.wire((580, bot_y), (qx, bot_y), color=RAIL)
-    cv.text(585, bot_y + 18, f"-{pc}" + (f" ({neg_v[2]} V)" if neg_v else ""), "start", RAIL, 12, "bold")
-    if pos_v:
-        cv.put(f'<g data-element="{escape(pos_v[0])}" data-nodes="{escape(" ".join(pos_v[1]))}">')
-        cv.dot(580, top_y, color=RAIL)
-        cv.put("</g>")
-    if neg_v:
-        cv.put(f'<g data-element="{escape(neg_v[0])}" data-nodes="{escape(" ".join(neg_v[1]))}">')
-        cv.dot(580, bot_y, color=RAIL)
-        cv.put("</g>")
+    for node, y, supply in ((nc, top_y, pos_v), (pc, bot_y, neg_v)):
+        if joined or node == "0":
+            cv.wire((qx, y), (qx-52, y))
+            cv.ground(qx-52, y)
+            continue
+        cv.wire((580, y), (qx, y), color=RAIL)
+        label = node
+        if supply:
+            name, pins, value = supply
+            cv.put(f'<g data-element="{escape(name)}" data-nodes="{escape(" ".join(pins))}">')
+            cv.dot(580, y, color=RAIL)
+            cv.put("</g>")
+            label += f" ({value} V)" if pins[0] == node else f" (-({value}) V)"
+        cv.text(585, y-10 if y==top_y else y+22, label, "start", RAIL, 14, "bold")
 
-    # Op-Amp & complementary push-pull pair
     cv.opamp(op_name, op_nodes, op_val, ox, oy)
-    cv.bjt(npn[0], npn[1], npn[2], qx, 175)
-    cv.bjt(pnp[0], pnp[1], pnp[2], qx, 385)
+    cv.bjt(*npn, qx, 175, invert=joined)
+    cv.bjt(*pnp, qx, 385, invert=not joined)
 
-    # Collectors to rails, emitters joined at stage_out, bases driven by op_out
     cv.wire((qx, top_y), (qx, 127), color=RAIL)
     cv.dot(qx, top_y, color=RAIL)
     cv.wire((qx, 433), (qx, bot_y), color=RAIL)
     cv.dot(qx, bot_y, color=RAIL)
     cv.wire((qx, 223), (qx, 337))
+    cv.dot(qx,oy)
     cv.wire((qx, oy), (out_x, oy))
     cv.node_label(out_x, oy, stage_out)
 
@@ -896,7 +1072,7 @@ def _opamp_push_pull(rows):
     src_nodes = {}
     for idx, (sname, sp, sval) in enumerate(sig_vs):
         sx = 85 + idx * 70
-        sy = 301
+        sy = min_y if sp[0]==minus_n or any(set(p[1])=={sp[0],minus_n} for p in passives) else pls_y
         cv.two_pin(sname, sp, sval, sx, sy, sx, 430, ac_source=(sval == "0"))
         cv.ground(sx, 430)
         cv.node_label(sx, sy, sp[0])
@@ -906,7 +1082,15 @@ def _opamp_push_pull(rows):
     load_n = 0
     for pname, pp, pval in passives:
         s = set(pp)
-        if s == {stage_out, "0"}:
+        if not joined and s == {minus_n, nc} and minus_n != "0" and nc != "0":
+            cv.wire((120,top_y),(580,top_y),color=RAIL)
+            cv.wire((120,min_y),(275,min_y))
+            # Put the bias resistor in the vertical leg; keep feedback separate.
+            if pp[0] == nc:
+                cv.two_pin(pname,pp,pval,120,top_y,120,min_y)
+            else:
+                cv.two_pin(pname,pp,pval,120,min_y,120,top_y)
+        elif s == {stage_out, "0"}:
             lx = out_x + load_n * 75
             load_n += 1
             if lx > out_x:
@@ -914,21 +1098,30 @@ def _opamp_push_pull(rows):
             cv.two_pin(pname, pp, pval, lx, oy, lx, 430)
             cv.ground(lx, 430)
         elif s == {stage_out, minus_n}:
-            fy = 105 - fb_n * 42
+            fy = 22 - fb_n * 46
             fb_n += 1
             cv.wire((275, min_y), (275, fy))
             cv.wire((out_x, oy), (out_x, fy))
             cv.two_pin(pname, pp, pval, 275, fy, out_x, fy)
         elif s == {op_out, minus_n}:
-            fy = 145 - fb_n * 42
+            fy = 105 - fb_n * 46
             fb_n += 1
             cv.wire((275, min_y), (275, fy))
             cv.wire((bx - 20, oy), (bx - 20, fy))
             cv.two_pin(pname, pp, pval, 275, fy, bx - 20, fy)
         elif s == {minus_n, "0"}:
             # Draw minus-to-ground horizontally to the left so it never crosses the + input wire below
-            cv.two_pin(pname, pp, pval, 145, min_y, 275, min_y)
-            cv.ground(145, min_y)
+            bias = any(set(p[1]) == {minus_n,nc} for p in passives) and nc != "0"
+            if any(minus_n in row[1] and set(row[1]) & src_nodes.keys() for row in passives):
+                cv.wire((275,min_y),(275,148))
+                cv.two_pin(pname,pp,pval,148,148,275,148)
+                cv.ground(148,148)
+            elif bias:
+                cv.two_pin(pname, pp, pval, 120, min_y, 0, min_y)
+                cv.ground(0,min_y)
+            else:
+                cv.two_pin(pname, pp, pval, 145, min_y, 275, min_y)
+                cv.ground(145, min_y)
         elif s == {plus_n, "0"}:
             cv.two_pin(pname, pp, pval, 275, pls_y, 275, 430, side=-1)
             cv.ground(275, 430)
@@ -948,9 +1141,10 @@ def _opamp_push_pull(rows):
             cv.node_label(150, 145, pp[0])
             cv.node_label(275, 145, pp[1])
 
-    if plus_n in src_nodes and not any(plus_n in p[1] for p in passives):
-        sx, sy = src_nodes[plus_n]
-        cv.wire((sx, sy), (sx, pls_y), (275, pls_y))
+    for node, y in ((plus_n,pls_y),(minus_n,min_y)):
+        if node in src_nodes:
+            sx, sy = src_nodes[node]
+            cv.wire((sx, sy), (sx, y), (275, y))
 
     return cv.render()
 
@@ -1290,175 +1484,36 @@ def _differential_pair(rows):
 
 
 def general_svg(rows):
-    """Render any valid SPICE netlist with real electronic symbols and true channel-routed wires.
+    """Render any valid SPICE netlist with real electronic symbols and true signal-flow routing.
 
-    Dedicated empty vertical gutters between columns and dedicated empty horizontal routing
-    channels between rows ensure EVERY shared signal net is physically wired WITHOUT ever
-    slicing through a component symbol.
+    Tries exact graph-topology matchers (buffered active filters, current mirror banks,
+    single-stage BJT/MOSFET, multi-stage cascades, bridge rectifiers, Class-AB push-pull,
+    differential pairs, op-amp push-pull, single & multi-op-amp chains) before falling back
+    to the universal networkx layered signal-flow router.
     """
+    from .advanced_layouts import (
+        bridge_rectifier,
+        class_ab_push_pull,
+        layered_general_svg,
+        multi_opamp_layout,
+    )
+    from .feedback_layout import buffered_network, mirror_bank
+    from .stage_layout import cascade
+
     specialized = (
-        _single_transistor_extended(rows)
+        buffered_network(rows, Canvas())
+        or mirror_bank(rows, Canvas())
+        or bridge_rectifier(rows, Canvas())
+        or class_ab_push_pull(rows, Canvas())
+        or _single_transistor_extended(rows)
         or _single_transistor_current_source(rows)
+        or cascade(rows, Canvas())
         or _differential_pair(rows)
         or _opamp_push_pull(rows)
         or _opamp_circuit(rows)
+        or multi_opamp_layout(rows, Canvas())
     )
     if specialized:
         return specialized
 
-    pos_rails, neg_rails = {}, {}
-    rail_v_names = set()
-    for name, pins, val in rows:
-        if name.startswith("V") and "0" in pins:
-            node = pins[0] if pins[1] == "0" else pins[1]
-            try:
-                v = scalar(val) * (1 if pins[0] == node else -1)
-            except ValueError:
-                v = 0
-            if v > 0 and node.lower() not in ("in", "vin", "sig"):
-                pos_rails[node] = f"+{v:g} V"
-                rail_v_names.add(name)
-            elif v < 0:
-                neg_rails[node] = f"{v:g} V"
-                rail_v_names.add(name)
-
-    adj = defaultdict(list)
-    for idx, (name, pins, _) in enumerate(rows):
-        for n in pins:
-            if n != "0" and n not in pos_rails and n not in neg_rails:
-                adj[n].append(idx)
-
-    dist = {}
-    q = deque()
-    for idx, (name, pins, _) in enumerate(rows):
-        if name[0] in ("V", "I") and name not in rail_v_names:
-            dist[idx] = 0
-            q.append(idx)
-    if not q:
-        for idx, (name, _, _) in enumerate(rows):
-            if name[0] in ("V", "I"):
-                dist[idx] = 0
-                q.append(idx)
-    while q:
-        cur = q.popleft()
-        for n in rows[cur][1]:
-            for nxt in adj.get(n, ()):
-                if nxt not in dist:
-                    dist[nxt] = dist[cur] + 1
-                    q.append(nxt)
-    ordered = sorted(
-        range(len(rows)),
-        key=lambda i: (rows[i][0] in rail_v_names, dist.get(i, 99), rows[i][0][0] not in "VI", rows[i][0]),
-    )
-
-    cols = min(4, max(2, len(rows)))
-    # Wide cell pitch reserves clear empty vertical gutters (x_gutter) between columns and
-    # clear empty horizontal routing channels (y_channel) between rows so wires NEVER cross symbols.
-    col_w, row_h = 265, 255
-    x0, y0 = 145, 130
-    n_rows = (len(ordered) + cols - 1) // cols
-    width = max(620, x0 + (cols - 1) * col_w + 175)
-    height = max(360, y0 + (n_rows - 1) * row_h + 175)
-    cv = Canvas(width, height)
-
-    net_palette = ("#00796d", "#1d5b8c", "#9a4a1a", "#664085", "#2b6e3f", "#8c3b5b", "#3d5a80")
-    signal_nets = sorted(
-        {n for _, pins, _ in rows for n in pins if n != "0" and n not in pos_rails and n not in neg_rails}
-    )
-    net_color = {n: net_palette[i % len(net_palette)] for i, n in enumerate(signal_nets)}
-    # Store (px, py, col, row, exit_dir) for each pin on every signal net
-    net_pins = defaultdict(list)
-
-    def _port(node, px, py, col, row, *, exit_dir="right", align="start", dx=8, dy=0, prefix="", top_pin=False):
-        if node == "0":
-            if top_pin:
-                cv.wire((px, py), (px + 44, py))
-                cv.ground(px + 44, py)
-            else:
-                cv.ground(px, py)
-            return
-        if node in pos_rails:
-            cv.wire((px, py), (px, py - 14), color=RAIL)
-            cv.wire((px - 10, py - 14), (px + 10, py - 14), color=RAIL, width=2.4)
-            cv.text(px, py - 20, f"{node} ({pos_rails[node]})", "middle", RAIL, 11, "bold")
-            return
-        if node in neg_rails:
-            cv.wire((px, py), (px, py + 14), color=RAIL)
-            cv.wire((px - 10, py + 14), (px + 10, py + 14), color=RAIL, width=2.4)
-            cv.text(px, py + 28, f"{node} ({neg_rails[node]})", "middle", RAIL, 11, "bold")
-            return
-        col_hex = net_color.get(node, TEAL)
-        cv.dot(px, py, color=col_hex)
-        cv.text(px + dx, py + dy, f"{prefix}{node}", align, col_hex, 12, "bold")
-        net_pins[node].append((px, py, col, row, exit_dir))
-
-    for slot, ridx in enumerate(ordered):
-        name, pins, val = rows[ridx]
-        col = slot % cols
-        row = slot // cols
-        cx = x0 + col * col_w
-        cy = y0 + row * row_h
-        k = name[0]
-
-        if k == "Q":
-            cv.bjt(name, pins, val, cx + 12, cy)
-            c, b, e = pins
-            _port(c, cx + 12, cy - 48, col, row, exit_dir="right", dx=8, dy=-6, prefix="C:", top_pin=True)
-            _port(b, cx - 58, cy, col, row, exit_dir="left", align="end", dx=-8, dy=-6, prefix="B:")
-            _port(e, cx + 12, cy + 48, col, row, exit_dir="right", dx=8, dy=14, prefix="E:")
-        elif k == "M":
-            cv.mosfet(name, pins, val, cx + 12, cy)
-            d_n, g_n, s_n, b_n = pins
-            _port(d_n, cx + 12, cy - 48, col, row, exit_dir="right", dx=8, dy=-6, prefix="D:", top_pin=True)
-            _port(g_n, cx - 58, cy, col, row, exit_dir="left", align="end", dx=-8, dy=-6, prefix="G:")
-            _port(s_n, cx + 12, cy + 48, col, row, exit_dir="right", dx=8, dy=14, prefix="S:")
-            if b_n != s_n:
-                cv.text(cx + 12, cy + 68, f"B:{b_n}", "middle", TEAL, 11)
-        elif k == "E":
-            cv.opamp(name, pins, val, cx, cy)
-            out_n, ref_n, plus_n, minus_n = pins
-            _port(minus_n, cx - 65, cy - 26, col, row, exit_dir="left", align="end", dx=-8, dy=-6, prefix="-:")
-            _port(plus_n, cx - 65, cy + 26, col, row, exit_dir="left", align="end", dx=-8, dy=14, prefix="+:")
-            _port(out_n, cx + 65, cy, col, row, exit_dir="right", dx=8, dy=-6, prefix="out:")
-            if ref_n != "0":
-                cv.text(cx, cy + 72, f"ref:{ref_n}", "middle", TEAL, 11)
-        else:
-            y1, y2 = cy - 42, cy + 42
-            is_ac = k == "V" and val == "0"
-            cv.two_pin(name, pins, val, cx, y1, cx, y2, ac_source=is_ac)
-            _port(pins[0], cx, y1, col, row, exit_dir="right", dx=8, dy=-6, top_pin=True)
-            _port(pins[1], cx, y2, col, row, exit_dir="right", dx=8, dy=14)
-
-    # Channel-and-gutter orthogonal router: every vertical wire runs strictly inside empty
-    # inter-column gutters (cx + 108..148) and every horizontal trunk runs strictly inside
-    # empty inter-row channels (cy + 88..150), guaranteeing ZERO wires slice through symbols.
-    gutter_use = defaultdict(int)
-    channel_use = defaultdict(int)
-    for net_name in signal_nets:
-        pts = net_pins.get(net_name, [])
-        if len(pts) < 2:
-            continue
-        col_hex = net_color[net_name]
-        # Pick the empty horizontal channel directly below the lowest-index row touched by this net
-        base_row = min(p[3] for p in pts)
-        ch_slot = channel_use[base_row]
-        channel_use[base_row] += 1
-        lane_y = y0 + base_row * row_h + 90 + (ch_slot % 7) * 9
-
-        trunk_xs = []
-        for px, py, col, row, exit_dir in pts:
-            # Choose clear vertical gutter on the pin's exit side (never crossing component body!)
-            g_col = col if exit_dir == "right" else (col - 1)
-            g_slot = gutter_use[g_col]
-            gutter_use[g_col] += 1
-            if g_col < 0:
-                gx = 24 + (g_slot % 5) * 8
-            else:
-                gx = x0 + g_col * col_w + 105 + (g_slot % 6) * 8
-            cv.wire((px, py), (gx, py), (gx, lane_y), color=col_hex, width=1.6)
-            cv.dot(gx, lane_y, color=col_hex)
-            trunk_xs.append(gx)
-        if trunk_xs:
-            cv.wire((min(trunk_xs), lane_y), (max(trunk_xs), lane_y), color=col_hex, width=1.6)
-
-    return cv.render()
+    return layered_general_svg(rows, Canvas())

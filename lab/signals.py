@@ -31,8 +31,22 @@ def read_csv(raw):
     return x, np.interp(x, t - t[0], y)
 
 
+def _harmonic_basis(t, frequency, harmonics):
+    w = 2 * np.pi * frequency * t
+    columns = [np.ones(len(t))]
+    for k in range(1, harmonics + 1):
+        columns.extend([np.sin(k * w), np.cos(k * w)])
+    return np.column_stack(columns)
+
+
 def metrics(t, y):
+    t = np.asarray(t, dtype=float)
+    y = np.asarray(y, dtype=float)
+    if len(t) < 2 or len(y) != len(t):
+        raise ValueError("Provide matching time and voltage arrays with at least two samples.")
     dt = (t[-1] - t[0]) / (len(t) - 1)
+    if not np.isfinite(dt) or dt <= 0:
+        raise ValueError("Time samples must be finite and strictly increasing.")
     t = t - t[0]
     vpp = float(np.ptp(y))
     result = {
@@ -51,22 +65,36 @@ def metrics(t, y):
     if idx < 2 or idx > len(t) // 4:
         return result
     df = 1 / (len(t) * dt)
+    guess = idx * df
+    # Fit the frequency on a bounded subset so long CSV captures stay responsive.
+    # Large cycle counts can safely use the start of the capture; low cycle counts
+    # are decimated while preserving the full duration.
+    if len(t) > 4096:
+        cycles = guess * t[-1]
+        if cycles >= 12:
+            fit_t, fit_y = t[:4096], y[:4096]
+        else:
+            stride = math.ceil(len(t) / 4096)
+            fit_t, fit_y = t[::stride], y[::stride]
+    else:
+        fit_t, fit_y = t, y
+    fit_dt = (fit_t[-1] - fit_t[0]) / max(1, len(fit_t) - 1)
+    fit_harmonics = max(1, min(5, int(0.45 / max(fit_dt * guess, 1e-18))))
 
     def score(f):
-        w = 2 * np.pi * t * f
-        mat = np.column_stack([np.ones(len(t)), np.sin(w), np.cos(w)])
-        a = np.linalg.lstsq(mat, y, rcond=None)[0]
-        return np.mean((mat @ a - y) ** 2)
+        mat = _harmonic_basis(fit_t, f, fit_harmonics)
+        a = np.linalg.lstsq(mat, fit_y, rcond=None)[0]
+        return float(np.mean((mat @ a - fit_y) ** 2))
 
-    f = float(
-        minimize_scalar(score, bounds=((idx - 0.65) * df, (idx + 0.65) * df), method="bounded").x
-    )
-    w = 2 * np.pi * f * t
-    harmonics = min(10, int(0.49 / dt / f))
-    columns = [np.ones(len(t))]
-    for k in range(1, harmonics + 1):
-        columns.extend([np.sin(k * w), np.cos(k * w)])
-    mat = np.column_stack(columns)
+    lower = max(1e-12, (idx - 1.0) * df)
+    upper = (idx + 1.0) * df
+    if cycles < 12 if len(t) > 4096 else (guess * t[-1] < 12):
+        # Few cycles: widen the search so the Hann-leaked peak cannot trap the fit.
+        lower = max(1e-12, (idx - 2.0) * df)
+        upper = (idx + 2.0) * df
+    f = float(minimize_scalar(score, bounds=(lower, upper), method="bounded").x)
+    harmonics = max(1, min(10, int(0.49 / dt / f)))
+    mat = _harmonic_basis(t, f, harmonics)
     a = np.linalg.lstsq(mat, y, rcond=None)[0]
     result.update(
         frequency=f,
@@ -121,19 +149,23 @@ def diagnose(m, ref, y=None):
     if (m.get("noise") or 0) > 0.03 * amp:
         return "Excess noise"
     if (m.get("thd") or 0) > 6:
-        base = np.array(ref["wave"])[:, 1]
-        if y is not None and (
-            (
-                np.mean(np.isclose(y, np.max(y), atol=amp * 0.004)) > 0.13
-                and np.mean(np.isclose(base, np.max(base), atol=amp * 0.004)) < 0.13
-            )
-            or (
-                np.mean(np.isclose(y, np.min(y), atol=amp * 0.004)) > 0.13
-                and np.mean(np.isclose(base, np.min(base), atol=amp * 0.004)) < 0.13
-            )
-        ):
-            return "Clipping"
-        if (metrics(np.array(ref["wave"])[:, 0], base)["thd"] or 0) + 5 < m["thd"]:
+        wave = np.array(ref["wave"])
+        base = wave[:, 1]
+        if y is not None:
+            y = np.asarray(y, dtype=float)
+            noise = float(m.get("noise") or 0.0)
+            tol = max(amp * 0.012, 2.5 * noise)
+
+            def flat_fraction(values, high, atol):
+                edge = float(np.max(values) if high else np.min(values))
+                return float(np.mean(np.abs(values - edge) <= atol))
+
+            for high in (True, False):
+                ref_flat = flat_fraction(base, high, max(amp * 0.012, tol))
+                y_flat = flat_fraction(y, high, tol)
+                if y_flat > 0.13 and y_flat > ref_flat * 1.8 + 0.04:
+                    return "Clipping"
+        if (metrics(wave[:, 0], base)["thd"] or 0) + 5 < m["thd"]:
             return "Distortion"
     if m.get("vpp") is not None and abs(m["vpp"] - ref["vpp"]) > amp * 0.13:
         return "Amplitude mismatch"

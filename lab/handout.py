@@ -138,6 +138,25 @@ def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):
     }
 
 
+def _apply_graph_views(item, result):
+    graph = item.get("graph")
+    if not isinstance(graph, dict):
+        return result
+    result["graph"] = graph
+    if isinstance(result.get("input"), dict):
+        result["input"]["graph"] = graph
+    try:
+        from .graph_svg import graph_issues, graph_views
+
+        result["graph_issues"] = graph_issues(graph)
+        views = graph_views(graph)
+    except (ValueError, KeyError, TypeError, ZeroDivisionError):
+        return result
+    result["views"] = views
+    result["svg"] = views.get("reconstructed") or views.get("optimized") or result.get("svg")
+    return result
+
+
 def review(item):
     from .experiment_cases import prepare, probe_choices, run_variants, seq, unknowns
 
@@ -174,6 +193,7 @@ def review(item):
             "page",
             "variants",
             "steps",
+            "graph",
         )
         if k in item
     }
@@ -186,8 +206,25 @@ def review(item):
             "Not simulated. Enter missing values and verify the probes.",
             *item["uncertainties"],
         ]
+    from .experiment_cases import wiring_warnings
+
+    try:
+        checks = wiring_warnings(result["netlist"])
+        if not result["ok"]:
+            from .ladder import svg as ladder_svg
+            from .schematics_general import general_svg
+            from .spice import parse
+
+            rows = parse(result["netlist"], allow_missing=True)
+            result["svg"] = ladder_svg(rows) or general_svg(rows)
+    except ValueError:
+        checks = []
+    if checks:
+        result["check"] = True
+        result["wiring_issues"] = checks
+        result["warnings"] = checks + result["warnings"]
     if not result["ok"]:
-        return result
+        return _apply_graph_views(item, result)
     cfg = result["config"]
     from .experiment_cases import diagnostics
 
@@ -231,14 +268,14 @@ def review(item):
                         result["warnings"].append(
                             "Measurement form limited to 30 entries. Additional settings are retained."
                         )
-                        return result
+                        return _apply_graph_views(item, result)
                     result["readings"].append(
                         {**row, "setting": i, "label": f"{variant['label']} · {row['label']}"[:90]}
                     )
         except (ValueError, TypeError, KeyError) as ex:
             result["warnings"].append(f"Review extra settings: {ex}")
             result["check"] = True
-    return result
+    return _apply_graph_views(item, result)
 
 
 def text(value, limit):

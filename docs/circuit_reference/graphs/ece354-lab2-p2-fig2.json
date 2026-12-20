@@ -1,0 +1,216 @@
+{
+  "schema": "scopesense.circuit_graph/1",
+  "page": 2,
+  "figure": {
+    "id": "figure-2",
+    "bbox": null
+  },
+  "components": [
+    {
+      "id": "VDD",
+      "kind": "V",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "vdd"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "RB",
+      "kind": "R",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "vdd"
+        },
+        {
+          "name": "b",
+          "net": "vb1"
+        }
+      ]
+    },
+    {
+      "id": "M1",
+      "kind": "M",
+      "value": "MN",
+      "model": "MN",
+      "pins": [
+        {
+          "name": "d",
+          "net": "vb1"
+        },
+        {
+          "name": "g",
+          "net": "vb1"
+        },
+        {
+          "name": "s",
+          "net": "0"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "M2",
+      "kind": "M",
+      "value": "MN",
+      "model": "MN",
+      "pins": [
+        {
+          "name": "d",
+          "net": "tail"
+        },
+        {
+          "name": "g",
+          "net": "vb1"
+        },
+        {
+          "name": "s",
+          "net": "0"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "M3",
+      "kind": "M",
+      "value": "MN",
+      "model": "MN",
+      "pins": [
+        {
+          "name": "d",
+          "net": "out"
+        },
+        {
+          "name": "g",
+          "net": "vb2"
+        },
+        {
+          "name": "s",
+          "net": "tail"
+        },
+        {
+          "name": "b",
+          "net": "tail"
+        }
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "name": "0",
+      "pins": [
+        {
+          "component": "VDD",
+          "pin": "b"
+        },
+        {
+          "component": "M1",
+          "pin": "s"
+        },
+        {
+          "component": "M1",
+          "pin": "b"
+        },
+        {
+          "component": "M2",
+          "pin": "s"
+        },
+        {
+          "component": "M2",
+          "pin": "b"
+        }
+      ],
+      "ground": true
+    },
+    {
+      "name": "out",
+      "pins": [
+        {
+          "component": "M3",
+          "pin": "d"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "tail",
+      "pins": [
+        {
+          "component": "M2",
+          "pin": "d"
+        },
+        {
+          "component": "M3",
+          "pin": "s"
+        },
+        {
+          "component": "M3",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vb1",
+      "pins": [
+        {
+          "component": "RB",
+          "pin": "b"
+        },
+        {
+          "component": "M1",
+          "pin": "d"
+        },
+        {
+          "component": "M1",
+          "pin": "g"
+        },
+        {
+          "component": "M2",
+          "pin": "g"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vb2",
+      "pins": [
+        {
+          "component": "M3",
+          "pin": "g"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vdd",
+      "pins": [
+        {
+          "component": "VDD",
+          "pin": "a"
+        },
+        {
+          "component": "RB",
+          "pin": "a"
+        }
+      ],
+      "ground": false
+    }
+  ]
+}

@@ -1,14 +1,27 @@
 openapi: 3.0.3
 info:
   title: ScopeSense local lab API
-  version: 1.1.0
+  version: 1.2.0
+  description: |
+    Local ScopeSense API for single-experiment labs, multi-section lab assignments,
+    Practice/Exam assessment policies, unified PDF reports and graph-driven handout review.
+    Practice and Exam sessions are isolated per student. In Exam mode with
+    `results_released: false`, expected targets, tolerances, error percentages, pass/fail
+    verdicts, reference plots, hints and worked solutions are redacted on the server and in
+    generated PDF reports.
 servers:
   - url: http://127.0.0.1:8471/api
 security:
   - bearer: []
+tags:
+  - name: Auth
+  - name: Labs
+  - name: Assignments
+  - name: Studio
 paths:
   /login/:
     post:
+      tags: [Auth]
       security: []
       summary: Sign in to a student or instructor account
       requestBody:
@@ -16,63 +29,234 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [username, password]
-              properties:
-                username: {type: string}
-                password: {type: string, format: password}
+              $ref: '#/components/schemas/LoginRequest'
       responses:
         '200':
           description: Access token and role
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  token: {type: string}
-                  staff: {type: boolean}
-                  name: {type: string}
-        '401': {description: Invalid credentials}
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Login rate limit exceeded
   /validation/:
     get:
+      tags: [Labs]
       summary: Read aggregated photo counts and archived simulation comparisons
       responses:
-        '200': {description: Anonymous validation metrics}
+        '200':
+          description: Anonymous validation metrics
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
   /labs/:
     get:
+      tags: [Labs]
       summary: List published experiments, multi-section lab assignments, or the instructor's own items
+      description: |
+        Student responses include role-specific progress and hide mini reference waveforms
+        for unreleased Exam items. Instructor responses include class statistics.
       responses:
-        '200': {description: Summaries and role-specific progress}
+        '200':
+          description: Summaries and role-specific progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabsListResponse'
+  /labs/{id}/:
+    parameters:
+      - $ref: '#/components/parameters/LabId'
+    get:
+      tags: [Labs]
+      summary: Get configuration, simulation, questions and private progress
+      description: |
+        Staff see full simulation data and question answers. Students receive redacted
+        readings/simulation and redacted session state for unreleased Exam mode.
+      responses:
+        '200':
+          description: Experiment and session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExperimentDetail'
+        '404':
+          description: Unavailable experiment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /labs/{id}/{action}/:
+    parameters:
+      - $ref: '#/components/parameters/LabId'
+      - $ref: '#/components/parameters/ActionName'
+    post:
+      tags: [Labs]
+      summary: Perform one laboratory action
+      description: |
+        Supports Practice and Exam actions. In unreleased Exam mode:
+        `measure`, `bode`, `answer` and `hint` never return expected values, error or
+        correctness; exploration/export actions (`whatif`, `sweep`, `tolerances`, `ltspice`,
+        `asc`, `cir`, `drawing`, `uploadasc`, `rebuild`) return 403 unless allowed by policy;
+        `trace` and `transfer` are blocked unless `allow_photo_metrics` is true; `read` returns
+        capture-only data; `report` returns a PDF containing only the student's own measurements
+        and submission summary with `PENDING RELEASE` clearly marked. `submit` is idempotent.
+        Once `results_released` is true, students see full expected values and reference plots.
+      requestBody:
+        $ref: '#/components/requestBodies/Action'
+      responses:
+        '200':
+          description: Computed JSON or downloadable PDF, PNG, ASC, CIR or audio
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            text/plain:
+              schema:
+                type: string
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Check the input and units, attempt limit, submitted exam lock, or unknown action
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Student account required, role mismatch, or disabled Exam exploration/AI action
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Unavailable experiment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /assignments/:
     get:
+      tags: [Assignments]
       summary: List multi-section lab assignments for the signed-in role
       responses:
-        '200': {description: Assignment summaries}
+        '200':
+          description: Assignment summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AssignmentSummary'
   /assignments/create/:
     post:
+      tags: [Assignments]
       summary: Create a grouped multi-section lab draft in one atomic transaction (idempotent on import_key)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignmentCreateRequest'
       responses:
-        '200': {description: Created or existing assignment detail}
-        '403': {description: Instructor role required}
+        '200':
+          description: Created or existing assignment detail with duplicate flag
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/AssignmentDetail'
+                  - type: object
+                    properties:
+                      duplicate:
+                        type: boolean
+        '400':
+          description: Invalid assignment metadata or sections
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Instructor role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /assignments/{id}/:
     parameters:
       - $ref: '#/components/parameters/LabId'
+      - in: query
+        name: section
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+        description: Optional section id to make active for the student
     get:
+      tags: [Assignments]
       summary: Get multi-section lab assignment overview, ordered sections and active section detail
+      description: |
+        Students only see complete sections. Unreleased Exam assignments redact expected
+        values, tolerances, verdicts, reference simulation data and hints.
       responses:
-        '200': {description: Assignment and active section payload}
-        '404': {description: Unavailable assignment}
+        '200':
+          description: Assignment and active section payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentDetail'
+        '404':
+          description: Unavailable assignment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /assignments/{id}/section/{section_id}/:
     parameters:
       - $ref: '#/components/parameters/LabId'
-      - in: path
-        name: section_id
-        required: true
-        schema: {type: integer, minimum: 1}
+      - $ref: '#/components/parameters/SectionId'
     get:
+      tags: [Assignments]
       summary: Load a specific section on demand and persist active section for students
       responses:
-        '200': {description: Assignment with requested active section}
+        '200':
+          description: Assignment with requested active section
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentDetail'
+        '400':
+          description: Section not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Unavailable assignment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /assignments/{id}/{action}/:
     parameters:
       - $ref: '#/components/parameters/LabId'
@@ -81,62 +265,228 @@ paths:
         required: true
         schema:
           type: string
-          enum: [progress, report, update, section-save, section-approve, merge-sections, split, publish, archive, release]
+          enum:
+            - progress
+            - report
+            - update
+            - section-save
+            - section-approve
+            - merge-sections
+            - split
+            - publish
+            - archive
+            - release
     post:
+      tags: [Assignments]
       summary: Update student progress/discussion, generate unified multi-section PDF report, or manage sections as instructor
-      responses:
-        '200': {description: Updated assignment JSON or combined PDF report}
-        '400': {description: Invalid section operation or unapproved required section}
-        '403': {description: Role mismatch}
-  /labs/{id}/:
-    parameters:
-      - $ref: '#/components/parameters/LabId'
-    get:
-      summary: Get configuration, simulation, questions and private progress
-      responses:
-        '200': {description: Experiment and session}
-        '404': {description: Unavailable experiment}
-  /labs/{id}/{action}/:
-    parameters:
-      - $ref: '#/components/parameters/LabId'
-      - in: path
-        name: action
-        required: true
-        schema:
-          type: string
-          enum: [answer, hint, measure, csv, read, confirm, trace, transfer, diagram, tolerances, sweep, bode, whatif, drawing, rebuild, uploadasc, ltspice, asc, cir, ask, voice, speak, notes, feedback, report, submit]
-    post:
-      summary: Perform one laboratory action
+      description: |
+        Student actions: `progress` (save shared notes, active section, and idempotent submit)
+        and `report` (unified multi-section PDF; unreleased Exam reports contain only the
+        student's own measurements, notes, completion and submission summary with
+        `PENDING RELEASE`). Student calls to instructor actions return 403.
+        Instructor actions: `release` toggles `policy.results_released` for Exam assignments
+        without mutating student sessions; `update`, `section-save`, `section-approve`,
+        `merge-sections`, `split`, `publish` and `archive` manage assignment revisions.
+        Editing an assignment with student activity clones a new revision.
       requestBody:
-        $ref: '#/components/requestBodies/Action'
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+            examples:
+              progress:
+                value:
+                  notes: Overall discussion across all sections.
+                  submit: true
+                  active_section_id: 12
+              report:
+                value: {}
+              update:
+                value:
+                  title: Renamed Lab
+                  order: [3, 1, 2]
+                  sections:
+                    - id: 1
+                      title: First RC
+                      required: false
+              section-save:
+                value:
+                  section_id: 1
+                  title: Part 1
+                  netlist: "V1 in 0 0\nR1 in out 1k\nC1 out 0 100n"
+                  config: {source: V1, output: out, frequency: 1000, amplitude: 1}
+                  readings:
+                    - {metric: vpp, label: Output swing, tolerance: 5}
+                  questions: []
+                  approved: true
+                  confirmed: true
+              section-approve:
+                value: {section_id: 1, approved: true}
+              merge-sections:
+                value: {target_section_id: 1, source_section_id: 2}
+              split:
+                value: {section_ids: [3], title: Independent Lab 2}
+              publish:
+                value: {}
+              archive:
+                value: {}
+              release:
+                value: {released: true}
       responses:
-        '200': {description: 'Computed JSON or downloadable PDF, PNG, ASC, CIR or audio'}
-        '400': {description: Check the input and units}
-        '403': {description: Student account required for private data}
+        '200':
+          description: Updated assignment JSON or combined PDF report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentDetail'
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+              example: Unified multi-section lab report PDF
+        '400':
+          description: Invalid section operation, incomplete/unapproved required section, or reused input field
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Role mismatch (student/instructor action)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Assignment not available for this role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /studio/{action}/:
     post:
-      summary: Import, simulate or publish as the instructor
+      tags: [Studio]
+      summary: Import, simulate, review or publish as the instructor
+      description: |
+        Instructor-only studio actions. Import/review responses may include the shared
+        `graph` (`scopesense.circuit_graph/1`) and graph-driven schematic `views`
+        (`reconstructed` and `optimized` SVG strings) in addition to `svg`. Actions:
+        `extract`, `preview`, `import`, `import-start`, `import-status`, `resolve`, `notes`,
+        `asc`, `simulate`, `save`, `archive`, `release`.
       parameters:
         - in: path
           name: action
           required: true
-          schema: {type: string, enum: [extract, import, import-start, import-status, preview, resolve, notes, asc, simulate, save, archive, release]}
+          schema:
+            type: string
+            enum:
+              - extract
+              - import
+              - import-start
+              - import-status
+              - preview
+              - resolve
+              - notes
+              - asc
+              - simulate
+              - save
+              - archive
+              - release
       requestBody:
         $ref: '#/components/requestBodies/Action'
       responses:
-        '200': {description: 'Draft, preview, experiment or job status including stage and elapsed seconds'}
-        '202': {description: Import accepted. Poll import-status with the returned id.}
-        '400': {description: Invalid draft or missing confirmation}
-        '403': {description: Instructor role required}
+        '200':
+          description: Draft, preview, experiment or job status including graph and graph-driven views when available
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ImportReviewResult'
+                  - $ref: '#/components/schemas/ExperimentSummary'
+                  - type: object
+                    additionalProperties: true
+        '202':
+          description: Import accepted. Poll import-status with the returned id.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  status:
+                    type: string
+                  stage:
+                    type: string
+                  elapsed:
+                    type: number
+        '400':
+          description: Invalid draft, missing confirmation or unsupported operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Instructor role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
-    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   parameters:
     LabId:
       in: path
       name: id
       required: true
-      schema: {type: integer, minimum: 1}
+      schema:
+        type: integer
+        minimum: 1
+    SectionId:
+      in: path
+      name: section_id
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    ActionName:
+      in: path
+      name: action
+      required: true
+      schema:
+        type: string
+        enum:
+          - answer
+          - hint
+          - measure
+          - csv
+          - read
+          - confirm
+          - trace
+          - transfer
+          - diagram
+          - tolerances
+          - sweep
+          - bode
+          - whatif
+          - drawing
+          - rebuild
+          - uploadasc
+          - ltspice
+          - asc
+          - cir
+          - ask
+          - voice
+          - speak
+          - notes
+          - feedback
+          - report
+          - submit
   requestBodies:
     Action:
       content:
@@ -154,28 +504,817 @@ components:
                 recheck: false
             measure:
               value: {idx: 0, value: 1690 mV}
+            answer:
+              value: {idx: 0, value: 500 Hz}
+            bode:
+              value: {frequency: 1000, gain: -1.46}
             sweep:
               value: {name: RC2, values: [3k, 3.9k, 4.3k]}
             tolerances:
               value: {resistors: 5, beta: 20, count: 32, seed: 471}
             whatif:
               value: {name: R1, value: 2.2k}
-            bode:
-              value: {frequency: 1000, gain: -1.46}
             ask:
               value: {text: 'Where should I probe?'}
+            notes:
+              value: {text: 'The filter attenuates above its corner frequency.'}
+            confirm:
+              value: {vpp: 1.69, frequency: 1000, offset: 0}
+            release:
+              value: {id: 1, released: true}
             simulate:
               value:
                 netlist: "V1 in 0 0\nR1 in out 1k\nC1 out 0 100n"
                 config: {source: V1, output: out, frequency: 1000, amplitude: 1}
+            save:
+              value:
+                title: RC low-pass filter
+                summary: First-order RC low-pass filter.
+                netlist: "V1 in 0 0\nR1 in out 1k\nC1 out 0 100n"
+                config: {source: V1, output: out, frequency: 1000, amplitude: 1}
+                readings:
+                  - {metric: vpp, label: Output swing, tolerance: 5}
+                questions: []
+                mode: practice
+                policy: {ai_mode: full, hide_expected: false}
+                published: true
+                confirmed: true
         multipart/form-data:
           schema:
             type: object
             required: [file]
             properties:
-              file: {type: string, format: binary}
-              options: {type: string, description: 'JSON with vdiv, sdiv and optional crop, zero, grounded, divx and divy. For transfer include vdiv2 and input color.'}
-              page: {type: integer, minimum: 1, maximum: 50}
-              provider: {type: string, enum: [local, vision, reviewed, gemini], default: local}
-              refresh: {type: string, enum: ['0', '1'], default: '0'}
-              automatic: {type: string, enum: ['0', '1']}
+              file:
+                type: string
+                format: binary
+              options:
+                type: string
+                description: 'JSON with vdiv, sdiv and optional crop, zero, grounded, divx and divy. For transfer include vdiv2 and input color.'
+              page:
+                type: integer
+                minimum: 1
+                maximum: 50
+              provider:
+                type: string
+                enum: [local, vision, reviewed, gemini]
+                default: local
+              refresh:
+                type: string
+                enum: ['0', '1']
+                default: '0'
+              automatic:
+                type: string
+                enum: ['0', '1']
+              quality:
+                type: string
+                enum: [fast, accurate]
+  schemas:
+    Error:
+      type: object
+      properties:
+        detail:
+          type: string
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+    LoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+        staff:
+          type: boolean
+        name:
+          type: string
+    Policy:
+      type: object
+      description: |
+        Practice and Exam assessment policy. Exam defaults hide expected values,
+        restrict AI to approved conceptual hints, disable exploration and photo metrics,
+        and keep `results_released` false until the instructor releases results.
+      properties:
+        mode:
+          type: string
+          enum: [practice, exam]
+        ai_mode:
+          type: string
+          enum: [full, hints_only, disabled]
+        hide_expected:
+          type: boolean
+        max_hints:
+          type: integer
+          minimum: 0
+          maximum: 3
+        max_attempts:
+          type: integer
+          minimum: 0
+          maximum: 50
+        allow_photo_metrics:
+          type: boolean
+        allow_exploration:
+          type: boolean
+        results_released:
+          type: boolean
+        approved_hints:
+          type: array
+          items:
+            type: string
+    ReadingDefinition:
+      type: object
+      required: [metric, label]
+      properties:
+        metric:
+          type: string
+          enum: [dc, vpp, rms, offset, frequency, gain, phase]
+        label:
+          type: string
+        unit:
+          type: string
+        tolerance:
+          type: number
+          minimum: 0.01
+          maximum: 100
+        absolute:
+          type: number
+          minimum: 0
+        frequency:
+          type: number
+          minimum: 0.001
+          maximum: 1000000000
+        setting:
+          type: integer
+        expected:
+          type: number
+          description: Present only when results are not redacted.
+    ReadingPublic:
+      type: object
+      description: Redacted reading definition returned to students in unreleased Exam mode.
+      properties:
+        metric:
+          type: string
+          enum: [dc, vpp, rms, offset, frequency, gain, phase]
+        label:
+          type: string
+        unit:
+          type: string
+        frequency:
+          type: number
+        setting:
+          type: integer
+    MeasurementValue:
+      type: object
+      properties:
+        value:
+          type: number
+        status:
+          type: string
+          enum: [recorded, inside, borderline, outside]
+        expected:
+          type: number
+          description: Omitted while Exam results are unreleased.
+        error:
+          type: number
+          description: Percentage error; omitted while Exam results are unreleased.
+        attempts:
+          type: integer
+        max_attempts:
+          type: integer
+        advice:
+          type: array
+          items:
+            type: string
+    QuestionInput:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+        answer:
+          type: number
+        metric:
+          type: string
+          enum: [dc, vpp, rms, offset, frequency, gain, phase]
+        frequency:
+          type: number
+        unit:
+          type: string
+        hint1:
+          type: string
+        hint2:
+          type: string
+        solution:
+          type: string
+    QuestionPublic:
+      type: object
+      properties:
+        text:
+          type: string
+        unit:
+          type: string
+    SectionInput:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+        figure:
+          type: string
+        page:
+          type: integer
+          minimum: 1
+          maximum: 500
+        summary:
+          type: string
+        netlist:
+          type: string
+        config:
+          type: object
+          additionalProperties: true
+        readings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReadingDefinition'
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionInput'
+        required:
+          type: boolean
+        incomplete_reason:
+          type: string
+    AssignmentCreateRequest:
+      type: object
+      required: [title, sections]
+      properties:
+        title:
+          type: string
+        summary:
+          type: string
+        course:
+          type: string
+        source:
+          type: string
+        pages:
+          type: array
+          items:
+            type: string
+        import_key:
+          type: string
+          description: Idempotency key; repeating the same key returns the existing assignment.
+        config:
+          type: object
+          additionalProperties: true
+        mode:
+          type: string
+          enum: [practice, exam]
+        policy:
+          $ref: '#/components/schemas/Policy'
+        sections:
+          type: array
+          minItems: 1
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/SectionInput'
+    AssignmentSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        assignment_id:
+          type: integer
+        kind:
+          type: string
+          enum: [assignment]
+        mode:
+          type: string
+          enum: [practice, exam]
+        policy:
+          $ref: '#/components/schemas/Policy'
+        course:
+          type: string
+        title:
+          type: string
+        summary:
+          type: string
+        mini:
+          type: array
+          description: Empty for unreleased Exam items.
+          items:
+            type: array
+            items:
+              type: number
+        count:
+          type: integer
+        section_count:
+          type: integer
+        approved_count:
+          type: integer
+        incomplete_count:
+          type: integer
+        published:
+          type: boolean
+        archived:
+          type: boolean
+        frequency:
+          type: number
+        updated:
+          type: string
+          format: date-time
+        done:
+          type: integer
+        done_sections:
+          type: integer
+        active_section_id:
+          type: integer
+          nullable: true
+        submitted_at:
+          type: string
+          format: date-time
+          nullable: true
+        fault:
+          type: string
+          nullable: true
+          description: Hidden in unreleased Exam mode.
+    SectionRow:
+      type: object
+      properties:
+        id:
+          type: integer
+        order:
+          type: integer
+        title:
+          type: string
+        figure:
+          type: string
+        source_page:
+          type: integer
+          nullable: true
+        required:
+          type: boolean
+        approved:
+          type: boolean
+        incomplete_reason:
+          type: string
+        ready:
+          type: boolean
+        experiment_id:
+          type: integer
+        count:
+          type: integer
+        question_count:
+          type: integer
+        done:
+          type: integer
+        completed:
+          type: boolean
+        fault:
+          type: string
+          nullable: true
+          description: Hidden in unreleased Exam mode.
+        has_notes:
+          type: boolean
+    AssignmentSectionDetail:
+      type: object
+      description: Active section payload, including full simulation/hints for staff and redacted data for unreleased Exam students.
+      properties:
+        id:
+          type: integer
+        section_id:
+          type: integer
+        section_order:
+          type: integer
+        section_title:
+          type: string
+        figure:
+          type: string
+        source_page:
+          type: integer
+          nullable: true
+        required:
+          type: boolean
+        approved:
+          type: boolean
+        ready:
+          type: boolean
+        incomplete_reason:
+          type: string
+        mode:
+          type: string
+          enum: [practice, exam]
+        policy:
+          $ref: '#/components/schemas/Policy'
+        title:
+          type: string
+        summary:
+          type: string
+        netlist:
+          type: string
+        config:
+          type: object
+          additionalProperties: true
+        readings:
+          type: array
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/ReadingDefinition'
+              - $ref: '#/components/schemas/ReadingPublic'
+        simulation:
+          $ref: '#/components/schemas/Simulation'
+        svg:
+          type: string
+        source:
+          type: string
+        questions:
+          type: array
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/QuestionInput'
+              - $ref: '#/components/schemas/QuestionPublic'
+        values:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/MeasurementValue'
+        progress:
+          type: object
+          additionalProperties: true
+        analysis:
+          type: object
+          additionalProperties: true
+        bode:
+          type: array
+          items:
+            type: array
+            items:
+              type: number
+        notes:
+          type: string
+        submitted_at:
+          type: string
+          format: date-time
+          nullable: true
+        help_used:
+          type: integer
+        debug:
+          type: object
+          additionalProperties: true
+    AssignmentDetail:
+      allOf:
+        - $ref: '#/components/schemas/AssignmentSummary'
+        - type: object
+          properties:
+            source:
+              type: string
+            pages:
+              type: array
+              description: Instructor-only source pages.
+              items:
+                type: string
+            config:
+              type: object
+              additionalProperties: true
+            has_sessions:
+              type: boolean
+            sections:
+              type: array
+              items:
+                $ref: '#/components/schemas/SectionRow'
+            active_section_id:
+              type: integer
+            active_section:
+              $ref: '#/components/schemas/AssignmentSectionDetail'
+            notes:
+              type: string
+            submitted_at:
+              type: string
+              format: date-time
+              nullable: true
+            class_progress:
+              type: array
+              description: Instructor-only aggregate student progress.
+              items:
+                type: object
+                additionalProperties: true
+    ExperimentSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          enum: [experiment]
+        section_count:
+          type: integer
+        mode:
+          type: string
+          enum: [practice, exam]
+        policy:
+          $ref: '#/components/schemas/Policy'
+        course:
+          type: string
+        title:
+          type: string
+        summary:
+          type: string
+        mini:
+          type: array
+          description: Empty for unreleased Exam items.
+          items: {}
+        count:
+          type: integer
+        published:
+          type: boolean
+        archived:
+          type: boolean
+        frequency:
+          type: number
+        updated:
+          type: string
+          format: date-time
+        done:
+          type: integer
+        submitted_at:
+          type: string
+          format: date-time
+          nullable: true
+        fault:
+          type: string
+          nullable: true
+          description: Hidden in unreleased Exam mode.
+    ExperimentDetail:
+      allOf:
+        - $ref: '#/components/schemas/ExperimentSummary'
+        - type: object
+          properties:
+            netlist:
+              type: string
+            config:
+              type: object
+              additionalProperties: true
+            readings:
+              type: array
+              items:
+                oneOf:
+                  - $ref: '#/components/schemas/ReadingDefinition'
+                  - $ref: '#/components/schemas/ReadingPublic'
+            simulation:
+              $ref: '#/components/schemas/Simulation'
+            svg:
+              type: string
+            source:
+              type: string
+            questions:
+              type: array
+              items:
+                oneOf:
+                  - $ref: '#/components/schemas/QuestionInput'
+                  - $ref: '#/components/schemas/QuestionPublic'
+            progress:
+              type: object
+              additionalProperties: true
+            analysis:
+              type: object
+              additionalProperties: true
+            bode:
+              type: array
+              items:
+                type: array
+                items:
+                  type: number
+            values:
+              type: object
+              additionalProperties:
+                $ref: '#/components/schemas/MeasurementValue'
+            history:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+            notes:
+              type: string
+            submitted_at:
+              type: string
+              format: date-time
+              nullable: true
+            help_used:
+              type: integer
+            pages:
+              type: array
+              description: Instructor-only source pages.
+              items:
+                type: string
+    Simulation:
+      type: object
+      description: |
+        Simulation result. For unreleased Exam students only frequency, output, waveform,
+        amplitude and `redacted: true` are returned; `wave`, `ac`, `vpp`, `gain`, `phase`
+        and `ee` answers are omitted.
+      properties:
+        redacted:
+          type: boolean
+        frequency:
+          type: number
+        output:
+          type: string
+        waveform:
+          type: string
+        amplitude:
+          type: number
+        dc:
+          type: number
+        vpp:
+          type: number
+        rms:
+          type: number
+        offset:
+          type: number
+        gain:
+          type: number
+        phase:
+          type: number
+        settled:
+          type: boolean
+        settling_cycles:
+          type: integer
+        band:
+          type: object
+          nullable: true
+          properties:
+            peak_db:
+              type: number
+            low_hz:
+              type: number
+              nullable: true
+            high_hz:
+              type: number
+              nullable: true
+        wave:
+          type: array
+          items:
+            type: array
+            items:
+              type: number
+        ac:
+          type: array
+          items:
+            type: array
+            items:
+              type: number
+        ee:
+          type: object
+          properties:
+            devices:
+              type: array
+              items:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  model:
+                    type: string
+                  region:
+                    type: string
+                  vbe:
+                    type: number
+                  vce:
+                    type: number
+                  vgs:
+                    type: number
+                  vds:
+                    type: number
+            notes:
+              type: array
+              items:
+                type: string
+        variants:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    Graph:
+      type: object
+      description: Shared circuit graph emitted by the vector engine (`scopesense.circuit_graph/1`).
+      properties:
+        schema:
+          type: string
+          example: scopesense.circuit_graph/1
+        figure:
+          type: object
+          additionalProperties: true
+        components:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        wires:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        junctions:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        labels:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        unknowns:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        rows:
+          type: array
+          items:
+            type: string
+        confidence:
+          type: number
+      additionalProperties: true
+    GraphViews:
+      type: object
+      description: Graph-driven schematic SVG views returned alongside the shared graph.
+      properties:
+        reconstructed:
+          type: string
+          description: SVG rendered directly from the graph geometry and semantic groups.
+        optimized:
+          type: string
+          description: SVG rendered from auto-routed rows when the graph exports clean rows.
+    ImportReviewResult:
+      type: object
+      description: |
+        Imported or resolved circuit draft. When the vector engine produced a shared graph,
+        `graph` contains `scopesense.circuit_graph/1` and `views` contains the
+        `reconstructed` and `optimized` schematic SVGs; `svg` mirrors the reconstructed view.
+      properties:
+        ok:
+          type: boolean
+        title:
+          type: string
+        summary:
+          type: string
+        netlist:
+          type: string
+        config:
+          type: object
+          additionalProperties: true
+        readings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReadingDefinition'
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionInput'
+        missing:
+          type: array
+          items:
+            type: string
+        choices:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        simulation:
+          $ref: '#/components/schemas/Simulation'
+        svg:
+          type: string
+        graph:
+          $ref: '#/components/schemas/Graph'
+        views:
+          $ref: '#/components/schemas/GraphViews'
+        input:
+          type: object
+          additionalProperties: true
+      additionalProperties: true
+    LabsListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/AssignmentSummary'
+              - $ref: '#/components/schemas/ExperimentSummary'
+        assignments:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssignmentSummary'
+        weekly:
+          type: string
+          nullable: true
+        azure:
+          type: boolean

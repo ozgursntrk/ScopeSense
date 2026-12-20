@@ -1,0 +1,332 @@
+{
+  "schema": "scopesense.circuit_graph/1",
+  "page": 1,
+  "figure": {
+    "id": "figure-1",
+    "bbox": null
+  },
+  "components": [
+    {
+      "id": "VCC",
+      "kind": "V",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "vcc"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "VEE",
+      "kind": "V",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "vee"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "RREF",
+      "kind": "R",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "mirror_mid"
+        },
+        {
+          "name": "b",
+          "net": "vcc"
+        }
+      ]
+    },
+    {
+      "id": "RC1",
+      "kind": "R",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "q1_c"
+        },
+        {
+          "name": "b",
+          "net": "vcc"
+        }
+      ]
+    },
+    {
+      "id": "RC2",
+      "kind": "R",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "out"
+        },
+        {
+          "name": "b",
+          "net": "vcc"
+        }
+      ]
+    },
+    {
+      "id": "RL",
+      "kind": "R",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "out"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "Q1",
+      "kind": "Q",
+      "value": "QNPN",
+      "model": "QNPN",
+      "pins": [
+        {
+          "name": "c",
+          "net": "q1_c"
+        },
+        {
+          "name": "b",
+          "net": "vin"
+        },
+        {
+          "name": "e",
+          "net": "tail"
+        }
+      ]
+    },
+    {
+      "id": "Q2",
+      "kind": "Q",
+      "value": "QNPN",
+      "model": "QNPN",
+      "pins": [
+        {
+          "name": "c",
+          "net": "out"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        },
+        {
+          "name": "e",
+          "net": "tail"
+        }
+      ]
+    },
+    {
+      "id": "QA",
+      "kind": "Q",
+      "value": "QNPN",
+      "model": "QNPN",
+      "pins": [
+        {
+          "name": "c",
+          "net": "mirror_mid"
+        },
+        {
+          "name": "b",
+          "net": "mirror_mid"
+        },
+        {
+          "name": "e",
+          "net": "vee"
+        }
+      ]
+    },
+    {
+      "id": "QB",
+      "kind": "Q",
+      "value": "QNPN",
+      "model": "QNPN",
+      "pins": [
+        {
+          "name": "c",
+          "net": "tail"
+        },
+        {
+          "name": "b",
+          "net": "mirror_mid"
+        },
+        {
+          "name": "e",
+          "net": "vee"
+        }
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "name": "0",
+      "pins": [
+        {
+          "component": "VCC",
+          "pin": "b"
+        },
+        {
+          "component": "VEE",
+          "pin": "b"
+        },
+        {
+          "component": "RL",
+          "pin": "b"
+        },
+        {
+          "component": "Q2",
+          "pin": "b"
+        }
+      ],
+      "ground": true
+    },
+    {
+      "name": "mirror_mid",
+      "pins": [
+        {
+          "component": "RREF",
+          "pin": "a"
+        },
+        {
+          "component": "QA",
+          "pin": "c"
+        },
+        {
+          "component": "QA",
+          "pin": "b"
+        },
+        {
+          "component": "QB",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "out",
+      "pins": [
+        {
+          "component": "RC2",
+          "pin": "a"
+        },
+        {
+          "component": "RL",
+          "pin": "a"
+        },
+        {
+          "component": "Q2",
+          "pin": "c"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "q1_c",
+      "pins": [
+        {
+          "component": "RC1",
+          "pin": "a"
+        },
+        {
+          "component": "Q1",
+          "pin": "c"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "tail",
+      "pins": [
+        {
+          "component": "Q1",
+          "pin": "e"
+        },
+        {
+          "component": "Q2",
+          "pin": "e"
+        },
+        {
+          "component": "QB",
+          "pin": "c"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vcc",
+      "pins": [
+        {
+          "component": "VCC",
+          "pin": "a"
+        },
+        {
+          "component": "RREF",
+          "pin": "b"
+        },
+        {
+          "component": "RC1",
+          "pin": "b"
+        },
+        {
+          "component": "RC2",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vee",
+      "pins": [
+        {
+          "component": "VEE",
+          "pin": "a"
+        },
+        {
+          "component": "QA",
+          "pin": "e"
+        },
+        {
+          "component": "QB",
+          "pin": "e"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vin",
+      "pins": [
+        {
+          "component": "Q1",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    }
+  ]
+}

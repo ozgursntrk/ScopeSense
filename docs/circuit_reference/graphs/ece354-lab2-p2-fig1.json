@@ -1,0 +1,164 @@
+{
+  "schema": "scopesense.circuit_graph/1",
+  "page": 2,
+  "figure": {
+    "id": "figure-1",
+    "bbox": null
+  },
+  "components": [
+    {
+      "id": "VDD",
+      "kind": "V",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "vdd"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "RB",
+      "kind": "R",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "vdd"
+        },
+        {
+          "name": "b",
+          "net": "vb"
+        }
+      ]
+    },
+    {
+      "id": "M1",
+      "kind": "M",
+      "value": "MN",
+      "model": "MN",
+      "pins": [
+        {
+          "name": "d",
+          "net": "vb"
+        },
+        {
+          "name": "g",
+          "net": "vb"
+        },
+        {
+          "name": "s",
+          "net": "0"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "M2",
+      "kind": "M",
+      "value": "MN",
+      "model": "MN",
+      "pins": [
+        {
+          "name": "d",
+          "net": "out"
+        },
+        {
+          "name": "g",
+          "net": "vb"
+        },
+        {
+          "name": "s",
+          "net": "0"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "name": "0",
+      "pins": [
+        {
+          "component": "VDD",
+          "pin": "b"
+        },
+        {
+          "component": "M1",
+          "pin": "s"
+        },
+        {
+          "component": "M1",
+          "pin": "b"
+        },
+        {
+          "component": "M2",
+          "pin": "s"
+        },
+        {
+          "component": "M2",
+          "pin": "b"
+        }
+      ],
+      "ground": true
+    },
+    {
+      "name": "out",
+      "pins": [
+        {
+          "component": "M2",
+          "pin": "d"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vb",
+      "pins": [
+        {
+          "component": "RB",
+          "pin": "b"
+        },
+        {
+          "component": "M1",
+          "pin": "d"
+        },
+        {
+          "component": "M1",
+          "pin": "g"
+        },
+        {
+          "component": "M2",
+          "pin": "g"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vdd",
+      "pins": [
+        {
+          "component": "VDD",
+          "pin": "a"
+        },
+        {
+          "component": "RB",
+          "pin": "a"
+        }
+      ],
+      "ground": false
+    }
+  ]
+}

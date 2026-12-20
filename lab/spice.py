@@ -207,8 +207,40 @@ def open_capacitors(rows):
     }
 
 
-def circuit(net, cfg):
+def _opamp_rails(rows, src=""):
+    """Infer physical op-amp supply rails (rail_lo, rail_hi) from DC voltage sources in the netlist."""
+    src_u = str(src or "").upper()
+    rails = []
+    fallback = []
+    for name, pins, val in rows:
+        if name.startswith("V") and "0" in pins:
+            try:
+                rv = scalar(val) * (1 if pins[1] == "0" else -1)
+            except ValueError:
+                continue
+            if abs(rv) >= 1.0:
+                if name == src_u:
+                    fallback.append(rv)
+                else:
+                    rails.append(rv)
+    vals = rails or fallback
+    rail_hi = max([x for x in vals if x > 0], default=15.0)
+    rail_lo = min(
+        [x for x in vals if x < 0],
+        default=(0.0 if vals and min(vals) > 0 else -15.0),
+    )
+    if rail_hi <= rail_lo + 0.5:
+        return -15.0, 15.0
+    return rail_lo, rail_hi
+
+
+def circuit(net, cfg, *, clamp_opamp=True):
+    from .electrical import check_rows
+
     rows = parse(net)
+    errors, _ = check_rows(rows, scalar)
+    if errors:
+        raise ValueError(" ".join(errors))
     src = str(cfg.get("source", "V1")).upper()
     out = str(cfg.get("output", "out")).lower()
     f = bounded(cfg.get("frequency", 1000), 0.1, 1e8)
@@ -218,6 +250,9 @@ def circuit(net, cfg):
     waveform = cfg.get("waveform", "sine")
     if waveform not in ("sine", "triangle", "square"):
         raise ValueError("Choose sine, triangle or square.")
+    rail_lo, rail_hi = _opamp_rails(rows, src)
+    vmid = (rail_hi + rail_lo) / 2.0
+    vhalf = (rail_hi - rail_lo) / 2.0
     lines = []
     found = False
     names = {part[0] for part in rows}
@@ -244,6 +279,39 @@ def circuit(net, cfg):
             names.add(short)
             lines.append(" ".join([short, *nodes, "0"]))
             continue
+        if (
+            clamp_opamp
+            and name.startswith("E")
+            and nodes[1] == "0"
+            and scalar(val) >= 100
+            and not (name == "EGAIN" and "EBUF" in names)
+        ):
+            # Physical rail-clamped op-amp macro: linear high-gain stage -> 1.6 MHz
+            # stabilizing pole -> smooth C-infinity tanh rail limiter. Keeps .op/.ac/.tran
+            # bounded on open-loop swings. This is a teaching approximation,
+            # not a device-specific model of recovery, slew rate or drive current.
+            g = scalar(val)
+            tag = name.lower()
+            n_int = f"opint_{tag}"
+            n_flt = f"opflt_{tag}"
+            ename = "EOP" + name
+            rname = "ROP" + name
+            cname = "COP" + name
+            bname = "BOP" + name
+            generated = []
+            for cand in (ename, rname, cname, bname):
+                while cand in names:
+                    cand += "X"
+                names.add(cand)
+                generated.append(cand)
+            ename, rname, cname, bname = generated
+            lines.append(f"{ename} {n_int} 0 {nodes[2]} {nodes[3]} {g:.10g}")
+            lines.append(f"{rname} {n_int} {n_flt} 1k")
+            lines.append(f"{cname} {n_flt} 0 100p")
+            lines.append(
+                f"{bname} {nodes[0]} 0 V = {vmid:.10g} + {vhalf:.10g}*tanh(v({n_flt})/{vhalf:.10g})"
+            )
+            continue
         if name == src and name.startswith("V"):
             if waveform == "sine":
                 val = f"DC {val} AC 1 SIN({val} {a:.10g} {f:.10g})"
@@ -262,7 +330,7 @@ def circuit(net, cfg):
 
 
 def deck(net, cfg, lt=False, *, cycles=12, relaxed=False):
-    lines, out, f, a = circuit(net, cfg)
+    lines, out, f, a = circuit(net, cfg, clamp_opamp=not lt)
     if lt:
         lines = re.sub(r"DC \S+ AC 1 SIN\(([^)]+)\)", r"SINE(\1) AC 1", lines)
         lines = re.sub(r"DC (\S+) AC 1 (PULSE\([^)]+\))", r"\2 AC 1", lines)
@@ -346,10 +414,17 @@ def ee_checks(rows, bias, sim):
                 )
             elif vce < 0.35:
                 region = "Saturation"
-                notes.append(
-                    f"{name} ({val}) is saturated at DC bias (V{'ec' if pnp else 'ce'}={vce:.2f} V). "
-                    "Check collector/emitter bias resistors and supply voltage."
-                )
+                c_deg = sum(c in p for _, p, _ in rows)
+                if c_deg == 1 and c != "0":
+                    notes.append(
+                        f"{name} ({val}) has an unloaded open collector ('{c}'), so "
+                        f"V{'ec' if pnp else 'ce'} collapses to {vce:.2f} V until connected to a load stage."
+                    )
+                else:
+                    notes.append(
+                        f"{name} ({val}) is saturated at DC bias (V{'ec' if pnp else 'ce'}={vce:.2f} V). "
+                        "Check collector/emitter bias resistors and supply voltage."
+                    )
             else:
                 region = "Active"
             devices.append(
@@ -411,27 +486,14 @@ def ee_checks(rows, bias, sim):
             )
 
     if any(r[0].startswith("E") for r in rows):
-        rail_vals = []
-        for rname, rpins, rval in rows:
-            if rname.startswith("V") and "0" in rpins:
-                try:
-                    rv = scalar(rval) * (1 if rpins[1] == "0" else -1)
-                except ValueError:
-                    continue
-                if abs(rv) >= 1.0:
-                    rail_vals.append(rv)
-        rail_hi = max([x for x in rail_vals if x > 0], default=15.0)
-        rail_lo = min(
-            [x for x in rail_vals if x < 0],
-            default=(0.0 if rail_vals and min(rail_vals) > 0 else -15.0),
-        )
+        rail_lo, rail_hi = _opamp_rails(rows)
         out_dc = float(sim.get("dc", 0))
         out_hi = out_dc + vpp / 2
         out_lo = out_dc - vpp / 2
-        if out_hi > rail_hi + 0.5 or out_lo < rail_lo - 0.5:
+        if out_hi >= rail_hi - 0.25 or out_lo <= rail_lo + 0.25:
             notes.append(
-                f"Ideal dependent-source output swings {out_lo:.3g} V to {out_hi:.3g} V; "
-                f"a physical op-amp would clip at its {rail_lo:g} V / +{rail_hi:g} V supply rails."
+                f"Op-amp output reaches {out_lo:.3g} V to {out_hi:.3g} V and clips/saturates at its "
+                f"{rail_lo:g} V / +{rail_hi:g} V supply rails."
             )
 
     return {"devices": devices, "notes": notes}

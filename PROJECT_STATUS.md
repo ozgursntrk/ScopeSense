@@ -2,16 +2,64 @@
 
 *Last updated: 2026-12-20 · Maintainer handoff log for EE 471*
 
-## 1. Current State & Repository Metadata
+## Unified Milestone on `feat/pro-schematic-engine` (Ready for `main` Merge Approval)
+
+All six parallel engineering tracks have been audited (zero binary/secret leaks, zero merge conflicts), cleanly integrated into **`feat/pro-schematic-engine`**, and verified together:
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Python lint | `python -m ruff check .` | **PASS** (0 issues) |
+| Full Django test suite | `python manage.py test --noinput` | **PASS** (**212 / 212 tests**, 64.0s) |
+| Flutter static analysis | `flutter analyze` (in `mobile/`) | **PASS** (0 issues) |
+| Flutter unit/widget tests | `flutter test` (in `mobile/`) | **PASS** (**14 / 14 tests**) |
+| EE Analytical Accuracy Bench | `python tools/ee_analytical_bench.py` (`docs/ee-accuracy-report.md`) | **34 / 34 PASS** (`ee_checks` 34/34, SVG 0 `<rect>` & 100% pins 34/34) |
+| Raster Detector Eval (SINA IC) | `python -m tools.eval_raster` (`docs/eval-raster-report.md`) | **30 / 30 (F1=1.000, IoU=0.943)** vs legacy `symbols.pt` **0 / 30**; PyTorch=ONNX (cos=1.000) |
+
+### Integrated Tracks (Zero Conflicts)
+1. **Web Import Review & Interactive Lab Bench (`feat/pro-schematic-engine`):** `Original (PDF) / Reconstructed / Optimized` view switcher, yellow suspicious-pin highlights, pin-level local repair + re-simulate, `v6` cache, interactive **+/- / Fit / Fullscreen** zoom, Practice-mode clickable DC node/device inspector, Exam zero-leak regression tests (`lab/test_modes.py`), and Chrome E2E across 390px/768px/1365px (0 JS errors).
+2. **Offline Evaluation, Graph Diff & Opt-in SINA Detector (`feat/eval-raster`):** `tools/eval_circuits.py`, `tools/eval_raster.py`, permutation-independent `lab/graph_diff.py` (yellow pin warning list), opt-in SINA backend (`SCOPESENSE_SINA_MODEL`) in `lab/detector.py` with silent fallback (no weights committed), and `docs/eval-raster-report.md`.
+3. **Android App Parity & Oscilloscope Vision Hardening (`feat/mobile-scope-polish`):** `mobile/lib/main.dart` + `mobile/test/widget_test.dart` (14 tests) covering multi-section progress, Exam zero-leak lock rules, EE region notes, narrow-phone layout, and 4-color scope feedback; hardened `lab/trace.py`, `lab/vision.py`, `lab/signals.py`, and `lab/test_vision_pipeline.py`.
+4. **Publication-Grade Lab PDF Reports & OpenAPI (`feat/pro-lab-report`):** Upgraded `lab/report.py` (`report` + `assignment_report`) with EE operating-region tables, clean `KeepTogether` pagination, strict Exam zero-leak enforcement (`lab/test_report_quality.py`), and refreshed `docs/openapi.yaml`.
+5. **34-Circuit EE Analytical Accuracy Suite (`feat/ee-analytical-suite`):** `tools/ee_analytical_bench.py`, `lab/test_ee_analytical.py`, and `docs/ee-accuracy-report.md` verifying 34 classic passive, diode, BJT, MOSFET, op-amp, and active-filter circuits against closed-form analytical equations.
+6. **Universal Textbook Schematic Engine (`feat/textbook-schematics`):** Added `lab/advanced_layouts.py` (planar diamond `bridge_rectifier`, diode-biased `class_ab_push_pull`, 2–4 op-amp `multi_opamp_layout` incl. 3-op-amp instrumentation amp, and compact `networkx` `layered_general_svg` signal-flow router), expanded `lab/stage_layout.py` (2-stage AC-coupled CE-CE, emitter bypass caps, output coupling, MOSFET Cascode & Active-Loaded CS), fixed `Canvas.mosfet(..., invert=...)`, diagonal outward labels, Wien Bridge series feedback, Comparator `R1/R2` clearance, and MFB Band-Pass `plus_n=="0"` bug; browser-verified at 530px card width across 23 topologies (`lab/test_schematic_geometry.py`).
+
+### Honest Remaining Gaps & Next Milestone
+- **End-to-end raster PDF wiring extraction:** SINA IC detects 30/30 component boxes on raster PDFs, while full wire/pin connectivity on raster-only pages still requires combining SINA detections with OpenCV wire-tracing + Gemini cross-validation (currently raster pages honestly abstain in offline mode).
+- **Base `main` (`37db6f2`) is untouched** awaiting explicit owner approval to merge `feat/pro-schematic-engine` into `main`.
+
+## General vector graph milestone on feat/pro-schematic-engine (edbcaef)
+
+- Added `lab/pdf_geometry.py` (nested Form XObjects, composed matrices, Bezier flattening), `lab/vector_engine.py` (orientation-independent R/C/L/D/Q/M/V/I recognizers, ground bars and open-triangle grounds, printed net/supply ports, small PDF gap/axis-skew healing, chain zigzags, explicit feedback-crossing inference) and `lab/circuit_graph.py` (`scopesense.circuit_graph/1` shared graph, net resolution, validation, SPICE rows).
+- Offline vector import now prefers the shared graph and compares legacy CAD-layer MOS tracing before choosing a result. Review results expose `result.graph` and `result.views` (`reconstructed` source-layout SVG plus `optimized` auto-routed SVG); reconstructed SVG preserves source coordinates with `data-element`/`data-nodes`, no `<rect>` boxes.
+- Local unseen vector handouts now yield reviewable graphs: 0.pdf pages 1-2 (BJT diff pair/mirror and Norton source), 1.pdf page 2 (NMOS mirror/cascode/active load), 2.pdf pages 1,3,4,8 (six active-filter figures with repeated topologies merged), 4.pdf pages 1,3,4 (supply stack, Class-B and Class-AB push-pull with diode bias string). Raster-only 3.pdf/5.pdf return a clear abstention/vision message. Missing printed values and supply magnitudes stay explicit `?`/inferred-supply warnings.
+- Verified 168 Django tests and Ruff pass; the eight-graph public harness still passes (NED 0, DC error ~3.5e-8 V, max AC gain/phase error ~0.001 dB / 0.0026 deg). No SINA/Netlistify model weights are enabled or committed; no cloud quota used. Handoff updated at `docs/ScopeSense-Berkay-Handoff.docx`.
+
+## Offline electrical validation on feat/pro-schematic-engine
+
+See [the reproduction steps and first-pass failures](docs/vector-review.md). The local pipeline now checks electrical connectivity and tries vector tracing before local vision. Review drafts before publishing. Eight selected graphs pass after supplying missing fields. Unseen raster handouts remain a major gap. Reimport to regenerate old drafts. No change to main or cloud quotas.
+
+## Schematic review checkpoint on feat/pro-schematic-engine
+
+This checkpoint supersedes the earlier Phase 9 task list below. Base main was 37db6f2. The branch started this review at 1096b25. Check the current branch tip with git log -1.
+
+- d5eeb61 added unresolved previews and structural warnings. 036b76d added stage placement, drawing bounds and feedback geometry tests. The follow-up adds source comparison, pin inspection and stricter checks on AI repair proposals.
+- Local verification passed 142 Django tests, Ruff, Flutter analysis and 8 Flutter tests. JavaScript syntax checks passed for import.js and student.js. No new provider requests were made. These checks do not validate a fresh cloud extraction or certify Exam isolation.
+- Chrome rendered a local test board at 530 CSS px per drawing. The 54 entries include 16 locally replayed drafts, 28 previously extracted examples and 10 test cases. Cases overlap. One raw unit suffix was normalized for the board. Bounding-box checks found no text/text or text/external-polyline intersections with a 1 px inset. This does not test every pin, curve, symbol or intersection. The comparison dialog was exercised with a local preview fixture.
+- The cached 16-section handout produced 16 previews and 6 simulations. Section values marked ? remain unknown. The source comparison exposed a reversed comparator, a parallel divider and two output stages with grounded emitters and incorrect feedback. The new diagnostics flag suspicious structures. They do not silently replace wiring. Feedback and polarity still need instructor inspection.
+- Reference check for a complementary output pair driven at 500 Hz, 0.5 Vpp with a 2.2 kOhm load and equal 10 kOhm feedback resistors gave 0.010797 Vpp with feedback before the output stage and 0.999889 Vpp after it. The ideal drive made the trial input shunts of 2 and 5 kOhm equivalent. This is a manually entered signal-path comparison with generic devices. Supply bypass capacitors were omitted.
+- In review, choose Compare with PDF and click a symbol to inspect pins. This requires the original file in the tab. Recheck locally after editing. Cached results preserve their previous extraction and may contain old simulation values. A new provider import may use quota.
+- Remaining work includes new blind holdout comparisons against instructor-traced circuits, distinguishing similarly drawn feedback paths, open-collector model fidelity, and compact routing for ambiguous or branching layouts. The cascade layout targets unambiguous base-driven BJT chains, not arbitrary graphs. Do not treat the older completion claims as fresh measurements.
+- Local launch uses port 8471. Do not commit the local review HTML, handouts, caches, credentials or test fixtures containing original pages. Ask the owner before merging into main.
+
+## 1. Previous State & Repository Metadata
 
 - **Repository:** `https://github.com/ozgursntrk/ScopeSense`
-- **Base `main` commit:** `59d2a29` (`Merge Phases 1-7`, 2026-12-20 — includes multi-section labs, exam mode, connected schematics, chunked Flash PDF import, and CV pipeline)
-- **Active working branch:** `feat/schematic-convergence-polish` (branched from updated `main` `59d2a29`)
+- **Base `main` commit:** `37db6f2` (Phases 1–8 merged and pushed to `origin/main`)
+- **Active working branch:** `feat/pro-schematic-engine` (branched from `main` `37db6f2`)
 - **Feature branches pushed to GitHub:**
-  - `origin/main` (`59d2a29`) — **Merged & pushed** (Phases 1–7)
-  - `origin/feat/schematic-convergence-polish` — pushing now (browser-verified schematic polish + SPICE floating-node diagnosis & Class-B push-pull convergence fallback)
-- **Latest CI run on `main` (`6875666`):** `ScopeSense checks` run `#50623747928` — **PASSED** (`api` + `android`)
-- **Preserved local untracked files (do not commit unless requested):** `Proposal/`, `ScopeSense-Antigravity.docx`, `ScopeSense-Antigravity.md`
+  - `origin/main` (`37db6f2`) — **Merged & pushed** (Phases 1–8: multi-section labs, exam mode, connected schematics, chunked Flash PDF import, CV pipeline, visual SPICE self-repair)
+  - `origin/feat/pro-schematic-engine` — **In progress (Checkpoint 1 pushed)**: stabilized physical rail-clamped op-amp SPICE macro (`E -> 1k/100p -> B_tanh`) + open-collector current source EE diagnostic; universal textbook schematic engine overhaul queued next.
+- **Preserved local untracked files (do not commit unless requested):** `Proposal/`, `ScopeSense-Antigravity.docx`, `ScopeSense-Antigravity.md`, `tmp/`
 
 ## 2. Verified Test Results (2026-12-20)
 
@@ -132,10 +180,36 @@ All checks executed on branch `feat/schematic-convergence-polish` using `%LOCALA
 | **Phase 4** | PDF & Handout Reading Improvements (generalized offline parsing, figure-aware step linking, unknown-value grouping fix, cleaner `clean_question`, disk-backed import cache) | `feat/handout-extraction` | **Completed & Pushed (`0028eee`)** |
 | **Phase 5** | Oscilloscope CV & Signal Processing (brand-agnostic grid/ROI detection, 4-color two-channel transfer, peak-preserving trace recovery, confidence scoring & actionable capture guidance) | `feat/scope-vision-pipeline` | **Completed & Pushed (`315732b`)** |
 | **Phase 6** | UX Polish, Browser E2E Verification & Unseen Academic Validation (10 unseen university handouts benchmark, 6 real scope photos validation, Bode label UX polish, `docs/unseen-validation.md`) | `feat/validation-ux` | **Completed & Pushed (`fdad129`)** |
-| **Phase 7** | Universal Chunked Flash PDF Extraction, SPICE Sanitization/Aliasing, Symmetrical Diff-Pair & Wired Schematics, Shared-`?` UX (`feat/universal-pdf-schematics`) | `feat/universal-pdf-schematics` | **Completed (Ready for PR & Merge Approval)** |
+| **Phase 7** | Universal Chunked Flash PDF Extraction, SPICE Sanitization/Aliasing, Symmetrical Diff-Pair & Wired Schematics, Shared-`?` UX | `feat/universal-pdf-schematics` | **Merged into `main` (`59d2a29`)** |
+| **Phase 8** | Batched Visual SPICE Self-Repair, Clean Naming, `v5` Cache Refresh, Floating-Node Diagnostics, Active-Tail Diff-Pair & Channel-Routed `general_svg`, 10-Topology Geometry Audit | `feat/schematic-convergence-polish` | **Merged into `main` (`37db6f2`)** |
+| **Phase 9** | **Pro Universal Schematic Engine & Physical Op-Amp Rail Clamping:** Stabilized `E -> R/C -> B_tanh` op-amp rails (done), auto-cropped tight SVG `viewBox` + textbook `15–17px` typography, `networkx` multi-stage transistor signal-flow renderer, `_opamp_circuit()` comparator pull-up & `V1` stub fixes, `general_svg()` clean pin labels, visual verification at real ~530 px card widths across 20+ university circuits | `feat/pro-schematic-engine` | **In Progress (Checkpoint 1 pushed)** |
 
-## 6. Technical Decisions & Handoff Notes
+## 6. Technical Decisions & Handoff Notes (Next-Chat Quick Start)
 
-- **Backward compatibility first:** Legacy standalone `Experiment` records remain intact and are exposed as 1-section labs (`LabAssignment` + `LabSection`) via a reversible Django migration, keeping existing `Session` and `Measurement` rows preserved.
-- **Security & privacy:** Never commit `.env`, API keys, raw private PDFs, student photos, or SQLite DB files. Do not call paid APIs (Gemini, Azure) without explicit user approval.
-- **Verification before every PR:** Run `ruff check .`, `python manage.py test --noinput`, `flutter analyze`, `flutter test`, and `flutter build apk --release`, then verify both GitHub Actions jobs (`api` and `android`) pass before requesting merge approval into `main`.
+### Earlier Phase 9 plan on `feat/pro-schematic-engine`
+1. **Completed & Verified in Checkpoint 1 (`lab/spice.py`, `lab/test_universal_pipeline.py`):**
+   - Replaced raw unbounded `E` op-amp voltage sources (which produced absurd `±500,000 V` on open-loop Comparators and `-1331 V` on single-supply PPG) with a physically stabilized rail-clamped macro (`EOP -> ROP 1k / COP 100p -> BOP tanh` using `_opamp_rails()`), skipped on `EGAIN` when `EBUF` is present so catalog single-pole Bode plots stay exact to 0.000%.
+   - Verified 34/34 tests pass (`lab.test_ee_circuits`, `lab.test_universal_pipeline`, `lab.tests`), including Precision Rectifier, Op-Amp Push-Pull (`0.9999 Vpp`), Comparator (`±15.0000 V` exact), and Single-Supply `+5 V` clipping.
+   - Upgraded `ee_checks()` to distinguish unloaded open-collector current sources (`c_deg == 1`) from biased saturation faults.
+2. **Primary Remaining Work (User's Top Priority — Universal Left-Side Schematic Quality):**
+   - **Auto-cropped tight `viewBox` + textbook typography in `lab/schematics_general.py` (`Canvas`):** In ScopeSense's `.pair` (handout review) and `.cols` (workspace) layouts (`lab/static/style.css`), SVGs render inside ~`530–640 px` wide left columns. Fixed `980–1200 px` viewBoxes with `11–13 px` fonts shrink labels to ~`5 px`. Track actual geometry + text bounding boxes in `Canvas` and emit an auto-cropped tight `viewBox` (~28 px margin) with `15–17 px` fonts and `stroke-width="2.5"` matching `lab/layouts.py` and `lab/ladder.py`.
+   - **Fix `_opamp_circuit()` remaining defects:**
+     - Exclude DC supply rail nodes (`cand in src_set` / tied to a DC `V` source) from `out_series_idx`, and route `{out_n, rail}` pull-up resistors (e.g., Comparator `Rpu out 7 10k`) vertically UPWARD from `out` to `+Vcc`.
+     - Eliminate dangling upward wire stubs above `V1` by aligning `V1` top terminal `sy` with its branch `ty`.
+     - Handle `Vref` + divider resistors cleanly on Comparators without crossing `V1`.
+   - **Build `_multistage_transistor_layout(rows)` using `networkx` (already installed: `networkx 3.7` in `%LOCALAPPDATA%\ScopeSense\venv`):**
+     - Handles ANY 2–6 transistor multi-stage analog circuit (e.g., 2-stage CE-CE, CE-CC, Cascode, Darlington, 3–4 transistor audio power amp like UW EE-332 `Q1 CE -> Q2 PNP VAS -> Q3/Q4 complementary push-pull` with global `Rfb`).
+     - Orders stages left→right by signal distance from input `V1`, places `+Vcc` top rail and `GND`/`-Vee` bottom rail, stacks cascode (`Q2.e == Q1.c`) and complementary push-pull pairs (`Q_npn` over `Q_pnp` sharing base & emitter) vertically, places collector loads above and emitter loads below, base dividers to the left of each base, inter-stage coupling horizontally, and load `RL` on the right.
+   - **Fix `_opamp_push_pull()` & `general_svg()` fallback:**
+     - Make `_opamp_push_pull()` also recognize complementary emitter-follower push-pull variants cleanly (and watch out for AI-swapped C/E pins like `Q1 vout 6 15` in cached Lab 4 #14 — consider checking/warning or guiding repair when NPN emitter is tied to `+15 V`!).
+     - In `general_svg()` channel-and-gutter fallback, keep left-exit pin labels (`B:`, `G:`, `-:`, `+:`) clear of vertical drop-gutter wires so wires NEVER slice through text.
+   - **Expand `lab/test_schematic_geometry.py` & Real-Browser Visual Audit at 530 px Card Width:**
+     - Test 20+ real circuits (zero Gemini API calls needed — pull directly from `tmp/unseen_validation/flash_chunked_results.json`, `%LOCALAPPDATA%\ScopeSense\import_cache/`, and synthetic multi-stage topologies: Cascode, Darlington, 2-stage CE-CE, 3–4 transistor audio amp, Comparator, Schmitt Trigger, Astable Oscillator, Sallen-Key, MFB bandpass, Precision Rectifiers, Diff Pairs, Op-Amp Push-Pull, PPG TIA, Current Source).
+     - Assert 0 `<rect>`, 0 component overlaps, 0 text-through-wire collisions, 100% netlist-to-SVG pin fidelity, tight `viewBox` aspect ratio, and physical op-amp rail voltages.
+     - Render an HTML visual gallery at realistic **530 px card width** (matching `.pair` / `.cols` in `style.css`), inspect screenshots in a real browser with `read_file`, and fix every single defect before finishing.
+3. **Important Environment & Quota Reminders for Next Agent:**
+   - **Zero Gemini API calls needed** for Phase 9 schematic & SPICE work (and `gemini-3-flash-preview` already hit its ~20/day free RPD quota on 2026-12-20).
+   - **User's local server:** User may have `launch.py` running on port `8000`; run test servers on isolated ports (`8482+`) and remind user to restart `launch.py` when testing merged changes.
+   - **Backward compatibility first:** Legacy standalone `Experiment` records remain intact via reversible migrations.
+   - **Security & privacy:** Never commit `.env`, API keys, raw private PDFs, student photos, SQLite DB files, `Proposal/`, `ScopeSense-Antigravity.*`, or `tmp/`.
+   - **Verification before merge:** Run `ruff check .`, `python manage.py test --noinput`, `flutter analyze`, `flutter test`, push branch to GitHub, verify remote branch, and ask user approval before merging into `main`.
