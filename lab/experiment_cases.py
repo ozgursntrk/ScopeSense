@@ -132,6 +132,13 @@ def diagnostics(net, cfg):
     if any(name.startswith("V") and nodes[0] == nodes[1] for name, nodes, _ in rows):
         issues.append("A voltage source is shorted.")
     from .layouts import single_stage
+    from .spice import open_capacitors
+
+    for name in sorted(open_capacitors(rows)):
+        issues.append(
+            f"{name} has an open terminal. The solver uses a 1 TΩ reference across its plates "
+            "for DC stability. Check whether this lead should remain open."
+        )
 
     stage = single_stage(rows)
     if stage and stage["top"] and stage["bottom"]:

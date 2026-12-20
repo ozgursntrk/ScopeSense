@@ -102,6 +102,18 @@ def parse(net, *, allow_missing=False):
     return rows
 
 
+def open_capacitors(rows):
+    """Identify isolated capacitor terminals with no DC reference."""
+    from collections import Counter
+
+    counts = Counter(n for _, pins, _ in rows for n in pins)
+    return {
+        name
+        for name, pins, _ in rows
+        if name.startswith("C") and any(n != "0" and counts[n] == 1 for n in pins)
+    }
+
+
 def circuit(net, cfg):
     rows = parse(net)
     src = str(cfg.get("source", "V1")).upper()
@@ -116,7 +128,18 @@ def circuit(net, cfg):
     lines = []
     found = False
     names = {part[0] for part in rows}
+    floating = open_capacitors(rows)
     for name, nodes, val in rows:
+        if name in floating:
+            if out in nodes and sum(out in pins for _, pins, _ in rows) == 1:
+                raise ValueError("Choose a connected output. This capacitor terminal is floating.")
+            # A one-pin capacitor terminal has no DC equation. Reference it to
+            # the other plate through 1 TΩ without creating a path to ground.
+            ref = "RREF" + name
+            while ref in names:
+                ref += "X"
+            names.add(ref)
+            lines.append(" ".join([ref, *nodes, "1e12"]))
         # Both engines support ideal 0 V sources. Keep pin names for traces,
         # while retaining the original resistor in the editable schematic.
         if name.startswith("R") and scalar(val) == 0:

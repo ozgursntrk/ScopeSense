@@ -17,6 +17,17 @@ BASE = {"title": "Attenuator", "netlist": POT, "metrics": ["vpp"], "page": 1}
 
 
 class CircuitReviewTests(SimpleTestCase):
+    def test_open_capacitor_does_not_shift_bias(self):
+        net = "V1 rail 0 12\nR1 rail out 2k\nR2 out 0 1k\nC9 out loose 10u"
+        result = review({"netlist": net})
+        self.assertTrue(result["ok"] and result["check"])
+        self.assertAlmostEqual(result["simulation"]["dc"], 4, places=4)
+        self.assertIn("1 TΩ", str(result["warnings"]))
+        self.assertNotIn("RREF", result["netlist"])
+        self.assertNotIn("RREF", circuit(net.replace("loose", "0"), {})[0])
+        with self.assertRaisesRegex(ValueError, "floating"):
+            circuit(net, {"output": "loose"})
+
     def test_sine_row_becomes_drive_before_missing_value_review(self):
         for source in ("sine(0 0.5 1k)", "SIN(0,500m,1000)", "Sin ( 0 0.5 1k )"):
             net = f"VX in 0 {source}\nR1 in out ?\nR2 out 0 1k"
