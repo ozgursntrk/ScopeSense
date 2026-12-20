@@ -105,6 +105,9 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
         warnings = [
             "Only supported diagrams and literal netlists are listed. Review inferred connections and default settings."
         ]
+        from .bjt_layout import tokens
+        from .vector_trace import mos_network, paths, trace
+
         for number, text in enumerate(pages, 1):
             for net in literal_blocks(text):
                 found.append(
@@ -117,13 +120,25 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
                 )
             if item := from_page(raw, number, text):
                 found.append({**item, "page": number, "figure": "BJT label layout"})
+            elif not any(c["page"]==number for c in found):
+                try:
+                    strokes = paths(raw, number)
+                    traced = trace(strokes)
+                    if not traced and strokes and re.search(r"(?i)MOSFET|NMOS|MOS array", " ".join(pages)):
+                        traced = mos_network(strokes, tokens(raw,number))
+                except (ValueError, RuntimeError, OSError):
+                    traced=None
+                if traced:
+                    found.append({**traced,"page":number})
+                    method = "Vector wiring and printed netlists · offline"
+                    warnings = ["Vector traces are review drafts. Verify all pins, drives and printed values."]
             if len(found) > MAX_CIRCUITS:
                 warnings.append(f"Only the first {MAX_CIRCUITS} circuits are shown.")
                 break
     if vision:
-        method = "Local vision and printed netlists · no catalog"
+        method = "Local vision, vector wiring and printed netlists · no catalog"
         from .experiment_cases import seq
-        from .handout_reader import PROMPT
+        from .local_diagram import PROMPT, SCHEMA, diagram_image, proposal
 
         matched = {item["page"] for item in found}
         candidates = [i for i in range(1, len(pages) + 1) if i not in matched]
@@ -141,19 +156,14 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
             if progress:
                 progress(f"Reading page {n} locally · {i + 1} of {min(6, len(candidates))}")
             try:
-                data = assistant.local(
-                    PROMPT
-                    + "\nOne page only. Return at most two circuits.\n"
-                    + pages[n - 1][:1400],
-                    [assistant.render_page(raw, n)],
-                    True,
-                )
-                if isinstance(data, dict):
-                    found.extend(
-                        {**c, "page": n}
-                        for c in seq(data.get("circuits"))[:2]
-                        if isinstance(c, dict) and c.get("netlist")
-                    )
+                img=diagram_image(raw,n)
+                if img is None:
+                    continue
+                data=assistant.local(PROMPT, [img], SCHEMA)
+                if isinstance(data,dict):
+                    for entry in seq(data.get("circuits"))[:2]:
+                        if item:=proposal(entry,n):
+                            found.append(item)
             except ValueError:
                 warnings.append(f"Vision unavailable on page {n}.")
                 break
