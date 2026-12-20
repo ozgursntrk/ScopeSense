@@ -438,7 +438,12 @@ def studio(req, action):
         from .experiment_cases import fill
         from .handout import review
 
-        item = d["input"]
+        raw_item = d.get("input")
+        if not isinstance(raw_item, dict):
+            raise ValueError("Missing circuit review input.")
+        item = dict(raw_item)
+        if isinstance(d.get("graph"), dict) and not isinstance(item.get("graph"), dict):
+            item["graph"] = d["graph"]
         if d.get("recheck") is True:
             return Response(review(item))
         answers = d.get("values") if isinstance(d.get("values"), dict) else {}

@@ -21,7 +21,7 @@ _LOCK = threading.RLock()
 _JOBS = {}
 TTL = 600
 DISK_TTL = 24 * 3600
-CACHE_VERSION = "v5"
+CACHE_VERSION = "v6"
 DISK_CACHE = None  # None = auto (enabled in server, disabled under manage.py test)
 
 
@@ -38,36 +38,54 @@ def _cache_file(digest_key):
 
 
 def _refresh_cached_drawings(data):
-    """Re-render SVGs and re-evaluate incomplete/missing drafts locally so cached imports
-    always reflect the latest SPICE normalization, missing-value fields, and schematic engine."""
+    """Re-render SVGs/graph views and re-evaluate incomplete drafts locally.
+
+    Old cached drafts without a shared Circuit Graph keep their legacy SVG
+    fallback, while graph-aware drafts regenerate `views` and `graph_issues`
+    from the saved graph so the UI never receives a stale schema.
+    """
     if not isinstance(data, dict) or not isinstance(data.get("circuits"), list):
         return data
-    from .handout import review
+    from .handout import _apply_graph_views, review
     from .schematic import svg
 
-    updated = []
-    for item in data["circuits"]:
+    def refresh(item):
         if not isinstance(item, dict):
-            updated.append(item)
-            continue
+            return item
+        graph = item.get("graph") if isinstance(item.get("graph"), dict) else None
         if item.get("ok") and item.get("netlist"):
+            updated = dict(item)
             try:
                 from .experiment_cases import wiring_warnings
 
                 warnings = list(item.get("warnings", []))
                 issues = wiring_warnings(item["netlist"])
-                item = {**item, "svg": svg(item["netlist"])}
+                updated = {**updated, "svg": svg(item["netlist"])}
                 if issues:
-                    item.update(check=True, wiring_issues=issues, warnings=list(dict.fromkeys(issues + warnings)))
+                    updated.update(
+                        check=True,
+                        wiring_issues=issues,
+                        warnings=list(dict.fromkeys(issues + warnings)),
+                    )
             except ValueError:
                 pass
-        elif not item.get("ok") and item.get("input"):
+            if graph:
+                updated = _apply_graph_views(item, updated)
+            return updated
+        if not item.get("ok") and item.get("input"):
             try:
-                item = review(item["input"])
+                refreshed = review(item["input"])
             except Exception:
-                pass
-        updated.append(item)
-    return {**data, "circuits": updated}
+                refreshed = None
+            if isinstance(refreshed, dict):
+                if graph and not isinstance(refreshed.get("graph"), dict):
+                    refreshed = _apply_graph_views(item, refreshed)
+                return refreshed
+        if graph:
+            return _apply_graph_views(item, dict(item))
+        return item
+
+    return {**data, "circuits": [refresh(item) for item in data["circuits"]]}
 
 
 def _load_disk_cache(digest_key):

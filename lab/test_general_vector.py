@@ -291,3 +291,148 @@ class CircuitGraphTests(SimpleTestCase):
         views = graph_views(graph)
         self.assertEqual(set(views), {"reconstructed", "optimized"})
         self.assertNotIn("<rect", views["optimized"])
+
+    def test_graph_issues_collect_unknowns_inferred_crossings_and_highlights(self):
+        from .graph_svg import graph_issues, reconstructed_svg
+
+        graph = cg.new_graph(1, 200, 100, (0, 0, 100, 50))
+        cg.add_component(
+            graph,
+            "R1",
+            "R",
+            [{"name": "a", "point": (20, 20)}, {"name": "b", "point": (40, 20)}],
+            value="?",
+            confidence=0.8,
+            evidence=[{"kind": "stroke", "stroke": 0}],
+        )
+        cg.add_component(
+            graph,
+            "R2",
+            "R",
+            [{"name": "a", "point": (60, 20)}, {"name": "b", "point": (80, 20)}],
+            value="1k",
+            confidence=0.6,
+            evidence=[{"kind": "stroke", "stroke": 1}],
+        )
+        cg.add_wire(
+            graph,
+            [(20, 20), (40, 20)],
+            confidence=0.8,
+            evidence=[{"kind": "inferred-wire-gap", "gap": 1.2}],
+        )
+        cg.add_junction(graph, (70, 25), kind="inferred-crossing", verified=True)
+        cg.add_unknown(
+            graph,
+            "inferred_junction",
+            "Bare crossing inferred as feedback; verify <dot>.",
+            points=[(30, 15)],
+        )
+        cg.add_unknown(
+            graph,
+            "missing_value",
+            "R1 has no printed value; enter it during review.",
+            component="R1",
+        )
+        graph["warnings"].append("Check feedback polarity.")
+        cg.finalize_graph(graph)
+        issues = graph_issues(graph)
+        kinds = {issue["kind"] for issue in issues}
+        self.assertIn("inferred_junction", kinds)
+        self.assertIn("inferred_crossing", kinds)
+        self.assertIn("inferred_wire_gap", kinds)
+        self.assertIn("low_confidence_component", kinds)
+        self.assertIn("warning", kinds)
+        self.assertTrue(all(issue["message"] for issue in issues))
+        self.assertIn("R2", {issue.get("component") for issue in issues})
+        svg = reconstructed_svg(graph)
+        self.assertNotIn("<rect", svg)
+        self.assertIn('data-graph-issues="', svg)
+        self.assertIn("graph-issue-point", svg)
+        self.assertIn("graph-issue-junction", svg)
+        self.assertIn("graph-issue-component", svg)
+        self.assertIn("inferred_wire_gap", svg)
+        self.assertIn("&lt;dot&gt;", svg)
+
+    def test_review_keeps_graph_in_input_and_attaches_views_and_issues(self):
+        from . import handout
+
+        graph = cg.new_graph(1, 200, 100, (0, 0, 100, 50))
+        cg.add_component(
+            graph,
+            "R1",
+            "R",
+            [{"name": "a", "point": (20, 20)}, {"name": "b", "point": (40, 20)}],
+            value="?",
+            confidence=0.8,
+            evidence=[{"kind": "stroke", "stroke": 0}],
+        )
+        cg.add_unknown(
+            graph,
+            "missing_value",
+            "R1 has no printed value; enter it during review.",
+            component="R1",
+        )
+        cg.finalize_graph(graph)
+        item = {
+            "title": "RC graph draft",
+            "figure": "Fig. 1",
+            "page": 1,
+            "netlist": "V1 in 0 0\nR1 in out ?",
+            "config": {"source": "V1", "output": "out", "frequency": 1000, "amplitude": 1},
+            "graph": graph,
+        }
+        result = handout.review(item)
+        self.assertIs(result["graph"], graph)
+        self.assertIs(result["input"]["graph"], graph)
+        self.assertEqual(set(result["views"]), {"reconstructed", "optimized"})
+        self.assertIn("graph_issues", result)
+        self.assertTrue(
+            any("R1 has no printed value" in issue["message"] for issue in result["graph_issues"])
+        )
+        self.assertEqual(result["svg"], result["views"]["reconstructed"])
+        self.assertIn("graph-issue-component", result["svg"])
+
+    def test_cache_refresh_upgrades_graph_items_and_keeps_legacy_drafts(self):
+        from . import import_jobs
+
+        graph = cg.new_graph(1, 200, 100, (0, 0, 100, 50))
+        cg.add_component(
+            graph,
+            "R1",
+            "R",
+            [{"name": "a", "point": (20, 20), "net": "in"}, {"name": "b", "point": (40, 20), "net": "out"}],
+            value="1k",
+            evidence=[{"kind": "stroke", "stroke": 0}],
+        )
+        cg.add_component(
+            graph,
+            "R2",
+            "R",
+            [{"name": "a", "point": (40, 20), "net": "out"}, {"name": "b", "point": (60, 20), "net": "0"}],
+            value="1k",
+            evidence=[{"kind": "stroke", "stroke": 1}],
+        )
+        cg.finalize_graph(graph)
+        legacy_net = "V1 in 0 0\nR1 in out 1k\nR2 out 0 1k"
+        data = {
+            "circuits": [
+                {
+                    "title": "Graph draft",
+                    "ok": True,
+                    "netlist": legacy_net,
+                    "config": {"source": "V1", "output": "out"},
+                    "graph": graph,
+                    "views": {"reconstructed": "<svg>old</svg>", "optimized": "<svg>old</svg>"},
+                    "graph_issues": [{"kind": "old", "message": "stale"}],
+                },
+                {"title": "Legacy draft", "ok": True, "netlist": legacy_net, "config": {}},
+            ]
+        }
+        refreshed = import_jobs._refresh_cached_drawings(data)["circuits"]
+        upgraded, legacy = refreshed
+        self.assertEqual(set(upgraded["views"]), {"reconstructed", "optimized"})
+        self.assertEqual(upgraded["svg"], upgraded["views"]["reconstructed"])
+        self.assertIn("graph_issues", upgraded)
+        self.assertNotIn("stale", [issue["message"] for issue in upgraded["graph_issues"]])
+        self.assertIn("<svg", legacy["svg"])
+        self.assertNotIn("views", legacy)

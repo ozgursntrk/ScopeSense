@@ -143,14 +143,17 @@ def _apply_graph_views(item, result):
     if not isinstance(graph, dict):
         return result
     result["graph"] = graph
+    if isinstance(result.get("input"), dict):
+        result["input"]["graph"] = graph
     try:
-        from .graph_svg import graph_views
+        from .graph_svg import graph_issues, graph_views
 
+        result["graph_issues"] = graph_issues(graph)
         views = graph_views(graph)
     except (ValueError, KeyError, TypeError, ZeroDivisionError):
         return result
     result["views"] = views
-    result["svg"] = views["reconstructed"]
+    result["svg"] = views.get("reconstructed") or views.get("optimized") or result.get("svg")
     return result
 
 
@@ -190,6 +193,7 @@ def review(item):
             "page",
             "variants",
             "steps",
+            "graph",
         )
         if k in item
     }

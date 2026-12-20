@@ -248,7 +248,7 @@ class UniversalSpiceAndSchematicTests(SimpleTestCase):
             self.assertTrue(post.call_args.args[0].endswith("/v1/chat/completions"))
 
         # Verify cache key separates quality presets so Flash & Flash-Lite never collide
-        self.assertEqual(import_jobs.CACHE_VERSION, "v5")
+        self.assertEqual(import_jobs.CACHE_VERSION, "v6")
         # Verify single-ended m15/15 rail inference on transistor pins
         notes = []
         inferred = experiment_cases.rails(
