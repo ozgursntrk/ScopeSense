@@ -81,7 +81,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [progress, report, update, section-save, section-approve, merge-sections, split, publish, archive]
+          enum: [progress, report, update, section-save, section-approve, merge-sections, split, publish, archive, release]
     post:
       summary: Update student progress/discussion, generate unified multi-section PDF report, or manage sections as instructor
       responses:
@@ -104,7 +104,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [answer, hint, measure, csv, read, confirm, trace, transfer, diagram, tolerances, sweep, bode, whatif, drawing, rebuild, uploadasc, ltspice, asc, cir, ask, voice, speak, notes, feedback, report]
+          enum: [answer, hint, measure, csv, read, confirm, trace, transfer, diagram, tolerances, sweep, bode, whatif, drawing, rebuild, uploadasc, ltspice, asc, cir, ask, voice, speak, notes, feedback, report, submit]
     post:
       summary: Perform one laboratory action
       requestBody:
@@ -120,7 +120,7 @@ paths:
         - in: path
           name: action
           required: true
-          schema: {type: string, enum: [extract, import, import-start, import-status, preview, resolve, notes, asc, simulate, save, archive]}
+          schema: {type: string, enum: [extract, import, import-start, import-status, preview, resolve, notes, asc, simulate, save, archive, release]}
       requestBody:
         $ref: '#/components/requestBodies/Action'
       responses:

@@ -1,6 +1,7 @@
 let currentAssignment = null, assignmentTab = 0, secApprovedNet = null;
 
 async function openAssignment(id, sectionId = null, nextTab = 0) {
+ clearTransientState();
  currentAssignment = await api('assignments/' + id + (sectionId ? '/section/' + sectionId : ''));
  lab = currentAssignment.active_section;
  assignmentTab = nextTab;
@@ -40,9 +41,13 @@ function renderStudentAssignment(a) {
     <div class="tag">${esc(a.course || 'Multi-section lab')} · ${a.sections.length} sections</div>
     <h1>${esc(a.title)}</h1>
    </div>
-   <span class="pill ${a.submitted_at ? 'inside' : ''}">${a.submitted_at ? 'Submitted' : doneSecs + ' / ' + a.sections.length + ' sections complete'}</span>
+   <div class="row">
+    ${modeBadge(a)}
+    <span class="pill ${a.submitted_at ? 'inside' : ''}">${a.submitted_at ? 'Submitted' : doneSecs + ' / ' + a.sections.length + ' sections complete'}</span>
+   </div>
   </div>
   <p>${esc(a.summary)}</p>
+  ${isExamLocked(a) ? `<div class="note warn gap"><b>Exam mode active</b> · ${a.policy?.hide_expected ? 'Expected values and reference plots are hidden until results are released. ' : ''}${a.policy?.ai_mode === 'disabled' ? 'AI assistant and hints are disabled.' : `Conceptual hints only (max ${a.policy?.max_hints ?? 1}).`}${a.policy?.max_attempts ? ` Attempt limit: ${a.policy.max_attempts} per item.` : ''}</div>` : ''}
   <div class="stripe"><div id="assignProgress" style="width:${Math.round(100 * totalDone / totalCount)}%"></div></div>
   <div class="mobile-sec-select gap">
    <label>Active section
@@ -76,7 +81,7 @@ function renderStudentAssignment(a) {
   </div>`;
 
  if (tab === 5) return renderAssignmentReport(a);
- if (!lab.simulation || !lab.simulation.wave) {
+ if (!lab.simulation || (!lab.simulation.wave && !lab.simulation.redacted)) {
   show('<div class="card"><p>This section does not have a simulated reference yet.</p></div>');
   return;
  }
@@ -135,6 +140,7 @@ function renderInstructorAssignment(a) {
     <h1>${esc(a.title)}</h1>
    </div>
    <div class="row">
+    ${modeBadge(a)}
     <span class="pill ${a.published ? 'inside' : ''}">${a.published ? 'Published' : a.archived ? 'Archived' : 'Draft'}</span>
     <span class="pill">${readyApproved}/${reqSecs.length} required approved</span>
    </div>
@@ -148,12 +154,20 @@ function renderInstructorAssignment(a) {
 }
 
 function renderInstructorAssignmentResults(a) {
- const rows = (a.class_progress || []).map(s => `<tr><td>${esc(s.name)}</td><td>${s.done} / ${a.count}</td><td>${s.outside}</td><td>${s.hints}</td><td>${s.submitted_at ? new Date(s.submitted_at).toLocaleString() : 'In progress'}</td></tr>`).join('');
+ const rows = (a.class_progress || []).map(s => `<tr><td>${esc(s.name)}</td><td>${s.done} / ${a.count}</td><td>${s.outside}</td><td>${s.hints}${s.help_log?.length ? ' <details><summary>Log</summary>' + list(s.help_log.map(e => e.kind + ': ' + e.detail)) + '</details>' : ''}</td><td>${s.submitted_at ? new Date(s.submitted_at).toLocaleString() : 'In progress'}</td></tr>`).join('');
  const secRows = a.sections.map((s, i) => `<tr><td>${i + 1}. ${esc(s.title)}</td><td>${s.stats?.students?.length || 0}</td><td>${s.stats?.hints || 0}</td><td>${s.approved ? '<span class="inside">Approved</span>' : '<span class="borderline">Pending</span>'}</td></tr>`).join('');
+ const releaseBtn = a.mode === 'exam' ? `<div class="actions"><button class="${a.policy?.results_released ? 'alt' : ''}" onclick="toggleAssignmentRelease(${!a.policy?.results_released})">${a.policy?.results_released ? 'Lock exam results' : 'Release exam results to students'}</button></div>` : '';
  show(`<div class="cols">
-  <div>${section('Student progress', `<div class="table"><table><tr><th>Student</th><th>Readings</th><th>Outside</th><th>Help</th><th>Status</th></tr>${rows || '<tr><td colspan="5">No student activity yet.</td></tr>'}</table></div>`)}</div>
+  <div>${section('Student progress & help audit', `${releaseBtn}<div class="table gap"><table><tr><th>Student</th><th>Readings</th><th>Outside</th><th>Help</th><th>Status</th></tr>${rows || '<tr><td colspan="5">No student activity yet.</td></tr>'}</table></div>`)}</div>
   <div>${section('Section overview', `<div class="table"><table><tr><th>Section</th><th>Students</th><th>Help</th><th>Approval</th></tr>${secRows}</table></div>`)}</div>
  </div>`);
+}
+
+async function toggleAssignmentRelease(released) {
+ currentAssignment = await api('assignments/' + currentAssignment.id + '/release', { released });
+ lab = currentAssignment.active_section;
+ renderAssignment();
+ toast(released ? 'Exam results released to students.' : 'Exam results locked.');
 }
 
 function renderInstructorAssignmentEditor(a, allReady) {
@@ -185,9 +199,13 @@ function renderInstructorAssignmentEditor(a, allReady) {
     ${field('Course', 'assignCourse', a.config?.course || '')}
    </div>
    <label>Lab overview<textarea id="assignSummary" rows="2">${esc(a.summary)}</textarea></label>
+   <details ${a.mode === 'exam' ? 'open' : ''}><summary>Assessment mode & AI policy (${esc(a.mode || 'practice')})</summary>
+    <div class="gap">${policyEditorHtml('assignPol', a.mode || 'practice', a.policy || {})}</div>
+   </details>
    <div class="actions">
-    <button class="alt" onclick="saveAssignmentMeta()">Save lab info</button>
+    <button class="alt" onclick="saveAssignmentMeta()">Save lab & mode</button>
     <button ${allReady ? '' : 'disabled'} onclick="publishCurrentAssignment()">Publish whole lab</button>
+    ${a.mode === 'exam' && a.published ? `<button class="alt" onclick="toggleAssignmentRelease(${!a.policy?.results_released})">${a.policy?.results_released ? 'Lock results' : 'Release results'}</button>` : ''}
     ${a.published ? '<button class="alt" onclick="archiveCurrentAssignment()">Archive lab</button>' : ''}
    </div>
   </div>
@@ -296,6 +314,7 @@ async function saveAssignmentMeta() {
   title: val('assignTitle'),
   course: val('assignCourse'),
   summary: val('assignSummary'),
+  ...readPolicyEditor('assignPol'),
  });
  currentAssignment = res;
  lab = res.active_section;

@@ -9,6 +9,15 @@ from django.utils import timezone
 from .analytics import latest, stats
 from .experiment_cases import run_variants
 from .models import AssignmentProgress, Experiment, LabAssignment, LabSection, Session
+from .policy import (
+    effective_policy,
+    hide_expected_for,
+    normalize_policy,
+    public_policy,
+    redact_readings,
+    redact_simulation,
+    redact_student_state,
+)
 from .schematic import svg
 from .spice import UNITS, SpiceRunner, bounded, expected
 
@@ -193,6 +202,7 @@ def create_assignment(user, data):
     if import_key:
         cfg["import_key"] = import_key
 
+    pol = normalize_policy(data.get("mode", "practice"), data.get("policy"))
     assignment = LabAssignment.objects.create(
         author=user,
         title=title,
@@ -200,6 +210,8 @@ def create_assignment(user, data):
         source=source_text,
         pages=pages,
         config=cfg,
+        mode=pol["mode"],
+        policy=pol,
         published=False,
         archived=False,
     )
@@ -219,6 +231,8 @@ def create_assignment(user, data):
             questions=payload["questions"],
             readings=payload["readings"],
             simulation=payload["simulation"],
+            mode=pol["mode"],
+            policy=pol,
             published=False,
             grouped=True,
         )
@@ -252,6 +266,8 @@ def clone_assignment_for_edit(assignment):
         source=assignment.source,
         pages=deepcopy(assignment.pages),
         config=old_cfg,
+        mode=assignment.mode,
+        policy=deepcopy(assignment.policy),
         published=False,
         archived=False,
     )
@@ -269,6 +285,8 @@ def clone_assignment_for_edit(assignment):
             questions=deepcopy(old_exp.questions),
             readings=deepcopy(old_exp.readings),
             simulation=deepcopy(old_exp.simulation),
+            mode=assignment.mode,
+            policy=deepcopy(assignment.policy),
             published=False,
             grouped=True,
         )
@@ -318,6 +336,17 @@ def update_assignment(assignment, data):
         cfg = deepcopy(assignment.config or {})
         cfg["course"] = str(data["course"] or "")[:80]
         assignment.config = cfg
+    if "mode" in data or "policy" in data:
+        pol = normalize_policy(
+            data.get("mode", assignment.mode),
+            data.get("policy", assignment.policy),
+        )
+        assignment.mode = pol["mode"]
+        assignment.policy = pol
+        for sec in assignment.sections.select_related("experiment"):
+            sec.experiment.mode = pol["mode"]
+            sec.experiment.policy = pol
+            sec.experiment.save(update_fields=["mode", "policy"])
 
     sections_by_id = {s.pk: s for s in assignment.sections.select_related("experiment")}
 
@@ -679,9 +708,24 @@ def archive_assignment(assignment):
     return assignment
 
 
+@transaction.atomic
+def release_assignment(assignment, released=True):
+    """Release or re-lock Exam results without mutating student sessions or cloning."""
+    pol = normalize_policy(assignment.mode, assignment.policy)
+    pol["results_released"] = bool(released)
+    assignment.policy = pol
+    assignment.save(update_fields=["policy", "updated"])
+    for sec in assignment.sections.select_related("experiment"):
+        sec.experiment.policy = pol
+        sec.experiment.save(update_fields=["policy"])
+    return assignment
+
+
 def assignment_summary(assignment, user):
     sections = list(assignment.sections.select_related("experiment").order_by("order", "id"))
     first_sim = next((s.experiment.simulation for s in sections if s.experiment.simulation), {})
+    pol = effective_policy(assignment)
+    hide = hide_expected_for(assignment, user)
     total_readings = sum(len(s.experiment.readings) for s in sections)
     approved_count = sum(1 for s in sections if s.approved)
     incomplete_count = sum(
@@ -691,10 +735,12 @@ def assignment_summary(assignment, user):
         "id": assignment.pk,
         "assignment_id": assignment.pk,
         "kind": "assignment",
+        "mode": pol["mode"],
+        "policy": public_policy(pol, staff=user.is_staff),
         "course": (assignment.config or {}).get("course", ""),
         "title": assignment.title,
         "summary": assignment.summary,
-        "mini": first_sim.get("wave", [])[::6] if first_sim else [],
+        "mini": [] if hide else (first_sim.get("wave", [])[::6] if first_sim else []),
         "count": total_readings,
         "section_count": len(sections),
         "approved_count": approved_count,
@@ -726,7 +772,7 @@ def assignment_summary(assignment, user):
             done_readings += d_cnt
             if s.experiment.readings and d_cnt >= len(s.experiment.readings):
                 done_sections += 1
-            if sess and sess.analysis and not fault:
+            if not hide and sess and sess.analysis and not fault:
                 fault = sess.analysis.get("label")
         prog = assignment.progress_entries.filter(student=user).first()
         item["done"] = done_readings
@@ -734,7 +780,7 @@ def assignment_summary(assignment, user):
         item["active_section_id"] = prog.active_section_id if prog else None
         item["submitted_at"] = prog.submitted_at if prog else None
         item["last"] = prog.updated if prog else None
-        item["fault"] = fault
+        item["fault"] = None if hide else fault
     return item
 
 
@@ -742,6 +788,8 @@ def section_detail_payload(section, user):
     from .views import student_state, summary, with_expected
 
     exp = section.experiment
+    pol = effective_policy(section.assignment)
+    hide = hide_expected_for(section.assignment, user)
     has_sim = bool(exp.simulation)
     try:
         drawing = svg(exp.netlist) if exp.netlist.strip() else ""
@@ -749,10 +797,14 @@ def section_detail_payload(section, user):
         drawing = ""
     payload = {
         **(
-            summary(exp)
+            summary(exp, user=user)
             if has_sim
             else {
                 "id": exp.pk,
+                "kind": "experiment",
+                "section_count": 1,
+                "mode": pol["mode"],
+                "policy": public_policy(pol, staff=user.is_staff),
                 "course": exp.config.get("course", ""),
                 "title": exp.title,
                 "summary": exp.summary,
@@ -775,8 +827,12 @@ def section_detail_payload(section, user):
         "ready": has_sim and not section.incomplete_reason,
         "netlist": exp.netlist,
         "config": exp.config,
-        "readings": with_expected(exp) if has_sim else exp.readings,
-        "simulation": exp.simulation,
+        "readings": (
+            redact_readings(exp.readings)
+            if hide
+            else (with_expected(exp) if has_sim else exp.readings)
+        ),
+        "simulation": redact_simulation(exp.simulation) if hide else exp.simulation,
         "svg": drawing,
         "source": exp.source,
     }
@@ -788,9 +844,15 @@ def section_detail_payload(section, user):
         )
     else:
         s, _ = Session.objects.get_or_create(student=user, lab=exp)
+        state = student_state(s)
+        if hide:
+            state = redact_student_state(state, s, pol)
+        else:
+            state["submitted_at"] = s.submitted_at
+            state["help_used"] = len(s.help_log or [])
         payload.update(
             questions=[{"text": q["text"], "unit": q.get("unit", "")} for q in exp.questions],
-            **student_state(s),
+            **state,
         )
     return payload
 
@@ -857,7 +919,11 @@ def assignment_detail(assignment, user, section_id=None):
             done = len(latest(sess)) if sess else 0
             row["done"] = done
             row["completed"] = bool(exp.readings) and done >= len(exp.readings)
-            row["fault"] = sess.analysis.get("label") if sess and sess.analysis else None
+            row["fault"] = (
+                None
+                if hide_expected_for(assignment, user)
+                else (sess.analysis.get("label") if sess and sess.analysis else None)
+            )
             row["has_notes"] = bool(sess and sess.notes.strip())
         section_rows.append(row)
 
@@ -882,24 +948,45 @@ def assignment_detail(assignment, user, section_id=None):
                 uname = sess.student.username
                 rec = student_rows.setdefault(
                     uname,
-                    {"name": uname, "done": 0, "outside": 0, "hints": 0, "submitted_at": None},
+                    {
+                        "name": uname,
+                        "done": 0,
+                        "outside": 0,
+                        "hints": 0,
+                        "help_log": [],
+                        "submitted_at": None,
+                    },
                 )
                 d = latest(sess)
                 rec["done"] += len(d)
                 rec["outside"] += sum(v["status"] == "outside" for v in d.values())
-                rec["hints"] += sum(p.get("level", 0) for p in sess.progress.values())
+                prelab_hints = sum(p.get("level", 0) for p in sess.progress.values())
+                rec["hints"] += max(prelab_hints, len(sess.help_log or []))
+                rec["help_log"].extend(sess.help_log or [])
         for p in assignment.progress_entries.select_related("student"):
             rec = student_rows.setdefault(
                 p.student.username,
-                {"name": p.student.username, "done": 0, "outside": 0, "hints": 0, "submitted_at": None},
+                {
+                    "name": p.student.username,
+                    "done": 0,
+                    "outside": 0,
+                    "hints": 0,
+                    "help_log": [],
+                    "submitted_at": None,
+                },
             )
             rec["submitted_at"] = p.submitted_at
+        for rec in student_rows.values():
+            rec["help_log"] = rec["help_log"][-30:]
         result["class_progress"] = sorted(student_rows.values(), key=lambda r: r["name"])
     return result
 
 
 def update_progress(assignment, user, data):
+    from .policy import is_exam_locked
+
     progress, _ = AssignmentProgress.objects.get_or_create(assignment=assignment, student=user)
+    locked = is_exam_locked(assignment, user)
     changed = []
     if "active_section_id" in data and data["active_section_id"] is not None:
         sec = assignment.sections.filter(pk=int(data["active_section_id"])).first()
@@ -908,7 +995,10 @@ def update_progress(assignment, user, data):
         progress.active_section = sec
         changed.append("active_section")
     if "notes" in data:
-        progress.notes = str(data["notes"] or "").strip()[:10000]
+        new_notes = str(data["notes"] or "").strip()[:10000]
+        if locked and progress.submitted_at is not None and new_notes != progress.notes:
+            raise ValueError("This exam has already been submitted.")
+        progress.notes = new_notes
         changed.append("notes")
     if data.get("submit") is True and progress.submitted_at is None:
         progress.submitted_at = timezone.now()

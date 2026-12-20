@@ -71,4 +71,23 @@ void main() {
     expect(catalogProgressText(grouped), '2/7 sections · 4 / 14 measurements');
     expect(isGroupedLab({'kind': 'experiment', 'done': 1, 'count': 5}), false);
   });
+  test('practice and exam policy helpers', () {
+    final lockedExam = <String, dynamic>{
+      'mode': 'exam',
+      'policy': {'results_released': false, 'hide_expected': true},
+    };
+    final releasedExam = <String, dynamic>{
+      'mode': 'exam',
+      'policy': {'results_released': true, 'hide_expected': true},
+    };
+    final practice = <String, dynamic>{'mode': 'practice', 'policy': {}};
+    expect(isExamLocked(lockedExam), true);
+    expect(isExpectedHidden(lockedExam), true);
+    expect(modeLabel(lockedExam), 'Exam mode');
+    expect(isExamLocked(releasedExam), false);
+    expect(isExpectedHidden(releasedExam), false);
+    expect(modeLabel(releasedExam), 'Exam · Released');
+    expect(isExamLocked(practice), false);
+    expect(modeLabel(practice), 'Practice');
+  });
 }

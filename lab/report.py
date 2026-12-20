@@ -95,7 +95,7 @@ def graph(sim, measured, log=False):
     return d
 
 
-def report(lab, s):
+def report(lab, s, *, hide_expected=False):
     buf = BytesIO()
     doc = SimpleDocTemplate(
         buf,
@@ -121,21 +121,37 @@ def report(lab, s):
         )
 
     data = latest(s)
-    rows = [["Measurement", "Expected", "Measured", "Error", "Status"]]
-    for i, f in enumerate(lab.readings):
-        key = f["metric"]
-        v = data.get(str(i))
-        unit = " " + UNITS[key]
-        rows.append(
-            [
-                p(f["label"] + (f" at {f['frequency']:g} Hz" if f.get("frequency") else ""), 9),
-                f"{target(lab.simulation, f):.5g}" + unit,
-                f"{v['value']:.5g}" + unit if v else "—",
-                f"{v['error']:.2f}%" if v and v["error"] is not None else "—",
-                v["status"] if v else "pending",
-            ]
-        )
-    table = Table(rows, colWidths=[154, 104, 100, 66, 77], repeatRows=1)
+    if hide_expected:
+        rows = [["Measurement", "Measured", "Status"]]
+        for i, f in enumerate(lab.readings):
+            key = f["metric"]
+            v = data.get(str(i))
+            unit = " " + UNITS[key]
+            rows.append(
+                [
+                    p(f["label"] + (f" at {f['frequency']:g} Hz" if f.get("frequency") else ""), 9),
+                    f"{v['value']:.5g}" + unit if v else "—",
+                    "recorded" if v else "pending",
+                ]
+            )
+        col_widths = [260, 141, 100]
+    else:
+        rows = [["Measurement", "Expected", "Measured", "Error", "Status"]]
+        for i, f in enumerate(lab.readings):
+            key = f["metric"]
+            v = data.get(str(i))
+            unit = " " + UNITS[key]
+            rows.append(
+                [
+                    p(f["label"] + (f" at {f['frequency']:g} Hz" if f.get("frequency") else ""), 9),
+                    f"{target(lab.simulation, f):.5g}" + unit,
+                    f"{v['value']:.5g}" + unit if v else "—",
+                    f"{v['error']:.2f}%" if v and v["error"] is not None else "—",
+                    v["status"] if v else "pending",
+                ]
+            )
+        col_widths = [154, 104, 100, 66, 77]
+    table = Table(rows, colWidths=col_widths, repeatRows=1)
     table.setStyle(
         TableStyle(
             [
@@ -155,52 +171,73 @@ def report(lab, s):
             ]
         )
     )
+    header_tag = (
+        "SCOPESENSE     /     EXAM SUBMISSION (RESULTS PENDING RELEASE)"
+        if hide_expected
+        else "SCOPESENSE     /     LAB REPORT DRAFT"
+    )
+    subtitle = (
+        f"{s.student.username}    ·    {timezone.localdate()}    ·    Exam mode"
+        if hide_expected
+        else f"{s.student.username}    ·    {timezone.localdate()}    ·    ngspice reference"
+    )
     items = [
-        p("SCOPESENSE     /     LAB REPORT DRAFT", 10, "#00796e"),
+        p(header_tag, 10, "#00796e"),
         p(lab.title, 21),
-        p(f"{s.student.username}    ·    {timezone.localdate()}    ·    ngspice reference"),
+        p(subtitle),
         table,
         Spacer(1, 14),
     ]
     sim = lab.simulation
-    for title, a, b, log in [
-        (
-            "Output voltage (V) vs time (ms)",
-            sim["wave"],
-            s.analysis.get("wave", []),
-            False,
-        ),
-        ("AC gain (dB) vs frequency (Hz)", sim["ac"], s.bode, True),
-    ]:
-        items.append(
-            KeepTogether(
-                [
-                    p(
-                        title
-                        + (
-                            "    /    Teal reference, orange measured"
-                            if b
-                            else "    /    Reference only"
+    if hide_expected:
+        # Never include simulated reference curves in an unreleased exam report.
+        for title, measured, log in [
+            ("Recorded waveform (V vs ms)", s.analysis.get("wave", []), False),
+            ("Recorded Bode points (dB vs Hz)", s.bode, True),
+        ]:
+            if len(measured) > 1:
+                items.append(KeepTogether([p(title, 10), graph([], measured, log), Spacer(1, 10)]))
+    else:
+        for title, a, b, log in [
+            (
+                "Output voltage (V) vs time (ms)",
+                sim["wave"],
+                s.analysis.get("wave", []),
+                False,
+            ),
+            ("AC gain (dB) vs frequency (Hz)", sim["ac"], s.bode, True),
+        ]:
+            items.append(
+                KeepTogether(
+                    [
+                        p(
+                            title
+                            + (
+                                "    /    Teal reference, orange measured"
+                                if b
+                                else "    /    Reference only"
+                            ),
+                            10,
                         ),
-                        10,
+                        graph(a, b, log),
+                        Spacer(1, 10),
+                    ]
+                )
+            )
+        if s.analysis and s.analysis.get("label"):
+            items.append(
+                p("Signal check · " + s.analysis["label"] + "  —  " + " ".join(s.analysis["advice"]))
+            )
+            items.append(
+                p(
+                    "    ".join(
+                        f"{key}: {v:.4g}"
+                        for key, v in (s.analysis.get("metrics") or {}).items()
+                        if v is not None
                     ),
-                    graph(a, b, log),
-                    Spacer(1, 10),
-                ]
+                    9,
+                )
             )
-        )
-    if s.analysis:
-        items.append(
-            p("Signal check · " + s.analysis["label"] + "  —  " + " ".join(s.analysis["advice"]))
-        )
-        items.append(
-            p(
-                "    ".join(
-                    f"{key}: {v:.4g}" for key, v in s.analysis["metrics"].items() if v is not None
-                ),
-                9,
-            )
-        )
     items.extend(
         [
             p("Student interpretation", 13, "#00796e"),
@@ -211,7 +248,7 @@ def report(lab, s):
     return buf.getvalue()
 
 
-def assignment_report(assignment, user):
+def assignment_report(assignment, user, *, hide_expected=False):
     """Generate one unified PDF report covering every section of a multi-section lab."""
     from .models import AssignmentProgress, Session
 
@@ -252,7 +289,13 @@ def assignment_report(assignment, user):
         else "Draft"
     )
     items = [
-        p("SCOPESENSE     /     MULTI-SECTION LAB REPORT", 10, "#00796e"),
+        p(
+            "SCOPESENSE     /     EXAM MULTI-SECTION SUBMISSION (RESULTS PENDING RELEASE)"
+            if hide_expected
+            else "SCOPESENSE     /     MULTI-SECTION LAB REPORT",
+            10,
+            "#00796e",
+        ),
         p(assignment.title, 21),
         p(
             f"{user.username}    ·    {timezone.localdate()}    ·    "
@@ -261,7 +304,11 @@ def assignment_report(assignment, user):
     ]
 
     # Overview table across all sections
-    overview = [["Section", "Source", "Completed", "Outside", "Signal check"]]
+    overview = (
+        [["Section", "Source", "Recorded"]]
+        if hide_expected
+        else [["Section", "Source", "Completed", "Outside", "Signal check"]]
+    )
     section_sessions = []
     for idx, sec in enumerate(sections, 1):
         exp = sec.experiment
@@ -271,18 +318,27 @@ def assignment_report(assignment, user):
         ref_loc = " · ".join(
             part for part in (sec.figure, f"p. {sec.source_page}" if sec.source_page else "") if part
         )
-        overview.append(
-            [
-                p(f"{idx}. {sec.title}", 9),
-                ref_loc or "—",
-                f"{len(data)} / {len(exp.readings)}",
-                str(outside),
-                sess.analysis.get("label", "—") if sess and sess.analysis else "—",
-            ]
-        )
+        if hide_expected:
+            overview.append(
+                [p(f"{idx}. {sec.title}", 9), ref_loc or "—", f"{len(data)} / {len(exp.readings)}"]
+            )
+        else:
+            overview.append(
+                [
+                    p(f"{idx}. {sec.title}", 9),
+                    ref_loc or "—",
+                    f"{len(data)} / {len(exp.readings)}",
+                    str(outside),
+                    sess.analysis.get("label", "—") if sess and sess.analysis else "—",
+                ]
+            )
         section_sessions.append((idx, sec, exp, sess, data))
 
-    ov_table = Table(overview, colWidths=[185, 86, 70, 58, 102], repeatRows=1)
+    ov_table = Table(
+        overview,
+        colWidths=[275, 130, 96] if hide_expected else [185, 86, 70, 58, 102],
+        repeatRows=1,
+    )
     ov_table.setStyle(
         TableStyle(
             [
@@ -315,21 +371,42 @@ def assignment_report(assignment, user):
         if exp.summary:
             items.append(p(exp.summary, 9, "#536b7b"))
 
-        rows = [["Measurement", "Expected", "Measured", "Error", "Status"]]
-        for i, f in enumerate(exp.readings):
-            key = f["metric"]
-            v = data.get(str(i))
-            unit = " " + UNITS[key]
-            rows.append(
-                [
-                    p(f["label"] + (f" at {f['frequency']:g} Hz" if f.get("frequency") else ""), 9),
-                    f"{target(exp.simulation, f):.5g}" + unit,
-                    f"{v['value']:.5g}" + unit if v else "—",
-                    f"{v['error']:.2f}%" if v and v["error"] is not None else "—",
-                    v["status"] if v else "pending",
-                ]
-            )
-        table = Table(rows, colWidths=[154, 104, 100, 66, 77], repeatRows=1)
+        if hide_expected:
+            rows = [["Measurement", "Measured", "Status"]]
+            for i, f in enumerate(exp.readings):
+                key = f["metric"]
+                v = data.get(str(i))
+                unit = " " + UNITS[key]
+                rows.append(
+                    [
+                        p(
+                            f["label"] + (f" at {f['frequency']:g} Hz" if f.get("frequency") else ""),
+                            9,
+                        ),
+                        f"{v['value']:.5g}" + unit if v else "—",
+                        "recorded" if v else "pending",
+                    ]
+                )
+            table = Table(rows, colWidths=[260, 141, 100], repeatRows=1)
+        else:
+            rows = [["Measurement", "Expected", "Measured", "Error", "Status"]]
+            for i, f in enumerate(exp.readings):
+                key = f["metric"]
+                v = data.get(str(i))
+                unit = " " + UNITS[key]
+                rows.append(
+                    [
+                        p(
+                            f["label"] + (f" at {f['frequency']:g} Hz" if f.get("frequency") else ""),
+                            9,
+                        ),
+                        f"{target(exp.simulation, f):.5g}" + unit,
+                        f"{v['value']:.5g}" + unit if v else "—",
+                        f"{v['error']:.2f}%" if v and v["error"] is not None else "—",
+                        v["status"] if v else "pending",
+                    ]
+                )
+            table = Table(rows, colWidths=[154, 104, 100, 66, 77], repeatRows=1)
         table.setStyle(
             TableStyle(
                 [
@@ -354,32 +431,53 @@ def assignment_report(assignment, user):
         sim = exp.simulation
         analysis = sess.analysis if sess else {}
         bode = sess.bode if sess else []
-        for title, a, b, log in [
-            ("Output voltage (V) vs time (ms)", sim.get("wave", []), analysis.get("wave", []), False),
-            ("AC gain (dB) vs frequency (Hz)", sim.get("ac", []), bode, True),
-        ]:
-            if a:
-                items.append(
-                    KeepTogether(
-                        [
-                            p(
-                                title
-                                + (
-                                    "    /    Teal reference, orange measured"
-                                    if b
-                                    else "    /    Reference only"
+        if hide_expected:
+            for title, measured, log in [
+                ("Recorded waveform (V vs ms)", analysis.get("wave", []), False),
+                ("Recorded Bode points (dB vs Hz)", bode, True),
+            ]:
+                if len(measured) > 1:
+                    items.append(
+                        KeepTogether([p(title, 9), graph([], measured, log), Spacer(1, 8)])
+                    )
+        else:
+            for title, a, b, log in [
+                (
+                    "Output voltage (V) vs time (ms)",
+                    sim.get("wave", []),
+                    analysis.get("wave", []),
+                    False,
+                ),
+                ("AC gain (dB) vs frequency (Hz)", sim.get("ac", []), bode, True),
+            ]:
+                if a:
+                    items.append(
+                        KeepTogether(
+                            [
+                                p(
+                                    title
+                                    + (
+                                        "    /    Teal reference, orange measured"
+                                        if b
+                                        else "    /    Reference only"
+                                    ),
+                                    9,
                                 ),
-                                9,
-                            ),
-                            graph(a, b, log),
-                            Spacer(1, 8),
-                        ]
+                                graph(a, b, log),
+                                Spacer(1, 8),
+                            ]
+                        )
+                    )
+            if analysis and analysis.get("label"):
+                items.append(
+                    p(
+                        "Signal check · "
+                        + analysis["label"]
+                        + "  —  "
+                        + " ".join(analysis.get("advice", [])),
+                        9,
                     )
                 )
-        if analysis and analysis.get("label"):
-            items.append(
-                p("Signal check · " + analysis["label"] + "  —  " + " ".join(analysis.get("advice", [])), 9)
-            )
         if sess and sess.notes.strip():
             items.append(p("Section notes: " + sess.notes.strip(), 9))
         items.append(Spacer(1, 12))

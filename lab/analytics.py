@@ -24,8 +24,9 @@ def stats(lab):
     for s in lab.sessions.select_related("student").prefetch_related("entries"):
         data = latest(s)
         n = sum(p.get("level", 0) for p in s.progress.values())
-        hints += n
-        if s.analysis:
+        help_events = list(s.help_log or [])
+        hints += max(n, len(help_events))
+        if s.analysis and s.analysis.get("label"):
             counts[s.analysis["label"]] += 1
         for k, row in data.items():
             item = fields[int(k)]
@@ -35,7 +36,9 @@ def stats(lab):
             {
                 "name": s.student.username,
                 "count": len(data),
-                "hints": n,
+                "hints": max(n, len(help_events)),
+                "help_log": help_events[-20:],
+                "submitted_at": s.submitted_at,
                 "outside": sum(row["status"] == "outside" for row in data.values()),
             }
         )

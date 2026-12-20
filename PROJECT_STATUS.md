@@ -6,22 +6,23 @@
 
 - **Repository:** `https://github.com/ozgursntrk/ScopeSense`
 - **Base `main` commit:** `6875666` (`Merge pull request #7 from ozgursntrk/codex/sine-bjt-review`, 2026-12-20)
-- **Active working branch:** `feat/lab-assignments` (branched directly from `main` at `6875666`)
-- **Open GitHub PRs:** None (PRs #1–#7 are all merged into `main`)
+- **Active working branch:** `feat/practice-exam-modes` (stacked on `feat/lab-assignments` `c5f9eb9`, which passed GitHub Actions `#50633864080` — both `api` and `android` GREEN)
+- **Phase 1 PR branch on GitHub:** `origin/feat/lab-assignments` (`c5f9eb9`) — CI **PASSED** (`api` + `android`)
 - **Latest CI run on `main` (`6875666`):** `ScopeSense checks` run `#50623747928` — **PASSED** (`api` + `android`)
 - **Preserved local untracked files (do not commit unless requested):** `Proposal/`, `ScopeSense-Antigravity.docx`, `ScopeSense-Antigravity.md`
 
 ## 2. Verified Test Results (2026-12-20)
 
-All checks executed on branch `feat/lab-assignments` using `%LOCALAPPDATA%\ScopeSense\venv\Scripts\python.exe` and local Flutter 3.50.1:
+All checks executed on branch `feat/practice-exam-modes` using `%LOCALAPPDATA%\ScopeSense\venv\Scripts\python.exe` and local Flutter 3.50.1:
 
 | Check | Command | Result |
 | --- | --- | --- |
 | Python lint | `python -m ruff check .` | **PASS** (0 issues) |
-| Django test suite | `python manage.py test --noinput` | **PASS** (103/103 tests in 32.6 s) |
+| Django test suite | `python manage.py test --noinput` | **PASS** (106/106 tests) |
 | Flutter static analysis | `flutter analyze` (in `mobile/`) | **PASS** (0 issues) |
-| Flutter unit/widget tests | `flutter test` (in `mobile/`) | **PASS** (7/7 tests) |
-| Live Browser E2E | Isolated Waitress (`127.0.0.1:8473`), Student + Instructor flows | **PASS** (11/11 steps, 0 JS console errors) |
+| Flutter unit/widget tests | `flutter test` (in `mobile/`) | **PASS** (8/8 tests) |
+| Phase 1 GitHub Actions CI | `ScopeSense checks #50633864080` on `feat/lab-assignments` | **PASS** (`api` + `android`) |
+| Live Browser E2E | Isolated Waitress (`127.0.0.1:8473`), Student + Instructor flows | **PASS** (0 JS console errors) |
 
 ## 3. Completed Features (Verified in Source)
 
@@ -47,6 +48,13 @@ All checks executed on branch `feat/lab-assignments` using `%LOCALAPPDATA%\Scope
   - Vanilla JS browser workspace (instructor studio + student bench) and Flutter Android student app with JWT auth, measurements, pre-lab hints, scope capture, circuit exploration, voice/text assistant, and single-experiment ReportLab PDF export.
 
 ## 4. Known Bugs, Electrical Issues & Technical Gaps
+
+### Resolved in Phase 2 (`feat/practice-exam-modes`)
+- **Practice & Exam policy engine (`lab/policy.py`, `lab/migrations/0003_practice_exam_modes.py`):**
+  - Pinned per-revision `mode` (`practice` | `exam`) and `policy` (`ai_mode`, `hide_expected`, `max_hints`, `max_attempts`, `allow_photo_metrics`, `allow_exploration`, `results_released`, `approved_hints`) on both `Experiment` and `LabAssignment`, plus server-side `Session.submitted_at` and `Session.help_log`.
+  - Zero-leak backend enforcement across `labs()`, `detail()`, `act()`, `assignments.py`, `assistant.py`, and `report.py`: before instructor release, Exam mode omits expected values, tolerances, error %, pass/fail verdicts, reference plots, `mini` thumbnails, worked solutions, and reference-based fault diagnoses; blocks `whatif`/`sweep`/`tolerances`/`ltspice`/`asc`/`cir`/`drawing`/`uploadasc`/`rebuild` (403); defaults oscilloscope photo handling to capture-only; enforces attempt & hint limits; logs all help requests; locks writes after submission; and lets instructors release results (`POST /api/studio/release/` and `/api/assignments/<id>/release/`).
+  - Full Web UI (`app.js`, `studio.js`, `assignment.js`, `student.js`) and Flutter Android (`mobile/lib/main.dart`) parity with transient Practice cache clearing when switching assignments.
+  - Exhaustive raw-HTTP & PDF zero-leak security test suite (`lab/test_modes.py`).
 
 ### Resolved in Phase 1 (`feat/lab-assignments`)
 - **Single PDF – Single Lab architecture implemented:** Added reversible migration `lab/migrations/0002_lab_assignments.py` (`LabAssignment`, `LabSection`, `AssignmentProgress`, `Experiment.grouped`), `lab/assignments.py`, unified multi-section PDF report (`lab/report.py:assignment_report`), `/api/assignments/...` REST endpoints (`lab/views.py`, `scope/urls.py`, `docs/openapi.yaml`), instructor & student multi-section Web UI (`lab/static/assignment.js`, `import.js`, `app.js`, `student.js`, `style.css`), and Flutter Android multi-section navigation + unified report (`mobile/lib/main.dart`).
@@ -78,9 +86,9 @@ All checks executed on branch `feat/lab-assignments` using `%LOCALAPPDATA%\Scope
 
 | Phase | Scope | Target Branch | Status |
 | --- | --- | --- | --- |
-| **Phase 1** | Single PDF – Single Lab architecture (`LabAssignment`, `LabSection`, `LabProgress`, backward-compatible API, instructor section management, student multi-section workspace, unified multi-section PDF report, Flutter section navigation) + urgent confirmed bug fixes (`import.js`, `tolerances.py`, `assistant.py`, `signals.py`) | `feat/lab-assignments` | **Completed (Ready for PR)** |
-| **Phase 2** | Practice & Exam Modes (server-side policy engine in Django, full leak audit across `labs/`, `detail()`, `act()`, `assistant.py`, `report.py`, attempt/hint tracking, instructor release flow, Web + Flutter UI parity) | `feat/practice-exam-modes` | **Next** |
-| **Phase 3** | Circuit Drawing, SPICE Accuracy & EE Robustness (connected schematic layout for op-amps/MOSFETs/CC/CB/PNP/diff-amp/active-filters, adaptive settling & RMS consistency, multi-sine support, LTspice `pnp` fix, richer diagnostics) | `feat/ee-simulation-schematics` | Planned |
+| **Phase 1** | Single PDF – Single Lab architecture (`LabAssignment`, `LabSection`, `LabProgress`, backward-compatible API, instructor section management, student multi-section workspace, unified multi-section PDF report, Flutter section navigation) + urgent confirmed bug fixes (`import.js`, `tolerances.py`, `assistant.py`, `signals.py`) | `feat/lab-assignments` | **Completed & CI Green (`c5f9eb9`)** |
+| **Phase 2** | Practice & Exam Modes (server-side policy engine in Django, full leak audit across `labs/`, `detail()`, `act()`, `assistant.py`, `report.py`, attempt/hint tracking, instructor release flow, Web + Flutter UI parity) | `feat/practice-exam-modes` | **Completed (Pushing PR)** |
+| **Phase 3** | Circuit Drawing, SPICE Accuracy & EE Robustness (connected schematic layout for op-amps/MOSFETs/CC/CB/PNP/diff-amp/active-filters, adaptive settling & RMS consistency, multi-sine support, LTspice `pnp` fix, richer diagnostics) | `feat/ee-simulation-schematics` | **Next** |
 | **Phase 4** | PDF & Handout Reading Improvements (generalized offline parsing, improved table/step-to-circuit matching, uncertainty flagging, cleaner `clean_question`, reduced unnecessary API calls) | `feat/handout-extraction` | Planned |
 | **Phase 5** | Oscilloscope CV & Signal Processing (brand-agnostic grid/ROI detection, 4-color two-channel transfer, peak-preserving trace recovery, confidence scoring & actionable capture guidance) | `feat/scope-vision-pipeline` | Planned |
 | **Phase 6** | UX Polish, Browser E2E Verification & Unseen Academic Validation (unseen university handouts benchmark, real scope photos/CSV validation, mobile responsiveness, full metrics table) | `feat/validation-ux` | Planned |

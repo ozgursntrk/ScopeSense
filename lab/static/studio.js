@@ -1,11 +1,60 @@
 let draft,approvedNet,sourceFile;
 function results(){
  const a=lab.stats;
+ const releaseBtn=lab.mode==='exam'?`<button class="${lab.policy?.results_released?'alt':''}" onclick="toggleLabRelease(${!lab.policy?.results_released})">${lab.policy?.results_released?'Lock exam results':'Release exam results'}</button>`:'';
  show(`<div class="cols"><div>${section('Outside tolerance',`<p>Latest reading per student. Borderline results are excluded from the numerator.</p>${a.fields.map(f=>`<div class="spread gap"><b>${esc(f.label)}</b><span>${f.total?Math.round(f.outside/f.total*100)+'%':'—'} · ${f.outside}/${f.total}</span></div><div class="stripe"><div style="width:${f.total?f.outside*100/f.total:0}%;background:#cb654a"></div></div>`).join('')}`)}
- ${section('Student progress',`<div class="table"><table><tr><th>Student</th><th>Readings</th><th>Outside</th><th>Help steps</th></tr>${a.students.map(s=>`<tr><td>${esc(s.name)}</td><td>${s.count}/${lab.count}</td><td>${s.outside}</td><td>${s.hints}</td></tr>`).join('')}</table></div>`)}</div>
+ ${section('Student progress & help audit',`<div class="table"><table><tr><th>Student</th><th>Readings</th><th>Outside</th><th>Help</th><th>Submitted</th></tr>${a.students.map(s=>`<tr><td>${esc(s.name)}</td><td>${s.count}/${lab.count}</td><td>${s.outside}</td><td>${s.hints}${s.help_log?.length?' <details><summary>Log</summary>'+list(s.help_log.map(e=>e.kind+': '+e.detail))+'</details>':''}</td><td>${s.submitted_at?new Date(s.submitted_at).toLocaleString():'—'}</td></tr>`).join('')}</table></div>`)}</div>
  <div>${section('Signal checks',`<p>${a.hints} help steps requested</p>${Object.entries(a.faults).map(([k,n])=>`<div class="spread"><span>${esc(k)}</span><b>${n}</b></div>`).join('')||'<small>No captures yet.</small>'}`)}
- ${screen('classref','Expected waveform','')}<div class="actions"><button class="alt" onclick="download('asc')">↓ ASC</button><button class="alt" onclick="download('cir')">↓ CIR</button>${lab.published?'<button class="alt" onclick="archive()">Archive</button>':''}</div></div></div>`);
+ ${screen('classref','Expected waveform','')}<div class="actions">${releaseBtn}<button class="alt" onclick="download('asc')">↓ ASC</button><button class="alt" onclick="download('cir')">↓ CIR</button>${lab.published?'<button class="alt" onclick="archive()">Archive</button>':''}</div></div></div>`);
  plot('classref',lab.simulation.wave)
+}
+async function toggleLabRelease(released){await api('studio/release',{id:lab.id,released});await openLab(lab.id,0);toast(released?'Exam results released to students.':'Exam results locked again.')}
+function policyEditorHtml(prefix,mode='practice',pol={}){
+ const isExam=mode==='exam';
+ const ai=pol.ai_mode||(isExam?'hints_only':'full');
+ const maxHints=pol.max_hints??(isExam?1:3);
+ const maxAttempts=pol.max_attempts??(isExam?3:0);
+ const hideExp=pol.hide_expected??isExam;
+ const allowPhoto=pol.allow_photo_metrics??!isExam;
+ const allowExplore=pol.allow_exploration??!isExam;
+ const hintsText=(pol.approved_hints||[]).join('\n');
+ return `<div class="pair">
+  <label>Lab mode<select id="${prefix}Mode" onchange="onModeChange('${prefix}')"><option value="practice" ${!isExam?'selected':''}>Practice (guided)</option><option value="exam" ${isExam?'selected':''}>Exam (assessed)</option></select></label>
+  <label>AI assistance<select id="${prefix}Ai"><option value="full" ${ai==='full'?'selected':''} ${isExam?'disabled':''}>Full guidance (Practice)</option><option value="hints_only" ${ai==='hints_only'?'selected':''}>Conceptual hints only</option><option value="disabled" ${ai==='disabled'?'selected':''}>Disabled</option></select></label>
+  ${field('Max hints (0 = none)',prefix+'MaxHints',maxHints,'number','min="0" max="3"')}
+  ${field('Max attempts (0 = unlimited)',prefix+'MaxAttempts',maxAttempts,'number','min="0" max="50"')}
+ </div>
+ <label class="row"><input type="checkbox" id="${prefix}HideExp" ${hideExp?'checked':''}>Hide expected values, error %, and reference plots until released</label>
+ <label class="row"><input type="checkbox" id="${prefix}PhotoMetrics" ${allowPhoto?'checked':''}>Allow automatic oscilloscope photo numbers (uncheck for capture-only)</label>
+ <label class="row"><input type="checkbox" id="${prefix}Explore" ${allowExplore?'checked':''}>Allow simulator tools (What-if, Sweep, Monte Carlo, ASC/CIR export)</label>
+ <label>Instructor-approved conceptual hints (optional, one per line)<textarea id="${prefix}Hints" rows="2" placeholder="How does frequency relate to period? Check your units.">${esc(hintsText)}</textarea></label>`;
+}
+function onModeChange(prefix){
+ const exam=val(prefix+'Mode')==='exam';
+ const aiSel=$(prefix+'Ai');
+ aiSel.querySelector('option[value="full"]').disabled=exam;
+ if(exam&&aiSel.value==='full')aiSel.value='hints_only';
+ if(!exam&&aiSel.value==='hints_only')aiSel.value='full';
+ $(prefix+'MaxHints').value=exam?1:3;
+ $(prefix+'MaxAttempts').value=exam?3:0;
+ $(prefix+'HideExp').checked=exam;
+ $(prefix+'PhotoMetrics').checked=!exam;
+ $(prefix+'Explore').checked=!exam;
+}
+function readPolicyEditor(prefix){
+ const mode=val(prefix+'Mode')||'practice';
+ return {
+  mode,
+  policy:{
+   ai_mode:val(prefix+'Ai'),
+   max_hints:Number(val(prefix+'MaxHints')||0),
+   max_attempts:Number(val(prefix+'MaxAttempts')||0),
+   hide_expected:$(prefix+'HideExp').checked,
+   allow_photo_metrics:$(prefix+'PhotoMetrics').checked,
+   allow_exploration:$(prefix+'Explore').checked,
+   approved_hints:val(prefix+'Hints').split('\n').map(s=>s.trim()).filter(Boolean),
+  }
+ };
 }
 async function archive(){if(confirm('Hide this lab from students? Existing readings will be retained.')){await api('studio/archive',{id:lab.id});home()}}
 function studio(d={}){
@@ -17,7 +66,7 @@ function studio(d={}){
  <div>${section('2 · Circuit review',`<label>Component netlist<textarea rows="6" class="code" id="net">${esc(d.netlist||'')}</textarea></label>
  <details><summary>Syntax & LTspice import</summary><p class="sm">One component per line. Node 0 is ground. Use a numeric DC value for the source. Models: D1N4148, DGEN, DRECT, QNPN, QPNP, Q200, Q300, MN, MP, MEE, MSW. Use 1meg for 1 MΩ.</p><pre>V1 in 0 0\nR1 in out 1k\nC1 out 0 100n</pre><input type="file" accept=".asc,.net,.cir" onchange="ascFile(this.files[0])"></details>
  <div class="pair">${field('AC source','src',cfg.source||'V1')}${field('Output node','out',cfg.output||'out')}${field('Drive frequency (Hz)','frequency',cfg.frequency??1000)}${field('Peak amplitude (V)','amp',cfg.amplitude??1)}</div><label>Transient waveform<select id="shape">${['sine','square','triangle'].map(w=>'<option '+(cfg.waveform===w?'selected':'')+'>'+w+'</option>').join('')}</select></label><button onclick="simulate()">Run ngspice & redraw</button><div id="drawing" class="schematic"></div><div id="simres"></div>`)}
- <div id="simplot"></div>${section('4 · Approval',`<p>Confirm the labels, polarity, simulation and pre-lab answers before publishing.</p><label class="row"><input type="checkbox" id="approved">I reviewed this circuit and its answers.</label><div class="actions"><button onclick="saveLab(true)">Publish${d.stats?.students.length?' as new version':''}</button><button class="alt" onclick="saveLab(false)">Save draft</button></div>`)}</div></div>`;
+ <div id="simplot"></div>${section('4 · Assessment mode & approval',`<p>Choose Practice or Exam policy, then confirm the labels, polarity, simulation and pre-lab answers before publishing.</p>${policyEditorHtml('labPol',d.mode||'practice',d.policy||{})}<div class="line"></div><label class="row"><input type="checkbox" id="approved">I reviewed this circuit and its answers.</label><div class="actions"><button onclick="saveLab(true)">Publish${d.stats?.students.length?' as new version':''}</button><button class="alt" onclick="saveLab(false)">Save draft</button></div>`)}</div></div>`;
  if(newlab)$('main').innerHTML='<button class="text" onclick="home()">← All experiments</button><h1>New experiment</h1><div class="gap">'+html+'</div>';else show(html);
  for(let r of d.readings||[{metric:'vpp',label:'Output swing'}])addField(r);for(let q of d.questions||[])addQuestion(q);
  if(d.preview){$('preview').innerHTML=`<button class="text" onclick="expandSource()">Enlarge page</button><div class="shot gap"><div><img src="data:image/png;base64,${d.preview}" alt="Original handout">${d.detections.map(m=>{let [x,y,u,v]=m.box;return `<span class="mark" title="${esc(m.method||'YOLO')} · ${esc(m.class)}" style="left:${100*x}%;top:${100*y}%;width:${100*(u-x)}%;height:${100*(v-y)}%">${esc(m.class)}</span>`}).join('')}</div></div><small>${esc(d.method)} · p. ${d.page} ${d.detections.length?'· '+d.detections.length+' symbol proposals':''}</small><div class="note warn">${list(d.warnings||[])}</div>`}
@@ -63,6 +112,6 @@ async function saveLab(published){
  if(published&&approvedNet!==JSON.stringify(netData()))throw Error('Run the current circuit first.');
  let readings=Array.from($('fields').children,row=>{let [label,metric,tolerance,absolute,frequency]=[...row.querySelectorAll('input,select')].map(e=>e.value);return{label,metric,tolerance,absolute,frequency,setting:Number(row.dataset.setting)||0}}),
  questions=Array.from($('questions').children,row=>Object.fromEntries([...row.querySelectorAll('input')].map(e=>[e.dataset.key,e.value])));
- let d=await api('studio/save',{...netData(),id:draft.stats?.students.length?null:draft.id,title:val('title'),summary:val('summary'),source:val('source'),pages:draft.pages||[],positions:draft.positions||draft.config?.positions||{},readings,questions,published,confirmed:$('approved').checked});
+ let d=await api('studio/save',{...netData(),...readPolicyEditor('labPol'),id:draft.stats?.students.length?null:draft.id,title:val('title'),summary:val('summary'),source:val('source'),pages:draft.pages||[],positions:draft.positions||draft.config?.positions||{},readings,questions,published,confirmed:$('approved').checked});
  await openLab(d.id);toast(published?'Published to student workspace':'Draft saved')
 }

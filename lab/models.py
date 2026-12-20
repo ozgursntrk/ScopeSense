@@ -14,6 +14,8 @@ class Experiment(models.Model):
     simulation = models.JSONField(default=dict)
     published = models.BooleanField(default=False)
     grouped = models.BooleanField(default=False)
+    mode = models.CharField(max_length=16, default="practice")
+    policy = models.JSONField(default=dict)
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     updated = models.DateTimeField(auto_now=True)
 
@@ -24,6 +26,8 @@ class LabAssignment(models.Model):
     source = models.TextField(blank=True)
     pages = models.JSONField(default=list)
     config = models.JSONField(default=dict)
+    mode = models.CharField(max_length=16, default="practice")
+    policy = models.JSONField(default=dict)
     published = models.BooleanField(default=False)
     archived = models.BooleanField(default=False)
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
@@ -77,6 +81,8 @@ class Session(models.Model):
     analysis = models.JSONField(default=dict)
     bode = models.JSONField(default=list)
     notes = models.TextField(blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    help_log = models.JSONField(default=list)
     updated = models.DateTimeField(auto_now=True)
 
     class Meta:
