@@ -2,6 +2,13 @@
 
 *Last updated: 2026-12-20 · Maintainer handoff log for EE 471*
 
+## General vector graph milestone on feat/pro-schematic-engine (edbcaef)
+
+- Added `lab/pdf_geometry.py` (nested Form XObjects, composed matrices, Bezier flattening), `lab/vector_engine.py` (orientation-independent R/C/L/D/Q/M/V/I recognizers, ground bars and open-triangle grounds, printed net/supply ports, small PDF gap/axis-skew healing, chain zigzags, explicit feedback-crossing inference) and `lab/circuit_graph.py` (`scopesense.circuit_graph/1` shared graph, net resolution, validation, SPICE rows).
+- Offline vector import now prefers the shared graph and compares legacy CAD-layer MOS tracing before choosing a result. Review results expose `result.graph` and `result.views` (`reconstructed` source-layout SVG plus `optimized` auto-routed SVG); reconstructed SVG preserves source coordinates with `data-element`/`data-nodes`, no `<rect>` boxes.
+- Local unseen vector handouts now yield reviewable graphs: 0.pdf pages 1-2 (BJT diff pair/mirror and Norton source), 1.pdf page 2 (NMOS mirror/cascode/active load), 2.pdf pages 1,3,4,8 (six active-filter figures with repeated topologies merged), 4.pdf pages 1,3,4 (supply stack, Class-B and Class-AB push-pull with diode bias string). Raster-only 3.pdf/5.pdf return a clear abstention/vision message. Missing printed values and supply magnitudes stay explicit `?`/inferred-supply warnings.
+- Verified 168 Django tests and Ruff pass; the eight-graph public harness still passes (NED 0, DC error ~3.5e-8 V, max AC gain/phase error ~0.001 dB / 0.0026 deg). No SINA/Netlistify model weights are enabled or committed; no cloud quota used. Handoff updated at `docs/ScopeSense-Berkay-Handoff.docx`.
+
 ## Offline electrical validation on feat/pro-schematic-engine
 
 See [the reproduction steps and first-pass failures](docs/vector-review.md). The local pipeline now checks electrical connectivity and tries vector tracing before local vision. Review drafts before publishing. Eight selected graphs pass after supplying missing fields. Unseen raster handouts remain a major gap. Reimport to regenerate old drafts. No change to main or cloud quotas.
