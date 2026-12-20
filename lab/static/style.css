@@ -14,3 +14,27 @@
 .wire-compare :is(.wire-selected,[data-element]:hover,[data-element]:focus){stroke:#c75412;stroke-width:3.5}
 .wire-pin{background:#e8f4f2;padding:12px;border-radius:8px;color:#10534f;overflow-wrap:anywhere}
 @media(max-width:880px){.wire-compare .wire-page{max-height:38vh}}
+.view-toggle{display:inline-flex;flex-wrap:wrap;gap:4px;padding:4px;background:#ecf2f4;border-radius:10px;max-width:100%;margin:14px 0 8px}
+.view-toggle button{background:none;color:var(--muted);border:none;padding:6px 10px;border-radius:7px;font-size:13px;line-height:1.2}
+.view-toggle button.active{background:white;color:var(--green);box-shadow:0 1px 5px #16374a21}
+.view-toggle button:disabled{opacity:.4}
+.circuit-view{min-height:80px;padding-top:4px}
+.circuit-view .wire-page{max-height:62vh;overflow:auto;background:#f4f7f8;border:1px solid var(--line);border-radius:10px}
+.circuit-view .wire-page img{height:auto}
+.circuit-actions{margin:6px 0 4px;gap:6px}
+.graph-issues{margin-top:10px;overflow-wrap:anywhere}
+.graph-issues .spread{gap:8px;align-items:flex-start}
+.graph-issues .spread small{color:#8a5a00}
+.issue-list{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px}
+.issue-item{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;background:#fffaf0;border:1px solid #f0cf8a;border-radius:8px;padding:8px 10px;font-size:13px;overflow-wrap:anywhere}
+.issue-item span{flex:1;min-width:0}
+.issue-item button{flex-shrink:0;color:#8a5a00;white-space:nowrap}
+.pin-fix .pin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:8px;margin:8px 0}
+.pin-fix .pin-grid label{margin:0;font-size:12px}
+.wire-pin-editor{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:12px;background:#f8fbfc}
+.wire-pin-editor .actions{margin-top:8px}
+.wire-pin-editor .note.warn{margin-top:8px}
+.schematic .graph-flag-target{filter:drop-shadow(0 0 2px #e0a400) drop-shadow(0 0 4px #ffd84d)}
+.schematic .graph-issue{pointer-events:none}
+.wire-compare .graph-issues{max-height:24vh;overflow:auto}
+@media(max-width:880px){.pin-fix .pin-grid{grid-template-columns:1fr}.issue-item{flex-direction:column}.issue-item button{white-space:normal}}

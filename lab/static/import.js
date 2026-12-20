@@ -64,9 +64,228 @@ async function inspectPage(n){
  const data=await api('studio/preview',formData(importSource,{page:n}));
  if(current===imported&&$('batchCount'))expandSource(data.preview)
 }
+function circuitIssues(d){
+ if(Array.isArray(d?.graph_issues))return d.graph_issues.map(x=>typeof x==='string'?{message:x}:x).filter(x=>x&&x.message);
+ const out=[];
+ const g=d?.graph;
+ if(g){
+  for(const u of g.unknowns||[])if(u?.message)out.push({kind:u.kind||'unknown',message:String(u.message),component:u.component,points:u.points});
+  for(const j of g.junctions||[])if(j?.kind==='inferred-crossing'||j?.verified===false)out.push({kind:'inferred_crossing',message:j.message||'Inferred wire crossing; verify the junction dot.',points:j.point?[j.point]:[]});
+  for(const w of g.warnings||[])if(String(w||'').trim())out.push({kind:'warning',message:String(w)});
+ }
+ return out;
+}
+function availableCircuitViews(d){
+ const v=d?.views||{};
+ const reconstructed=!!v.reconstructed||(!v.optimized&&!!d?.svg);
+ const optimized=!!v.optimized;
+ const page=Number(d?.page);
+ return {reconstructed,optimized,original:Number.isInteger(page)&&page>0};
+}
+function activeCircuitView(d){
+ const av=availableCircuitViews(d);
+ if(d?.view==='original'&&av.original)return 'original';
+ if(d?.view==='reconstructed'&&av.reconstructed)return 'reconstructed';
+ if(d?.view==='optimized'&&av.optimized)return 'optimized';
+ return av.reconstructed?'reconstructed':av.optimized?'optimized':av.original?'original':'reconstructed';
+}
+function currentCircuitSvg(d){
+ const view=activeCircuitView(d);
+ if(view==='optimized')return d?.views?.optimized||'';
+ if(view==='reconstructed')return d?.views?.reconstructed||d?.svg||'';
+ return d?.svg||d?.views?.reconstructed||d?.views?.optimized||'';
+}
+function circuitViewHtml(d,i){
+ const view=activeCircuitView(d);
+ if(view==='original'){
+  const page=Number(d.page);
+  const preview=imported?.pagePreviews?.[page];
+  if(preview)return `<div class="wire-page circuit-original"><img src="data:image/png;base64,${preview}" alt="Original handout page ${page}"></div>`;
+  if(!importSource)return '<div class="note warn">Select the same PDF document again to load the original page preview.</div>';
+  return '<div class="wire-page circuit-original" data-original-loading><p>Rendering original page…</p></div>';
+ }
+ const svg=currentCircuitSvg(d);
+ return svg||'<p>No schematic view is available for this circuit yet.</p>';
+}
+function viewToggleHtml(d,i){
+ const av=availableCircuitViews(d),view=activeCircuitView(d);
+ const button=(id,label,available,why)=>`<button type="button" class="small ${view===id?'active':''}" data-view-for="${i}" data-view="${id}" aria-pressed="${view===id}" onclick="setCircuitView(${i},'${id}')" ${available?'':`disabled title="${why}"`}>${label}</button>`;
+ return `<div class="view-toggle" role="group" aria-label="Circuit view">${button('original','Original (PDF)',av.original,'No source page linked')}${button('reconstructed','Reconstructed',av.reconstructed,'Not available for this draft')}${button('optimized','Optimized',av.optimized,'Not available for this draft')}</div>`;
+}
+function graphIssueHtml(d,i){
+ const issues=circuitIssues(d);
+ if(!issues.length)return '';
+ const rows=issues.map((issue,j)=>{
+  const component=issue.component||issue.components?.[0]||'';
+  const action=component?'Fix row':'Open wiring';
+  return `<li class="issue-item"><span>${esc(issue.message)}</span><button type="button" class="text small" onclick="fixCircuitIssue(${i},${j})">${action}</button></li>`;
+ });
+ return `<div class="note warn graph-issues"><div class="spread"><b>Review graph warnings (${issues.length})</b><small>Yellow marks show low-confidence or inferred connections.</small></div><ul class="issue-list">${rows.join('')}</ul></div>`;
+}
+function markGraphIssues(root,d){
+ if(!root||!d)return;
+ const flagged=new Set();
+ for(const issue of circuitIssues(d)){
+  if(issue.component)flagged.add(issue.component);
+  (issue.components||[]).forEach(c=>flagged.add(c));
+ }
+ root.querySelectorAll('[data-element]').forEach(el=>{
+  el.classList.toggle('graph-flag-target',flagged.has(el.dataset.element));
+ });
+}
+function afterCardRender(i){
+ const d=imported?.circuits?.[i],host=$('circuitView'+i);
+ if(!d||!host)return;
+ markGraphIssues(host,d);
+ if(activeCircuitView(d)==='original')loadOriginalPreview(i);
+}
+function setCircuitView(i,view){
+ const d=imported?.circuits?.[i];
+ if(!d)return;
+ const av=availableCircuitViews(d);
+ if((view==='original'&&!av.original)||(view==='reconstructed'&&!av.reconstructed)||(view==='optimized'&&!av.optimized))return;
+ d.view=view;
+ syncCircuitView(i);
+}
+function syncCircuitView(i){
+ const d=imported?.circuits?.[i],host=$('circuitView'+i);
+ if(!d||!host)return;
+ const view=activeCircuitView(d);
+ host.dataset.view=view;
+ host.innerHTML=circuitViewHtml(d,i);
+ const wrap=$('wrap'+i);
+ wrap?.querySelectorAll(`[data-view-for="${i}"]`).forEach(btn=>{
+  const on=btn.dataset.view===view;
+  btn.classList.toggle('active',on);
+  btn.setAttribute('aria-pressed',on?'true':'false');
+ });
+ markGraphIssues(host,d);
+ if(view==='original')loadOriginalPreview(i);
+}
+async function loadOriginalPreview(i){
+ const d=imported?.circuits?.[i],host=$('circuitView'+i);
+ if(!d||!host||activeCircuitView(d)!=='original')return;
+ const page=Number(d.page);
+ if(!Number.isInteger(page)||page<=0||imported?.pagePreviews?.[page])return;
+ if(!importSource){
+  if(host.querySelector('[data-original-loading]'))host.innerHTML='<div class="note warn">Select the same PDF document again to load the original page preview.</div>';
+  return;
+ }
+ const source=importSource;
+ try{
+  const data=await api('studio/preview',formData(source,{page}));
+  if(!imported)return;
+  imported.pagePreviews=imported.pagePreviews||{};
+  imported.pagePreviews[page]=data.preview;
+  if(imported.circuits[i]===d&&activeCircuitView(d)==='original'&&$('circuitView'+i)){
+   $('circuitView'+i).innerHTML=`<div class="wire-page circuit-original"><img src="data:image/png;base64,${data.preview}" alt="Original handout page ${page}"></div>`;
+  }
+ }catch(e){
+  if(imported?.circuits[i]===d&&activeCircuitView(d)==='original'){
+   const hostNow=$('circuitView'+i);
+   if(hostNow)hostNow.innerHTML='<div class="note warn">'+esc(e.message)+'</div>';
+  }
+ }
+}
+function enlargeCircuitView(i){
+ const d=imported?.circuits?.[i];
+ if(!d)return;
+ if(activeCircuitView(d)==='original'){
+  const page=Number(d.page),preview=imported.pagePreviews?.[page];
+  if(!preview)return toast('Select the same document again to preview pages.');
+  const box=document.createElement('dialog');
+  box.className='wire-compare';
+  box.innerHTML=`<div class="spread"><strong>${esc(d.title||d.figure||'Circuit')} · original p. ${page}</strong><button class="alt small" type="button" data-close>Close</button></div><div class="wire-page"><img src="data:image/png;base64,${preview}" alt="Original handout page ${page}"></div>`;
+  box.querySelector('[data-close]').onclick=()=>box.close();
+  document.body.append(box);box.onclose=()=>box.remove();box.showModal();
+  return;
+ }
+ const svg=currentCircuitSvg(d);
+ if(svg)enlargeCircuit(svg);
+}
+function pinLabels(kind,count){
+ const map={Q:['Collector','Base','Emitter'],M:['Drain','Gate','Source','Body'],E:['Non-inverting (+)','Inverting (−)','Output'],D:['Anode','Cathode'],V:['Positive','Negative'],I:['Source','Return'],R:['Terminal A','Terminal B'],C:['Plate A','Plate B'],L:['Terminal A','Terminal B']};
+ const names=map[kind]||[];
+ return Array.from({length:count},(_,j)=>names[j]||('Pin '+(j+1)));
+}
+function pinFieldIndexes(kind,count){
+ if(kind==='E')return count>=3?[3,4,1]:[1,2,3];
+ if(kind==='Q')return [1,2,3];
+ if(kind==='M')return [1,2,3,4];
+ return [1,2];
+}
+function netlistRows(netlist,id){
+ return String(netlist||'').split('\n').map((line,index)=>({line,index,fields:line.trim().split(/\s+/)}))
+  .filter(row=>row.fields[0]&&row.fields[0].toUpperCase()===String(id).toUpperCase());
+}
+function focusNetlistRow(i,component='',message=''){
+ const d=imported?.circuits?.[i],field=$('wiring'+i);
+ if(!d)return;
+ const hint=$('wireIssue'+i);
+ if(hint&&message){hint.textContent=message;hint.hidden=false}
+ if(!field){
+  toast(d.saved?'This section is saved. Open it in the single editor to change wiring.':'Use the wiring editor to change this connection.');
+  return;
+ }
+ const details=field.closest('details');
+ if(details)details.open=true;
+ field.scrollIntoView({block:'center'});
+ field.focus();
+ if(!component)return field.setSelectionRange(0,0);
+ const lines=field.value.split('\n');
+ const index=lines.findIndex(line=>{
+  const fields=line.trim().split(/\s+/);
+  return fields[0]&&fields[0].toUpperCase()===String(component).toUpperCase();
+ });
+ if(index<0)return;
+ let start=0;
+ for(let n=0;n<index;n++)start+=lines[n].length+1;
+ field.setSelectionRange(start,start+lines[index].length);
+}
+function fixCircuitIssue(i,j){
+ const d=imported?.circuits?.[i],issue=circuitIssues(d)[j];
+ if(!issue)return;
+ document.querySelectorAll('dialog.wire-compare').forEach(box=>box.close());
+ const component=issue.component||issue.components?.[0]||'';
+ const missing=(d?.missing||[]).indexOf(component);
+ if(component&&missing>=0&&$('miss'+i+'_'+missing)){
+  const input=$('miss'+i+'_'+missing);
+  const details=input.closest('details');
+  if(details)details.open=true;
+  input.scrollIntoView({block:'center'});input.focus();
+  return;
+ }
+ focusNetlistRow(i,component,issue.message);
+}
+async function applyPinFix(i,elementId,kind,values,box){
+ const d=imported?.circuits?.[i];
+ if(!d||d.saved)return toast('Saved sections can only be edited in the single editor.');
+ const rows=netlistRows(d.netlist,elementId);
+ if(!rows.length)return toast('Netlist row not found for '+elementId+'. Use Edit wiring instead.');
+ const row=rows[0],fields=[...row.fields],indexes=pinFieldIndexes(kind,values.length);
+ values.forEach((value,j)=>{
+  const idx=indexes[j],clean=String(value||'').trim();
+  if(idx!==undefined&&clean)fields[idx]=clean.replace(/\s+/g,'_');
+ });
+ const newLine=fields.join(' ');
+ const netlist=String(d.netlist).split('\n').map((line,idx)=>idx===row.index?newLine:line).join('\n');
+ const field=$('wiring'+i);
+ if(field)field.value=netlist;
+ box?.close();
+ await resolveCard(i,true);
+ const hint=$('wireIssue'+i);
+ if(hint){
+  hint.textContent='Applied pin fix to '+newLine+' and simulated locally.';
+  hint.hidden=false;
+  const details=hint.closest('details');
+  if(details)details.open=true;
+ }
+}
 async function compareWiring(i){
  const item=imported.circuits[i],source=importSource;
- if(!source||!item.svg)return;
+ const drawing=item.views?.reconstructed||item.svg||item.views?.optimized||'';
+ const page=Number(item.page);
+ if(!drawing&&!(Number.isInteger(page)&&page>0))return;
  const box=document.createElement('dialog');
  box.className='wire-compare';
  box.setAttribute('aria-label','Compare wiring with source');
@@ -74,38 +293,68 @@ async function compareWiring(i){
   <button class="alt small" type="button" data-close>Close</button></div>
   <div class="pair gap"><div><div class="spread"><b>Handout</b><button type="button" class="text" data-zoom>Zoom in</button></div>
   <div class="wire-page"><p>Rendering locally…</p></div></div>
-  <div><b>Extracted wiring</b><div class="schematic">${item.svg}</div>
+  <div><b>Extracted wiring</b><div class="schematic wire-schematic">${drawing}</div>
   ${item.wiring_issues?.length?`<div class="note warn">${item.wiring_issues.map(esc).join('<br>')}</div>`:''}
-  <p class="wire-pin" aria-live="polite">Select a symbol to check its connections.</p>
+  ${graphIssueHtml(item,i)}
+  <p class="wire-pin" aria-live="polite">Select a symbol to inspect its pins, check graph warnings and fix a suspect connection.</p>
+  <div id="wirePinEditor" class="wire-pin-editor" hidden></div>
   <small>Check feedback endpoints, ground, supply polarity and the selected output. A successful simulation does not verify wiring.</small>
   ${item.saved?'':'<button class="text" data-edit type="button">Edit wiring</button>'}</div></div>`;
  box.querySelector('[data-close]').onclick=()=>box.close();
  const edit=box.querySelector('[data-edit]');
  if(edit)edit.onclick=()=>{
   box.close();
-  const field=$('wiring'+i);
-  if(field){field.closest('details').open=true;field.focus()}
+  focusNetlistRow(i);
  };
+ markGraphIssues(box.querySelector('.wire-schematic'),item);
  box.querySelectorAll('[data-element][data-nodes]').forEach(el=>{
-  const name=el.dataset.element,pins=el.dataset.nodes.split(' ');
-  const labels=({Q:['Collector','Base','Emitter'],M:['Drain','Gate','Source','Body'],E:['Output','Reference','+','−'],D:['Anode','Cathode']})[name[0]]||[];
+  const name=el.dataset.element,pins=el.dataset.nodes.split(' '),kind=el.dataset.kind||name[0];
+  const labels=pinLabels(kind,pins.length);
   const description=name+' · '+pins.map((n,j)=>(labels[j]?labels[j]+' ':'')+(n==='0'?'GND':n)).join(' · ');
   el.setAttribute('tabindex','0');el.setAttribute('role','button');el.setAttribute('aria-label',description);
   el.onclick=()=>{
    box.querySelector('.wire-pin').textContent=description;
-   box.querySelectorAll('[data-element]').forEach(g=>g.classList.toggle('wire-selected',g===el))
+   box.querySelectorAll('[data-element]').forEach(g=>g.classList.toggle('wire-selected',g===el));
+   const editor=box.querySelector('#wirePinEditor');
+   const rows=netlistRows(item.netlist,name);
+   const allIssues=circuitIssues(item);
+   const related=allIssues.filter(issue=>issue.component===name||(issue.components||[]).includes(name));
+   const row=rows[0];
+   const fieldIndexes=pinFieldIndexes(kind,pins.length);
+   const pinInputs=pins.map((net,j)=>{
+    const token=row?.fields?.[fieldIndexes[j]];
+    const current=token??net;
+    return `<label>${esc(labels[j])}<input data-pin-index="${j}" value="${esc(current==='0'?'0':current)}" ${item.saved?'disabled':''}></label>`;
+   }).join('');
+   const issueBox=related.length?`<div class="note warn sm">${related.map(issue=>`<div class="spread"><span>${esc(issue.message)}</span><button type="button" class="text small" data-fix-issue="${allIssues.indexOf(issue)}">Fix row</button></div>`).join('')}</div>`:'<small>No graph warning is attached to this symbol.</small>';
+   editor.hidden=false;
+   editor.innerHTML=`<div class="pin-fix"><div class="spread"><b>${esc(name)} pins</b><button type="button" class="alt small" data-focus-row>Focus netlist row</button></div>
+    <div class="pin-grid">${pinInputs}</div>${issueBox}
+    ${item.saved?'':'<div class="actions"><button type="button" class="small" data-apply-pin>Apply pin fix &amp; re-simulate locally</button></div>'}</div>`;
+   editor.querySelectorAll('[data-fix-issue]').forEach(btn=>{btn.onclick=()=>{box.close();fixCircuitIssue(i,Number(btn.dataset.fixIssue))}});
+   editor.querySelector('[data-focus-row]').onclick=()=>{box.close();focusNetlistRow(i,name)};
+   const apply=editor.querySelector('[data-apply-pin]');
+   if(apply)apply.onclick=()=>applyPinFix(i,name,kind,[...editor.querySelectorAll('[data-pin-index]')].map(input=>input.value),box).catch(e=>toast(e.message));
   };
   el.onkeydown=event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();el.onclick()}}
  });
  document.body.append(box);box.onclose=()=>box.remove();box.showModal();
- const page=box.querySelector('.wire-page'),zoom=box.querySelector('[data-zoom]');
- zoom.onclick=()=>{zoom.textContent=page.classList.toggle('zoomed')?'Fit page':'Zoom in'};
- try{
-  const data=await api('studio/preview',formData(source,{page:item.page}));
+ const pageEl=box.querySelector('.wire-page'),zoom=box.querySelector('[data-zoom]');
+ zoom.onclick=()=>{zoom.textContent=pageEl.classList.toggle('zoomed')?'Fit page':'Zoom in'};
+ if(!source||!Number.isInteger(page)||page<=0){pageEl.innerHTML='<div class="note warn">Select the same PDF document again to preview the original page. Pin inspection and local re-simulation still work.</div>';return}
+ const cached=imported?.pagePreviews?.[page];
+ const showPreview=preview=>{
   if(!box.open)return;
-  const img=new Image();img.src='data:image/png;base64,'+data.preview;img.alt='Handout page '+item.page;
-  page.replaceChildren(img)
- }catch(e){page.textContent=e.message}
+  imported.pagePreviews=imported.pagePreviews||{};
+  imported.pagePreviews[page]=preview;
+  const img=new Image();img.src='data:image/png;base64,'+preview;img.alt='Handout page '+page;
+  pageEl.replaceChildren(img);
+ };
+ if(cached)return showPreview(cached);
+ try{
+  const data=await api('studio/preview',formData(source,{page}));
+  showPreview(data.preview);
+ }catch(e){pageEl.textContent=e.message}
 }
 function pageButton(page){
  return importSource&&Number.isInteger(page)&&page>0&&page<=Math.max(imported.pages.length,1)
@@ -135,11 +384,18 @@ function reviewCard(d,i){
  </div></div>
  <small>${esc(d.figure)}${d.page?' · '+pageButton(d.page):''} · ${d.readings.length} readings · ${d.questions.length} graded · ${opts.discussion?.length||0} discussion</small>
  ${d.ok?tiles(d.simulation,['dc','vpp','gain','phase'])+eeSummaryHtml(d.simulation):''}
- <div class="cols"><div class="schematic">${d.svg?`${d.svg}<button type="button" class="text" onclick="enlargeCircuit(imported.circuits[${i}].svg)">Enlarge diagram</button>${importSource&&Number.isInteger(d.page)&&d.page>0?`<button type="button" class="text" onclick="compareWiring(${i})">Compare with PDF</button>`:''}<small>${d.ok?"Verify wiring against the handout.":"Wiring preview only. ? marks an unknown value."}</small>`:'<p>Verify missing values and connections before simulating. Incomplete sections can still be saved inside the lab draft for later editing.</p>'}</div>
+ <div class="cols"><div>
+  ${viewToggleHtml(d,i)}
+  <div id="circuitView${i}" class="schematic circuit-view" data-circuit="${i}" data-view="${activeCircuitView(d)}">${circuitViewHtml(d,i)}</div>
+  ${(availableCircuitViews(d).reconstructed||availableCircuitViews(d).optimized||availableCircuitViews(d).original)?`<div class="row circuit-actions"><button type="button" class="text" onclick="enlargeCircuitView(${i})">Enlarge diagram</button>${availableCircuitViews(d).original?`<button type="button" class="text" onclick="compareWiring(${i})">Compare with PDF</button>`:''}</div>`:''}
+  ${d.svg||d.views?.reconstructed||d.views?.optimized?`<small>${d.ok?"Verify wiring against the handout.":"Wiring preview only. ? marks an unknown value."}</small>`:'<p>Verify missing values and connections before simulating. Incomplete sections can still be saved inside the lab draft for later editing.</p>'}
+  ${graphIssueHtml(d,i)}
+ </div>
  <div><pre>${esc(d.netlist)}</pre>
  ${missing.length?`<div class="pair">${missing.map((name,j)=>missingControl(d,i,name,j)).join('')}</div>
  <div class="row"><button class="small" onclick="resolveCard(${i})">Apply & simulate locally</button>${hasSharedMissing(i)?`<button type="button" class="alt small" onclick="resolveCard(${i},false,true)">Apply to all matching sections</button>`:''}</div>`:''}</div></div>
  ${!d.saved&&d.input?`<details><summary>Correct wiring and drive</summary>
+ <div id="wireIssue${i}" class="note warn sm" hidden></div>
  <label>Component rows · use ? for unknown values<textarea id="wiring${i}" rows="8" spellcheck="false">${esc(d.netlist)}</textarea></label>
  <div class="pair">${field('Drive source','drive'+i,opts.source??'V1')}${field('Output node','output'+i,opts.output??'out')}
  ${field('Drive frequency (Hz)','freq'+i,opts.frequency??1000)}${field('Peak amplitude (V)','peak'+i,opts.amplitude??1)}</div>
@@ -174,6 +430,7 @@ function showImport(){
  ${imported.warnings.length?'<div class="note warn">'+list(imported.warnings)+'</div>':''}
  <div class="gap">${c.map((d,i)=>'<div id="wrap'+i+'">'+reviewCard(d,i)+'</div>').join('')}</div>
  <div class="actions"><button id="createBatch" onclick="createLabDraft()">Create lab draft</button><button class="alt" onclick="createSeparateDrafts()">Save as separate experiments</button><button class="alt" onclick="clearImportSession();home()">Close review</button></div>`;
+ c.forEach((d,i)=>afterCardRender(i));
  window.scrollTo(0,0)
 }
 function hasSharedMissing(i){
@@ -188,8 +445,10 @@ async function resolveCard(i,recheck=false,propagate=false){
  const input=recheck?{...d.input,netlist:val('wiring'+i),config:{...d.config,source:val('drive'+i).trim(),output:val('output'+i).trim(),frequency:val('freq'+i),amplitude:val('peak'+i)}}:d.input;
  const result=await api('studio/resolve',{input,values,recheck});
  if(imported?.circuits[i]!==d||!$('wrap'+i))return;
+ if(d.view)result.view=d.view;
  imported.circuits[i]=result;
  $('wrap'+i).innerHTML=reviewCard(result,i);
+ afterCardRender(i);
  let propagated=0;
  const sharedParts=Object.fromEntries(Object.entries(values).filter(([k])=>!k.startsWith('@')));
  if(propagate&&Object.keys(sharedParts).length){
@@ -206,8 +465,10 @@ async function resolveCard(i,recheck=false,propagate=false){
     try{
      const subRes=await api('studio/resolve',{input:other.input,values:Object.fromEntries(other.missing.map(k=>[k,sharedParts[k]])),recheck:false});
      if(imported?.circuits[n]===other&&$('wrap'+n)){
+      if(other.view)subRes.view=other.view;
       imported.circuits[n]=subRes;
       $('wrap'+n).innerHTML=reviewCard(subRes,n);
+      afterCardRender(n);
       propagated++;
      }
     }catch(_){}
