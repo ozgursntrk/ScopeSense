@@ -21,7 +21,7 @@ _LOCK = threading.RLock()
 _JOBS = {}
 TTL = 600
 DISK_TTL = 24 * 3600
-CACHE_VERSION = "v4"
+CACHE_VERSION = "v5"
 DISK_CACHE = None  # None = auto (enabled in server, disabled under manage.py test)
 
 
@@ -38,7 +38,8 @@ def _cache_file(digest_key):
 
 
 def _refresh_cached_drawings(data):
-    """Re-render SVGs (and re-check failed drafts locally) so cached imports always reflect latest code."""
+    """Re-render SVGs and re-evaluate incomplete/missing drafts locally so cached imports
+    always reflect the latest SPICE normalization, missing-value fields, and schematic engine."""
     if not isinstance(data, dict) or not isinstance(data.get("circuits"), list):
         return data
     from .handout import review
@@ -54,11 +55,9 @@ def _refresh_cached_drawings(data):
                 item = {**item, "svg": svg(item["netlist"])}
             except ValueError:
                 pass
-        elif not item.get("ok") and not item.get("missing") and item.get("input"):
+        elif not item.get("ok") and item.get("input"):
             try:
-                rechecked = review(item["input"])
-                if rechecked.get("ok"):
-                    item = rechecked
+                item = review(item["input"])
             except Exception:
                 pass
         updated.append(item)

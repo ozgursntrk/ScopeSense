@@ -140,17 +140,20 @@ def unknowns(net, cfg):
     return list(dict.fromkeys(missing))
 
 
-def fill(net, cfg, answers):
+def fill(net, cfg, answers, *, partial=False):
     net, cfg = split_sine(normal_net(net), cfg, [])
     cfg = {k: v for k, v in cfg.items() if k in DRIVE}
     for name in unknowns(net, cfg):
+        raw_ans = answers.get(name, "")
+        if partial and (name not in answers or not str(raw_ans).strip()):
+            continue
         if name in ("@source", "@output"):
-            value = str(answers.get(name, ""))
+            value = str(raw_ans)
             if value not in probe_choices(net)[name[1:]]:
                 raise ValueError("Select the source and output shown in the diagram.")
             cfg[name[1:]] = value
             continue
-        val = clean_value(answers.get(name, "?"))
+        val = clean_value(raw_ans)
         if val == "?":
             raise ValueError(f"Enter a value for {name.lstrip('@')}.")
         n = scalar(val)
@@ -219,16 +222,36 @@ def diagnostics(net, cfg):
 
 def rails(net, cfg, notes):
     """Canonicalize explicit numeric rail labels. Leave unnamed supplies for review."""
+    from collections import Counter
+
     rows = [line.split() for line in net.splitlines() if line.strip()]
+    pin_counts = Counter(n.lower() for r in rows for n in r[1:-1])
     replacements = {}
     for row in rows:
         for i, node in enumerate(row[1:-1], 1):
-            if node.lower() in ("gnd", "ground"):
+            low = node.lower()
+            if low in ("gnd", "ground"):
                 row[i] = "0"
             elif re.fullmatch(r"[-+]?\d+(?:\.\d+)?[vV]", node):
                 alias = "rail_" + node[:-1].replace("-", "n").replace("+", "p").replace(".", "_")
                 replacements[alias] = node[:-1]
                 row[i] = alias
+            elif pin_counts[low] == 1 and re.fullmatch(r"(?:rail_|v)?([mpn])(\d+(?:\.\d+)?)", low):
+                m = re.fullmatch(r"(?:rail_|v)?([mpn])(\d+(?:\.\d+)?)", low)
+                sign = "-" if m[1] in ("m", "n") else ""
+                alias = f"rail_{'n' if sign else 'p'}{m[2].replace('.', '_')}"
+                replacements[alias] = sign + m[2]
+                row[i] = alias
+    # If a negative rail like m15 was inferred and its positive twin '15' sits single-ended on a device pin, infer +15 V too.
+    neg_mags = {v[1:] for v in replacements.values() if v.startswith("-")}
+    if neg_mags:
+        for row in rows:
+            if row[0][0].upper() in "QM":
+                for i, node in enumerate(row[1:-1], 1):
+                    if node in neg_mags and pin_counts[node.lower()] == 1:
+                        alias = f"rail_p{node.replace('.', '_')}"
+                        replacements[alias] = node
+                        row[i] = alias
     supplies = [r for r in rows if r[0][0].upper() == "V" and len(r) == 4]
     for node, value in replacements.items():
         if not any(node in r[1:3] for r in supplies):

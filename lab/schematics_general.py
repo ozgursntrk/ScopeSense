@@ -799,11 +799,11 @@ def _opamp_circuit(rows):
         fy = 140 - fb_level * 56
         cv.wire((360, min_y), (360, fy), (eff_out_x, fy), (eff_out_x, out_y))
 
-    # Connect direct wire if a source directly drives plus_n or minus_n
-    if plus_n in src_nodes and not any(plus_n in p[1] for p in passives):
+    # Connect direct wire whenever a source node IS plus_n or minus_n (even if a shunt to 0 exists on that pin!)
+    if plus_n in src_nodes:
         sx, sy = src_nodes[plus_n]
         cv.wire((sx, sy), (sx, pls_y), (360, pls_y))
-    if minus_n in src_nodes and not any(minus_n in p[1] for p in passives):
+    if minus_n in src_nodes:
         sx, sy = src_nodes[minus_n]
         cv.wire((sx, sy), (sx, min_y), (360, min_y))
 

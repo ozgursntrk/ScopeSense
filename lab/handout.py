@@ -46,11 +46,9 @@ def import_handout(raw, progress=None, *, quality="accurate", provider="gemini")
         else f"Whole handout ({model_label})"
     )
     out = assemble(data, pages, progress, method=method)
-    if out.get("circuits") and any(
-        not c.get("ok") and not c.get("missing") for c in out["circuits"]
-    ):
-        from .handout_reader import repair_failed
+    from .handout_reader import needs_visual_repair, repair_failed
 
+    if out.get("circuits") and any(needs_visual_repair(c) for c in out["circuits"]):
         out["circuits"] = repair_failed(
             raw, pages, out["circuits"], progress=progress, quality=quality, provider=provider
         )

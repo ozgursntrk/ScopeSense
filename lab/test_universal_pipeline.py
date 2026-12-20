@@ -247,7 +247,24 @@ class UniversalSpiceAndSchematicTests(SimpleTestCase):
             self.assertTrue(post.call_args.args[0].endswith("/v1/chat/completions"))
 
         # Verify cache key separates quality presets so Flash & Flash-Lite never collide
-        self.assertEqual(import_jobs.CACHE_VERSION, "v4")
+        self.assertEqual(import_jobs.CACHE_VERSION, "v5")
+        # Verify single-ended m15/15 rail inference on transistor pins
+        notes = []
+        inferred = experiment_cases.rails(
+            "V1 vin 0 0\nQ1 15 b out QNPN\nQ2 m15 b out QPNP\nRL out 0 1k", {}, notes
+        )
+        self.assertIn("rail_n15", inferred)
+        self.assertIn("rail_p15", inferred)
+        self.assertIn("-15", inferred)
+        # Verify partial fill preserves remaining missing fields cleanly
+        net_p, cfg_p = experiment_cases.fill(
+            "V1 vin 0 0\nR1 vin out R1\nR2 out 0 10k",
+            {"source": "V1", "output": "out", "frequency": 1000, "amplitude": "?"},
+            {"@amplitude": "2"},
+            partial=True,
+        )
+        self.assertEqual(cfg_p["amplitude"], 2.0)
+        self.assertEqual(experiment_cases.unknowns(net_p, cfg_p), ["R1"])
         self.assertEqual(experiment_cases.sanitize_node("Vin+"), "vin_p")
         self.assertEqual(experiment_cases.sanitize_node("Vin-"), "vin_m")
         self.assertEqual(experiment_cases.sanitize_node("+15V"), "+15V")

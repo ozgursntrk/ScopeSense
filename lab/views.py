@@ -441,8 +441,13 @@ def studio(req, action):
         item = d["input"]
         if d.get("recheck") is True:
             return Response(review(item))
-        net, cfg = fill(item["netlist"], item.get("config", {}), d.get("values", {}))
-        return Response(review({**item, "netlist": net, "config": cfg}))
+        answers = d.get("values") if isinstance(d.get("values"), dict) else {}
+        net, cfg = fill(item["netlist"], item.get("config", {}), answers, partial=True)
+        res = review({**item, "netlist": net, "config": cfg})
+        # Preserve submitted values on any still-missing card so the UI never loses typed inputs
+        if res.get("missing"):
+            res["values"] = {k: str(v) for k, v in answers.items() if str(v).strip()}
+        return Response(res)
     if action == "asc":
         return Response(read_circuit(filedata(req), Path(req.FILES["file"].name).suffix.lower()))
     if action == "notes":

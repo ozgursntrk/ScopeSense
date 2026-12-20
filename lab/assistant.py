@@ -156,7 +156,15 @@ def json_text(text):
 
 
 def cloud(
-    prompt, images=(), structured=False, files=(), timeout=150, *, quick=False, quality=None
+    prompt,
+    images=(),
+    structured=False,
+    files=(),
+    timeout=150,
+    *,
+    quick=False,
+    quality=None,
+    reasoning=False,
 ):
     """Opt-in Gemini call. Sends the prompt, page images and files to Google.
 
@@ -175,7 +183,7 @@ def cloud(
     effective_quality = quality if quality in HANDOUT_QUALITIES else ("accurate" if quick else None)
     if effective_quality:
         model = resolve_handout_model(effective_quality)
-        is_lite = "flash-lite" in model or effective_quality == "fast"
+        is_lite = ("flash-lite" in model or effective_quality == "fast") and not reasoning
         if model.startswith("gemini-2.5-flash"):
             config["thinkingConfig"] = {"thinkingBudget": 0 if is_lite else 2048}
         elif model.startswith("gemini-2.5-pro"):

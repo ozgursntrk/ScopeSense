@@ -316,17 +316,25 @@ def _slice_pages(raw, page_numbers):
     return buf.getvalue(), valid
 
 
+def needs_visual_repair(d):
+    """True when a draft failed SPICE (without missing '?') OR has dead/single-ended transistor pins."""
+    if not d.get("input") or d.get("missing"):
+        return False
+    if not d.get("ok"):
+        return True
+    warns = " ".join(str(w) for w in (d.get("warnings") or []))
+    devices = ((d.get("simulation") or {}).get("ee") or {}).get("devices") or []
+    dead_tx = any(abs(float(dev.get("vce", 1))) < 0.01 and dev.get("region") == "Cutoff" for dev in devices)
+    return "single-ended wires" in warns and dead_tx
+
+
 def repair_failed(raw, pages, drafts, progress=None, *, quality="accurate", provider="gemini"):
     """Run at most ONE batched visual repair pass for circuits that failed SPICE due to wiring/syntax errors."""
     import json
 
     from .handout import review
 
-    candidates = [
-        (idx, d)
-        for idx, d in enumerate(drafts)
-        if not d.get("ok") and not d.get("missing") and d.get("input")
-    ][:8]
+    candidates = [(idx, d) for idx, d in enumerate(drafts) if needs_visual_repair(d)][:8]
     if not candidates:
         return drafts
 
@@ -358,7 +366,9 @@ def repair_failed(raw, pages, drafts, progress=None, *, quality="accurate", prov
             reply = (
                 assistant.openai_compat(prompt, [img], structured=True, timeout=120)
                 if provider == "openai_compat"
-                else assistant.cloud(prompt, [img], True, [], timeout=110, quality=quality)
+                else assistant.cloud(
+                    prompt, [img], True, [], timeout=110, quality=quality, reasoning=True
+                )
             )
         elif provider == "openai_compat":
             imgs = [assistant.render_page(raw, p) for p in sorted(set(page_nums))[:6]]
@@ -369,7 +379,13 @@ def repair_failed(raw, pages, drafts, progress=None, *, quality="accurate", prov
                 return drafts
             prompt += f"\nAttached PDF pages correspond in order to original pages: {included}."
             reply = assistant.cloud(
-                prompt, [], True, [("application/pdf", part_pdf)], timeout=120, quality=quality
+                prompt,
+                [],
+                True,
+                [("application/pdf", part_pdf)],
+                timeout=120,
+                quality=quality,
+                reasoning=True,
             )
     except ValueError:
         return drafts
@@ -383,7 +399,7 @@ def repair_failed(raw, pages, drafts, progress=None, *, quality="accurate", prov
         if not isinstance(fix, dict) or not isinstance(fix.get("index"), int):
             continue
         idx = fix["index"]
-        if not 0 <= idx < len(updated) or updated[idx].get("ok"):
+        if not 0 <= idx < len(updated) or not needs_visual_repair(updated[idx]):
             continue
         orig = updated[idx]
         orig_in = dict(orig.get("input") or {})
