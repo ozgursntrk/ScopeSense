@@ -136,8 +136,20 @@ def locate(raw):
         )
     )
     if border_dark > 0.85:
-        rect = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
-        return Screen(img, img, rect, "grid", (0, 0, 1, 1), (10, 8))
+        strips = [
+            sm[:edge, :].reshape(-1, 3),
+            sm[-edge:, :].reshape(-1, 3),
+            sm[:, :edge].reshape(-1, 3),
+            sm[:, -edge:].reshape(-1, 3),
+        ]
+        border_median = np.median(np.concatenate(strips), axis=0)
+        centre = sm[height // 4 : 3 * height // 4, width // 4 : 3 * width // 4]
+        centre_median = np.median(centre.reshape(-1, 3), axis=0)
+        # A dark room background can also make every edge dark. Only skip contour
+        # search when the frame really shares the graticule's background colour.
+        if np.linalg.norm(border_median - centre_median) < 20:
+            rect = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
+            return Screen(img, img, rect, "grid", (0, 0, 1, 1), (10, 8))
     hh, ss, v = cv2.split(hsv)
     cool = (hh > 63) & (hh < 145) & (ss > 65)
     best = 0
@@ -178,7 +190,8 @@ def locate(raw):
                 )
                 hue, sat, light = cv2.split(sample)
                 background = np.mean((light < 125) | ((hue > 65) & (hue < 143) & (sat > 65)))
-                signal = (hue > 14) & (hue < 110) & (sat > 60) & (light > 120)
+                coloured = ((hue > 14) & (hue < 115)) | ((hue > 128) & (hue < 172))
+                signal = coloured & (sat > 60) & (light > 120)
                 spread = signal[12:90, 10:120].any(0).mean()
                 if background < 0.72 or spread < 0.08:
                     continue

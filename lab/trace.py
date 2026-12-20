@@ -11,24 +11,39 @@ from .spice import bounded
 from .vision import locate, perspective_strength
 
 
-def centerline(img, channel, style="grid"):
+def _missing_run(valid):
+    """Return the longest run of invalid columns, including leading/trailing gaps."""
+    invalid = ~np.asarray(valid, dtype=bool)
+    if not invalid.any():
+        return 0
+    padded = np.concatenate(([False], invalid, [False]))
+    edges = np.diff(padded.astype(np.int8))
+    starts = np.flatnonzero(edges == 1)
+    ends = np.flatnonzero(edges == -1)
+    return int(np.max(ends - starts)) if len(starts) else 0
+
+
+def _extract_centerline(img, channel, style="grid"):
     # Saturation alone responds to blue menu backgrounds. Require a local colour contrast.
     h, w = img.shape[:2]
     r, g, b = cv2.split(img.astype(np.float32))
-    if channel == "yellow":
-        score = np.minimum(r, g) - b
-    elif channel == "cyan":
-        score = np.minimum(g, b) - r
-    elif channel == "green":
-        score = g - np.maximum(r, b)
-    elif channel == "magenta":
-        score = np.minimum(r, b) - g
-    else:
+    scores = {
+        "yellow": np.minimum(r, g) - b,
+        "cyan": np.minimum(g, b) - r,
+        "green": g - np.maximum(r, b),
+        "magenta": np.minimum(r, b) - g,
+    }
+    if channel not in scores:
         raise ValueError("Select a supported trace colour.")
-    score -= np.maximum(0, np.median(score, axis=0))
+    for key in scores:
+        scores[key] -= np.maximum(0, np.median(scores[key], axis=0))
+    score = scores[channel]
     peak = np.max(score, axis=0)
     threshold = np.clip(np.percentile(peak, 67) * 0.30, 13, 54)
-    mask = (score > threshold) & (np.maximum.reduce([r, g, b]) > 75)
+    # Assign blended/crossing pixels to their strongest colour so an additive green
+    # trace over a blue graticule cannot masquerade as a second cyan component.
+    other = np.maximum.reduce([value for key, value in scores.items() if key != channel])
+    mask = (score > threshold) & (score >= other) & (np.maximum.reduce([r, g, b]) > 75)
     # Reject lettering in the outer instrument legends and full-height cursor lines.
     if mask[: int(0.14 * h)].mean(1).max(initial=0) > 0.45:
         mask[: int(0.035 * h)] = False
@@ -42,13 +57,6 @@ def centerline(img, channel, style="grid"):
             mask[round(0.89 * h) :, round(0.63 * w) :] = False
             mask[: round(0.16 * h), : round(0.36 * w)] = False
     mask[:, mask.mean(0) > 0.45] = False
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype("uint8"))
-    good = (stats[:, 4] >= max(3, w // 230)) & (stats[:, 2] >= max(2, w // 320))
-    if style != "grid":
-        # Thin horizontal reference cursors are not a signal.
-        good &= ~((stats[:, 2] > w * 0.62) & (stats[:, 3] < h * 0.022))
-    good[0] = False
-    mask = good[labels]
     # Bridge tiny one or two pixel gaps from grid crossings/JPEG artefacts without
     # inventing long segments across a glare reflection.
     bridged = cv2.morphologyEx(
@@ -56,7 +64,38 @@ def centerline(img, channel, style="grid"):
     ).astype(bool)
     if bridged.any():
         mask = bridged
-    cols = np.flatnonzero(mask.any(axis=0))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype("uint8"))
+    good = (stats[:, 4] >= max(3, w // 230)) & (stats[:, 2] >= max(2, w // 320))
+    # Thin horizontal reference cursors are not a signal.
+    good &= ~((stats[:, 2] > w * 0.85) & (stats[:, 3] < max(4, h * 0.012)))
+    if style != "grid":
+        good &= ~((stats[:, 2] > w * 0.62) & (stats[:, 3] < h * 0.022))
+    good[0] = False
+    # Coloured graticule text/legend fragments sit inside the same horizontal columns as
+    # the waveform. Drop a compact component whose columns are already occupied by the
+    # main trace so lettering cannot pull the column median away from the signal.
+    min_span = max(6, round(0.01 * w))
+    candidates = [i for i in range(1, count) if good[i] and stats[i, 2] >= min_span]
+    keep = []
+    for i in candidates:
+        x0, wi = int(stats[i, 0]), int(stats[i, 2])
+        x1 = x0 + wi
+        covered = np.zeros(wi, dtype=bool)
+        for j in candidates:
+            if j == i or stats[j, 2] <= wi:
+                continue
+            xj0, wj = int(stats[j, 0]), int(stats[j, 2])
+            lo = max(x0, xj0)
+            hi = min(x1, xj0 + wj)
+            if lo < hi:
+                covered[lo - x0 : hi - x0] = True
+        if float(covered.mean()) < 0.5:
+            keep.append(i)
+    filtered = np.zeros(count, dtype=bool)
+    filtered[keep] = True
+    mask = filtered[labels]
+    valid = mask.any(axis=0)
+    cols = np.flatnonzero(valid)
     coverage = len(cols) / w
     if coverage < 0.52:
         raise ValueError(
@@ -71,6 +110,16 @@ def centerline(img, channel, style="grid"):
     line = median_filter(
         np.interp(np.arange(w), cols, yy), size=max(3, (w // 170) | 1), mode="nearest"
     )
+    diagnostics = {
+        "max_gap_fraction": _missing_run(valid) / w,
+        "missing_fraction": 1.0 - coverage,
+        "coverage": coverage,
+    }
+    return line, coverage, diagnostics
+
+
+def centerline(img, channel, style="grid"):
+    line, coverage, _ = _extract_centerline(img, channel, style)
     return line, coverage
 
 
@@ -116,6 +165,23 @@ def _spike_guard(line, height):
     return np.where(spike, np.clip(line, lo, hi), line)
 
 
+def _flat_top_evidence(line):
+    """Detect flat-topped clipping from edge dwell relative to an ideal sine wave."""
+    size = max(5, (len(line) // 80) | 1)
+    smooth = median_filter(np.asarray(line, dtype=float), size=size, mode="nearest")
+    span = float(np.percentile(smooth, 99.0) - np.percentile(smooth, 1.0))
+    if span <= 1e-6:
+        return False, 0.0
+    tol = max(1.0, 0.015 * span)
+    top = float(np.mean(np.abs(smooth - np.max(smooth)) <= tol))
+    bottom = float(np.mean(np.abs(smooth - np.min(smooth)) <= tol))
+    flat = max(top, bottom)
+    c = float(np.clip(1.0 - 2.0 * tol / span, -1.0, 1.0))
+    sine_fraction = (math.pi - 2.0 * math.asin(c)) / (2.0 * math.pi)
+    threshold = max(0.13, 1.4 * sine_fraction + 0.03)
+    return bool(flat > threshold), flat
+
+
 def assess_capture_quality(
     img,
     coverage,
@@ -126,6 +192,9 @@ def assess_capture_quality(
     perspective=0.0,
     noise_ratio=0.0,
     clipped=False,
+    flat_top=False,
+    gap_cycles=0.0,
+    distortion=0.0,
 ):
     """Estimate capture reliability (0-1) and concrete user tips for low-quality photos."""
     gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
@@ -146,12 +215,19 @@ def assess_capture_quality(
     perspective = float(np.clip(perspective, 0.0, 1.0))
     perspective_score = 1.0 - min(1.0, perspective / 0.8)
     noise_ratio = float(max(0.0, noise_ratio))
-    noise_score = 1.0 - min(1.0, max(0.0, noise_ratio - 0.03) / 0.15)
+    gap_cycles = float(max(0.0, gap_cycles))
+    distortion = float(max(0.0, distortion))
+    noise_score = 1.0 - min(1.0, max(0.0, noise_ratio - 0.006) / 0.12)
     suggestions = []
     if coverage < 0.78:
         suggestions.append(
             "Part of the trace was obscured or faint. Keep the channel menu off the waveform, "
             "increase trace intensity, or use manual crop."
+        )
+    if gap_cycles > 0.15:
+        suggestions.append(
+            "A section of the trace is missing across part of a cycle. Keep the waveform "
+            "continuous on screen, avoid glare across the trace, or request a retake."
         )
     if similarity < 0.85:
         suggestions.append(
@@ -173,7 +249,7 @@ def assess_capture_quality(
             "The screen is photographed at an angle. Hold the phone parallel to the display "
             "(keep the grid rectangular) to avoid scale errors."
         )
-    if noise_ratio > 0.04:
+    if noise_ratio > 0.006:
         suggestions.append(
             "The extracted trace is noisy. Enable scope averaging/bandwidth limit or retake the "
             "photo with more light and less motion blur."
@@ -182,6 +258,16 @@ def assess_capture_quality(
         suggestions.append(
             "The trace reaches the top/bottom of the grid. Increase volts/div or re-center the "
             "zero line so peaks are not clipped."
+        )
+    if flat_top and not clipped:
+        suggestions.append(
+            "The waveform peaks appear flattened, so the signal may be clipped or strongly "
+            "distorted. Reduce the drive or increase volts/div before trusting amplitude or gain."
+        )
+    if distortion > 10.0:
+        suggestions.append(
+            "Waveform distortion/harmonics exceed 10%. Amplitude, gain and phase may be biased; "
+            "reduce the drive or inspect the circuit for clipping."
         )
     if min(h, w) < 160:
         suggestions.append(
@@ -194,19 +280,27 @@ def assess_capture_quality(
         )
 
     score = (
-        0.28 * min(1.0, max(0.0, (coverage - 0.50) / 0.45))
-        + 0.25 * min(1.0, max(0.0, (similarity - 0.60) / 0.38))
-        + 0.22 * glare_score
-        + 0.13 * sharp_score
+        0.26 * min(1.0, max(0.0, (coverage - 0.50) / 0.45))
+        + 0.24 * min(1.0, max(0.0, (similarity - 0.60) / 0.38))
+        + 0.20 * glare_score
+        + 0.12 * sharp_score
         + 0.06 * perspective_score
-        + 0.06 * noise_score
+        + 0.12 * noise_score
     )
     if sharpness < 70.0:
         score -= 0.12
     if sharpness < 10.0:
         score -= 0.18
-    if clipped:
-        score -= 0.12
+    if noise_ratio > 0.006:
+        score -= min(0.30, (noise_ratio - 0.006) * 22.0)
+    if noise_ratio > 0.04:
+        score = min(score, 0.50)
+    if gap_cycles > 0.10:
+        score -= 0.18 * min(1.0, (gap_cycles - 0.10) / 0.35)
+    if distortion > 10.0:
+        score -= 0.10 * min(1.0, (distortion - 10.0) / 30.0)
+    if clipped or flat_top:
+        score = min(score, 0.50)
     score = round(float(np.clip(score, 0.0, 1.0)), 3)
     quality = "High" if score >= 0.80 else "Medium" if score >= 0.55 else "Low"
     return {
@@ -216,7 +310,9 @@ def assess_capture_quality(
         "sharpness": round(sharpness, 1),
         "perspective": round(perspective, 3),
         "noise_ratio": round(noise_ratio, 4),
-        "clipped": bool(clipped),
+        "clipped": bool(clipped or flat_top),
+        "flat_top": bool(flat_top),
+        "max_gap": round(gap_cycles, 3),
         "suggestions": suggestions,
     }
 
@@ -240,22 +336,64 @@ def trace_image(raw, options, screen=None):
     dy = bounded(options.get("divy", screen.divisions[1]), 2, 24)
     dx = bounded(options.get("divx", screen.divisions[0]), 2, 24)
     ch = options.get("channel", "yellow")
-    line, coverage = centerline(img, ch, "grid" if crop else screen.style)
+    line, coverage, diagnostics = _extract_centerline(img, ch, "grid" if crop else screen.style)
     if not crop and screen.style != "grid":
         line = _spike_guard(line, h)
     if not options.get("vdiv") or not options.get("sdiv"):
         raise ValueError("Check volts/div and seconds/div before extracting.")
     zero = bounded(options.get("zero", 50), 0, 100) / 100
-    y = (zero - line / (h - 1)) * dy * bounded(options["vdiv"], 1e-9, 1e5)
-    t = np.arange(w) / (w - 1) * dx * bounded(options["sdiv"], 1e-12, 100)
-    m, similarity = verify_period(t, y)
+    vdiv_value = bounded(options["vdiv"], 1e-9, 1e5)
+    sdiv_value = bounded(options["sdiv"], 1e-12, 100)
+    y = (zero - line / (h - 1)) * dy * vdiv_value
+    t = np.arange(w) / (w - 1) * dx * sdiv_value
+    gap_message = (
+        "A long section of the trace is missing or obscured. Avoid interpolation across the "
+        "gap: keep the full 3-5 cycle waveform visible, remove glare or retake the capture."
+    )
+    try:
+        m, similarity = verify_period(t, y)
+    except ValueError as exc:
+        if diagnostics["max_gap_fraction"] > 0.10:
+            raise ValueError(gap_message) from exc
+        raise
+    duration = float(t[-1] - t[0])
+    frequency = float(m.get("frequency") or 0.0)
+    gap_cycles = diagnostics["max_gap_fraction"] * frequency * duration
+    if gap_cycles > 0.45:
+        raise ValueError(gap_message)
+    # A thin median prefilter already removes isolated pixels. When the fitted
+    # near-sinusoidal trace is visibly noisy, a wider short-window median filter removes
+    # outlier centreline jitter without rounding non-sinusoidal harmonics.
+    noise_ratio = (m.get("noise") or 0.0) / max(m.get("vpp") or 0.0, 1e-9)
+    if (
+        noise_ratio > 0.008
+        and (m.get("thd") or 0.0) < 8.0
+        and gap_cycles <= 0.10
+        and frequency > 0
+    ):
+        period_columns = (1.0 / frequency) / (dx * sdiv_value) * (w - 1)
+        window = int(round(0.10 * period_columns))
+        window = max(5, min(window, max(5, int(0.04 * w))))
+        if window % 2 == 0:
+            window += 1
+        if window > 5:
+            smooth_line = median_filter(line, size=window, mode="nearest")
+            smooth_y = (zero - smooth_line / (h - 1)) * dy * vdiv_value
+            try:
+                smooth_m, smooth_similarity = verify_period(t, smooth_y)
+            except ValueError:
+                pass
+            else:
+                if smooth_m.get("frequency") and smooth_similarity >= 0.75:
+                    line, y = smooth_line, smooth_y
+                    m, similarity = smooth_m, smooth_similarity
     gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
     peaks = find_peaks(gray.mean(0), distance=max(2, w // 25), prominence=13)[0]
     estimate = None
     if len(peaks) > 4 and np.std(np.diff(peaks)) < 0.12 * np.mean(np.diff(peaks)):
         estimate = round(w / np.median(np.diff(peaks)))
     clipped = bool(np.mean(line <= 1.5) > 0.01 or np.mean(line >= h - 2.5) > 0.01)
-    noise_ratio = (m.get("noise") or 0.0) / max(m.get("vpp") or 0.0, 1e-9)
+    flat_top, _ = _flat_top_evidence(line)
     qual = assess_capture_quality(
         img,
         coverage,
@@ -265,6 +403,9 @@ def trace_image(raw, options, screen=None):
         perspective=perspective_strength(screen.corners),
         noise_ratio=noise_ratio,
         clipped=clipped,
+        flat_top=flat_top,
+        gap_cycles=gap_cycles,
+        distortion=float(m.get("thd") or 0.0),
     )
     return (
         t,
@@ -331,7 +472,10 @@ def transfer(raw, opt):
         return complex(s, c)
 
     h = fundamental(y) / fundamental(x)
-    distorted = max(mx["thd"] or 0, my["thd"] or 0) > 10
+    distorted = (
+        max(mx["thd"] or 0, my["thd"] or 0) > 10
+        or bool(ix.get("clipped") or iy.get("clipped") or ix.get("flat_top") or iy.get("flat_top"))
+    )
     suggestions = list(
         dict.fromkeys(
             [
