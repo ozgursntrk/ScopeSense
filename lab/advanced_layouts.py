@@ -10,8 +10,6 @@ Provides clean textbook layouts for circuit families beyond single-stage/cascade
 from collections import defaultdict, deque
 from html import escape
 
-import networkx as nx
-
 from .spice import scalar
 
 INK = "#15364b"
@@ -331,9 +329,9 @@ def multi_opamp_layout(rows, cv):
     # Op-amp i feeds op-amp j if out_i reaches plus_j or minus_j via <=2 forward passives
     # without traversing back through op-amp i's own input pins (avoids instrumentation-amp RG cycles!).
     out_nodes = {e[1][0]: i for i, e in enumerate(es)}
-    g_dir = nx.DiGraph()
-    for i in range(len(es)):
-        g_dir.add_node(i)
+    adj_dir = {i: set() for i in range(len(es))}
+    indeg = {i: 0 for i in range(len(es))}
+    preds_map = {i: set() for i in range(len(es))}
     for i, e in enumerate(es):
         out_i, _, plus_i, minus_i = e[1]
         own_inputs = {plus_i, minus_i} - {"0"}
@@ -356,14 +354,26 @@ def multi_opamp_layout(rows, cv):
         for j, ej in enumerate(es):
             if i == j:
                 continue
-            if ej[1][2] in vis or ej[1][3] in vis:
-                g_dir.add_edge(i, j)
+            if (ej[1][2] in vis or ej[1][3] in vis) and j not in adj_dir[i]:
+                adj_dir[i].add(j)
+                preds_map[j].add(i)
+                indeg[j] += 1
 
-    # Longest path depth from sources in DAG (break any global feedback cycle cleanly)
+    # Longest path depth from sources in DAG via Kahn's topological sort
+    q_topo = deque(i for i in range(len(es)) if indeg[i] == 0)
+    topo = []
+    while q_topo:
+        u = q_topo.popleft()
+        topo.append(u)
+        for w in sorted(adj_dir[u]):
+            indeg[w] -= 1
+            if indeg[w] == 0:
+                q_topo.append(w)
+
     layer = {}
-    if nx.is_directed_acyclic_graph(g_dir):
-        for node in nx.topological_sort(g_dir):
-            preds = list(g_dir.predecessors(node))
+    if len(topo) == len(es):
+        for node in topo:
+            preds = preds_map[node]
             layer[node] = (max(layer[p] for p in preds) + 1) if preds else 0
     else:
         for i in range(len(es)):
@@ -566,9 +576,7 @@ def layered_general_svg(rows, cv):
                 rail_v_names.add(name)
 
     # Build signal connectivity graph (excluding ground and DC power rails)
-    g = nx.Graph()
-    for idx in range(len(rows)):
-        g.add_node(idx)
+    neighbors = {idx: set() for idx in range(len(rows))}
     node_elems = defaultdict(list)
     for idx, (_, pins, _) in enumerate(rows):
         for n in pins:
@@ -577,7 +585,8 @@ def layered_general_svg(rows, cv):
     for idxs in node_elems.values():
         for i in range(len(idxs)):
             for j in range(i + 1, len(idxs)):
-                g.add_edge(idxs[i], idxs[j])
+                neighbors[idxs[i]].add(idxs[j])
+                neighbors[idxs[j]].add(idxs[i])
 
     # Compute shortest-path signal depth from non-rail sources
     seeds = [
@@ -597,7 +606,7 @@ def layered_general_svg(rows, cv):
         dq.append(s)
     while dq:
         u = dq.popleft()
-        for w in g.neighbors(u):
+        for w in sorted(neighbors[u]):
             if w not in depth:
                 depth[w] = depth[u] + 1
                 dq.append(w)
