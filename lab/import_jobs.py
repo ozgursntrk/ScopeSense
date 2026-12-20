@@ -21,7 +21,7 @@ _LOCK = threading.RLock()
 _JOBS = {}
 TTL = 600
 DISK_TTL = 24 * 3600
-CACHE_VERSION = "v3"
+CACHE_VERSION = "v5"
 DISK_CACHE = None  # None = auto (enabled in server, disabled under manage.py test)
 
 
@@ -37,6 +37,33 @@ def _cache_file(digest_key):
     return folder / (digest_key + ".json")
 
 
+def _refresh_cached_drawings(data):
+    """Re-render SVGs and re-evaluate incomplete/missing drafts locally so cached imports
+    always reflect the latest SPICE normalization, missing-value fields, and schematic engine."""
+    if not isinstance(data, dict) or not isinstance(data.get("circuits"), list):
+        return data
+    from .handout import review
+    from .schematic import svg
+
+    updated = []
+    for item in data["circuits"]:
+        if not isinstance(item, dict):
+            updated.append(item)
+            continue
+        if item.get("ok") and item.get("netlist"):
+            try:
+                item = {**item, "svg": svg(item["netlist"])}
+            except ValueError:
+                pass
+        elif not item.get("ok") and item.get("input"):
+            try:
+                item = review(item["input"])
+            except Exception:
+                pass
+        updated.append(item)
+    return {**data, "circuits": updated}
+
+
 def _load_disk_cache(digest_key):
     path = _cache_file(digest_key)
     if not path.is_file():
@@ -45,7 +72,7 @@ def _load_disk_cache(digest_key):
         if time.time() - path.stat().st_mtime > DISK_TTL:
             path.unlink(missing_ok=True)
             return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        return _refresh_cached_drawings(json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return None
 

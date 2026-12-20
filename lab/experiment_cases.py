@@ -14,10 +14,20 @@ def seq(x):
     return x if isinstance(x, list) else []
 
 
-def clean_value(value):
-    """Convert unambiguous unit suffixes without interpreting arbitrary expressions."""
+def clean_value(value, *, kind=None, name=None):
+    """Convert unambiguous unit suffixes without interpreting arbitrary expressions.
+
+    When an LLM prints a passive's own symbolic name (e.g. 'R1 out 2 R1', 'R2 3 0 R2', 'C1 2 0 C')
+    because no numerical value is printed in the handout, normalize it to '?' so the instructor
+    is prompted to fill it rather than seeing an Invalid SPICE value error.
+    """
     v = str(value).strip().replace("µ", "u").replace("μ", "u").replace("Ω", "Ω")
     if v.lower() in MISSING or not v or re.fullmatch(r"\{[^{}]+\}", v):
+        return "?"
+    if kind in ("R", "C", "L") and (
+        (name and v.upper() == str(name).upper())
+        or re.fullmatch(r"[RrCcLl](?:[A-Za-z_][A-Za-z0-9_]*|[0-9]{1,3}|_[A-Za-z0-9_]+)?", v)
+    ):
         return "?"
     m = re.fullmatch(
         r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*"
@@ -55,20 +65,33 @@ def sanitize_node(node):
 
 def normal_net(raw, notes=None):
     rows = raw if isinstance(raw, list) else str(raw or "").splitlines()
-    result = []
-    mapped = []
+    # Collect existing component names so single-letter parts (C, R, L) rename to C1, R1, L1
+    # rather than opaque names like CAUTO6.
+    parsed_lines = []
+    used_names = set()
     for line in rows[:100]:
         parts = str(line).strip().split()
         if not parts or parts[0].startswith(("*", "'", "`")):
             continue
+        parsed_lines.append(parts)
+        if len(parts[0]) > 1:
+            used_names.add(parts[0].upper())
+
+    result = []
+    mapped = []
+    for parts in parsed_lines:
         kind = parts[0][0].upper()
         if len(parts[0]) == 1 and kind in "RLCVIDQME":
-            parts[0] = kind + "AUTO" + str(len(result) + 1)
+            n = 1
+            while f"{kind}{n}" in used_names:
+                n += 1
+            parts[0] = f"{kind}{n}"
+            used_names.add(parts[0])
         if kind in "RCLVI" and len(parts) >= 3:
             val = " ".join(parts[3:])
             if kind in "VI":
                 val = re.sub(r"^DC\s+", "", val, flags=re.I)
-            parts = parts[:3] + [clean_value(val)]
+            parts = parts[:3] + [clean_value(val, kind=kind, name=parts[0])]
         # Sanitize schematic node names (e.g. vin+ -> vin_p, vin- -> vin_m) across all component types
         n_pins = {"Q": 3, "M": 4, "E": 4}.get(kind, 2)
         if kind in "RCLVIDQME" and len(parts) >= 1 + n_pins:
@@ -117,17 +140,20 @@ def unknowns(net, cfg):
     return list(dict.fromkeys(missing))
 
 
-def fill(net, cfg, answers):
+def fill(net, cfg, answers, *, partial=False):
     net, cfg = split_sine(normal_net(net), cfg, [])
     cfg = {k: v for k, v in cfg.items() if k in DRIVE}
     for name in unknowns(net, cfg):
+        raw_ans = answers.get(name, "")
+        if partial and (name not in answers or not str(raw_ans).strip()):
+            continue
         if name in ("@source", "@output"):
-            value = str(answers.get(name, ""))
+            value = str(raw_ans)
             if value not in probe_choices(net)[name[1:]]:
                 raise ValueError("Select the source and output shown in the diagram.")
             cfg[name[1:]] = value
             continue
-        val = clean_value(answers.get(name, "?"))
+        val = clean_value(raw_ans)
         if val == "?":
             raise ValueError(f"Enter a value for {name.lstrip('@')}.")
         n = scalar(val)
@@ -158,7 +184,7 @@ def diagnostics(net, cfg):
         for name, nodes, val in rows:
             if name.startswith("V") and "0" in nodes:
                 other = nodes[0] if nodes[1] == "0" else nodes[1]
-                if counts[other] == 1 and scalar_or_none(val) not in (None, 0):
+                if counts[other] == 1 and scalar_or_none(val) is not None:
                     rail_only_nodes.add(other)
     lone = [n for n, k in counts.items() if n != "0" and k == 1 and n not in rail_only_nodes]
     if lone:
@@ -196,16 +222,36 @@ def diagnostics(net, cfg):
 
 def rails(net, cfg, notes):
     """Canonicalize explicit numeric rail labels. Leave unnamed supplies for review."""
+    from collections import Counter
+
     rows = [line.split() for line in net.splitlines() if line.strip()]
+    pin_counts = Counter(n.lower() for r in rows for n in r[1:-1])
     replacements = {}
     for row in rows:
         for i, node in enumerate(row[1:-1], 1):
-            if node.lower() in ("gnd", "ground"):
+            low = node.lower()
+            if low in ("gnd", "ground"):
                 row[i] = "0"
             elif re.fullmatch(r"[-+]?\d+(?:\.\d+)?[vV]", node):
                 alias = "rail_" + node[:-1].replace("-", "n").replace("+", "p").replace(".", "_")
                 replacements[alias] = node[:-1]
                 row[i] = alias
+            elif pin_counts[low] == 1 and re.fullmatch(r"(?:rail_|v)?([mpn])(\d+(?:\.\d+)?)", low):
+                m = re.fullmatch(r"(?:rail_|v)?([mpn])(\d+(?:\.\d+)?)", low)
+                sign = "-" if m[1] in ("m", "n") else ""
+                alias = f"rail_{'n' if sign else 'p'}{m[2].replace('.', '_')}"
+                replacements[alias] = sign + m[2]
+                row[i] = alias
+    # If a negative rail like m15 was inferred and its positive twin '15' sits single-ended on a device pin, infer +15 V too.
+    neg_mags = {v[1:] for v in replacements.values() if v.startswith("-")}
+    if neg_mags:
+        for row in rows:
+            if row[0][0].upper() in "QM":
+                for i, node in enumerate(row[1:-1], 1):
+                    if node in neg_mags and pin_counts[node.lower()] == 1:
+                        alias = f"rail_p{node.replace('.', '_')}"
+                        replacements[alias] = node
+                        row[i] = alias
     supplies = [r for r in rows if r[0][0].upper() == "V" and len(r) == 4]
     for node, value in replacements.items():
         if not any(node in r[1:3] for r in supplies):
