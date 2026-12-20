@@ -335,6 +335,48 @@ def _find_grounds(active, fills):
         if not 2.0 <= height <= 15.0:
             continue
         away = _sub(apex, base_mid)
+        axis = _unit(away)
+        apex_tol = max(1.4, 0.08 * base_len)
+        # A diode has a cathode bar across its apex and a terminal lead at the
+        # apex; an op-amp has an output lead at the apex and two base inputs.
+        # Those triangles must stay for the diode/op-amp recognizers instead
+        # of being consumed as open-triangle ground symbols.
+        cathode_bar = False
+        apex_contact = False
+        base_side_contact = False
+        for other in active:
+            if (
+                other["id"] in used_ids
+                or other["id"] == stroke["id"]
+                or other.get("closed")
+            ):
+                continue
+            for a_s, b_s in _polyline_segments(other):
+                if (
+                    point_segment_distance(apex, a_s, b_s) <= apex_tol
+                    or _dist(a_s, apex) <= apex_tol
+                    or _dist(b_s, apex) <= apex_tol
+                ):
+                    apex_contact = True
+                # A perpendicular bar centred on the apex identifies a diode.
+                if len(other["points"]) == 2 and not other.get("curved"):
+                    length = _dist(a_s, b_s)
+                    midpoint = _mul(_add(a_s, b_s), 0.5)
+                    if (
+                        0.55 * base_len <= length <= 1.7 * base_len
+                        and _dist(midpoint, apex) <= max(1.4, 0.10 * base_len)
+                        and abs(_dot(_unit(_sub(b_s, a_s)), axis)) <= 0.35
+                    ):
+                        cathode_bar = True
+                # Op-amp inputs attach away from the base midpoint.
+                for point in (a_s, b_s):
+                    if (
+                        point_segment_distance(point, ba, bb) <= 0.5
+                        and _dist(point, base_mid) > max(1.3, 0.12 * base_len)
+                    ):
+                        base_side_contact = True
+        if cathode_bar or apex_contact or base_side_contact:
+            continue
         stem = None
         for other in active:
             if other["id"] in used_ids or other["id"] == stroke["id"] or other.get("closed"):
@@ -602,23 +644,27 @@ def _rect_corners(stroke):
     for i in range(4):
         if abs(_dot(_unit(edges[i]), _unit(edges[(i + 1) % 4]))) > 0.12:
             return None
-    if _length(edges[0]) > _length(edges[1]) * 1.04:
-        long_vec, short_vec = edges[0], edges[1]
+    # Identify the two opposite short sides without depending on how the
+    # rectangle path was wound or which corner it started from.  The terminal
+    # axis always points from mid_a towards mid_b so leads can be checked
+    # outward from -axis at mid_a and +axis at mid_b for every path order.
+    lengths = [_length(edge) for edge in edges]
+    if lengths[0] <= lengths[1]:
+        short_indices = (0, 2)
+        mid_a = _mul(_add(unique[0], unique[1]), 0.5)
+        mid_b = _mul(_add(unique[2], unique[3]), 0.5)
     else:
-        long_vec, short_vec = edges[1], edges[0]
-    long_len, short_len = _length(long_vec), _length(short_vec)
+        short_indices = (1, 3)
+        mid_a = _mul(_add(unique[1], unique[2]), 0.5)
+        mid_b = _mul(_add(unique[3], unique[0]), 0.5)
+    long_vec = _sub(mid_b, mid_a)
+    long_len = _length(long_vec)
+    short_len = sum(lengths[index] for index in short_indices) / 2.0
     if short_len < 2.5 or short_len > 42 or long_len > 110:
         return None
     if not 1.7 <= long_len / short_len <= 7.0:
         return None
     axis = _unit(long_vec)
-    # Short side midpoints are the resistor terminals.
-    if _length(edges[0]) > _length(edges[1]) * 1.04:
-        mid_a = _mul(_add(unique[1], unique[2]), 0.5)
-        mid_b = _mul(_add(unique[3], unique[0]), 0.5)
-    else:
-        mid_a = _mul(_add(unique[0], unique[1]), 0.5)
-        mid_b = _mul(_add(unique[2], unique[3]), 0.5)
     return {
         "corners": unique,
         "mid_a": mid_a,
