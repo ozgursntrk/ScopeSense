@@ -2,6 +2,31 @@
 
 *Last updated: 2026-12-20 · Maintainer handoff log for EE 471*
 
+## Unified Milestone on `feat/pro-schematic-engine` (Ready for `main` Merge Approval)
+
+All six parallel engineering tracks have been audited (zero binary/secret leaks, zero merge conflicts), cleanly integrated into **`feat/pro-schematic-engine`**, and verified together:
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Python lint | `python -m ruff check .` | **PASS** (0 issues) |
+| Full Django test suite | `python manage.py test --noinput` | **PASS** (**212 / 212 tests**, 64.0s) |
+| Flutter static analysis | `flutter analyze` (in `mobile/`) | **PASS** (0 issues) |
+| Flutter unit/widget tests | `flutter test` (in `mobile/`) | **PASS** (**14 / 14 tests**) |
+| EE Analytical Accuracy Bench | `python tools/ee_analytical_bench.py` (`docs/ee-accuracy-report.md`) | **34 / 34 PASS** (`ee_checks` 34/34, SVG 0 `<rect>` & 100% pins 34/34) |
+| Raster Detector Eval (SINA IC) | `python -m tools.eval_raster` (`docs/eval-raster-report.md`) | **30 / 30 (F1=1.000, IoU=0.943)** vs legacy `symbols.pt` **0 / 30**; PyTorch=ONNX (cos=1.000) |
+
+### Integrated Tracks (Zero Conflicts)
+1. **Web Import Review & Interactive Lab Bench (`feat/pro-schematic-engine`):** `Original (PDF) / Reconstructed / Optimized` view switcher, yellow suspicious-pin highlights, pin-level local repair + re-simulate, `v6` cache, interactive **+/- / Fit / Fullscreen** zoom, Practice-mode clickable DC node/device inspector, Exam zero-leak regression tests (`lab/test_modes.py`), and Chrome E2E across 390px/768px/1365px (0 JS errors).
+2. **Offline Evaluation, Graph Diff & Opt-in SINA Detector (`feat/eval-raster`):** `tools/eval_circuits.py`, `tools/eval_raster.py`, permutation-independent `lab/graph_diff.py` (yellow pin warning list), opt-in SINA backend (`SCOPESENSE_SINA_MODEL`) in `lab/detector.py` with silent fallback (no weights committed), and `docs/eval-raster-report.md`.
+3. **Android App Parity & Oscilloscope Vision Hardening (`feat/mobile-scope-polish`):** `mobile/lib/main.dart` + `mobile/test/widget_test.dart` (14 tests) covering multi-section progress, Exam zero-leak lock rules, EE region notes, narrow-phone layout, and 4-color scope feedback; hardened `lab/trace.py`, `lab/vision.py`, `lab/signals.py`, and `lab/test_vision_pipeline.py`.
+4. **Publication-Grade Lab PDF Reports & OpenAPI (`feat/pro-lab-report`):** Upgraded `lab/report.py` (`report` + `assignment_report`) with EE operating-region tables, clean `KeepTogether` pagination, strict Exam zero-leak enforcement (`lab/test_report_quality.py`), and refreshed `docs/openapi.yaml`.
+5. **34-Circuit EE Analytical Accuracy Suite (`feat/ee-analytical-suite`):** `tools/ee_analytical_bench.py`, `lab/test_ee_analytical.py`, and `docs/ee-accuracy-report.md` verifying 34 classic passive, diode, BJT, MOSFET, op-amp, and active-filter circuits against closed-form analytical equations.
+6. **Universal Textbook Schematic Engine (`feat/textbook-schematics`):** Added `lab/advanced_layouts.py` (planar diamond `bridge_rectifier`, diode-biased `class_ab_push_pull`, 2–4 op-amp `multi_opamp_layout` incl. 3-op-amp instrumentation amp, and compact `networkx` `layered_general_svg` signal-flow router), expanded `lab/stage_layout.py` (2-stage AC-coupled CE-CE, emitter bypass caps, output coupling, MOSFET Cascode & Active-Loaded CS), fixed `Canvas.mosfet(..., invert=...)`, diagonal outward labels, Wien Bridge series feedback, Comparator `R1/R2` clearance, and MFB Band-Pass `plus_n=="0"` bug; browser-verified at 530px card width across 23 topologies (`lab/test_schematic_geometry.py`).
+
+### Honest Remaining Gaps & Next Milestone
+- **End-to-end raster PDF wiring extraction:** SINA IC detects 30/30 component boxes on raster PDFs, while full wire/pin connectivity on raster-only pages still requires combining SINA detections with OpenCV wire-tracing + Gemini cross-validation (currently raster pages honestly abstain in offline mode).
+- **Base `main` (`37db6f2`) is untouched** awaiting explicit owner approval to merge `feat/pro-schematic-engine` into `main`.
+
 ## General vector graph milestone on feat/pro-schematic-engine (edbcaef)
 
 - Added `lab/pdf_geometry.py` (nested Form XObjects, composed matrices, Bezier flattening), `lab/vector_engine.py` (orientation-independent R/C/L/D/Q/M/V/I recognizers, ground bars and open-triangle grounds, printed net/supply ports, small PDF gap/axis-skew healing, chain zigzags, explicit feedback-crossing inference) and `lab/circuit_graph.py` (`scopesense.circuit_graph/1` shared graph, net resolution, validation, SPICE rows).
