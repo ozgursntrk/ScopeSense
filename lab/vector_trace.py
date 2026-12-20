@@ -1,44 +1,34 @@
 """Trace simple vector schematics from strokes, without a document or circuit catalog."""
 
-import ctypes
 import re
 from collections import Counter, defaultdict
 from math import dist
 
-import pypdfium2 as pdf
-
-from .assistant import PDF_LOCK
-
 
 def paths(raw, number):
-    # Only top-level paths have page-space matrices. Skip nested form coordinates.
-    with PDF_LOCK, pdf.PdfDocument(raw) as doc:
-        page = doc[number - 1]
-        result = []
-        for obj in page.get_objects(filter=[pdf.raw.FPDF_PAGEOBJ_PATH], max_depth=1):
-            if len(result) >= 800:
-                return []
-            n = pdf.raw.FPDFPath_CountSegments(obj)
-            if not 2 <= n <= 40:
-                continue
-            m = obj.get_matrix()
-            pts = []
-            for i in range(n):
-                seg = pdf.raw.FPDFPath_GetPathSegment(obj, i)
-                if i and pdf.raw.FPDFPathSegment_GetType(seg) != pdf.raw.FPDF_SEGMENT_LINETO:
-                    break
-                x, y = ctypes.c_float(), ctypes.c_float()
-                if not pdf.raw.FPDFPathSegment_GetPoint(seg, x, y):
-                    break
-                pt = tuple(round(v, 1) for v in m.on_point(x.value, y.value))
-                if not pts or pts[-1] != pt:
-                    pts.append(pt)
-            else:
-                if len(pts) > 1:
-                    color = [ctypes.c_uint() for _ in range(4)]
-                    pdf.raw.FPDFPageObj_GetStrokeColor(obj, *color)
-                    result.append((tuple(c.value for c in color[:3]), tuple(pts)))
-        return result
+    """Legacy (color, polyline) view of page paths, including nested forms."""
+    from .pdf_geometry import extract as extract_geometry
+
+    try:
+        geometry = extract_geometry(raw, number)
+    except (ValueError, RuntimeError, OSError):
+        return []
+    result = []
+    for stroke in geometry["strokes"]:
+        if len(result) >= 800:
+            return []
+        if not stroke.get("stroked") or not stroke.get("stroke"):
+            continue
+        pts = []
+        for x, y in stroke["points"]:
+            pt = (round(x, 1), round(y, 1))
+            if not pts or pts[-1] != pt:
+                pts.append(pt)
+        if stroke.get("closed") and len(pts) > 1 and pts[0] != pts[-1]:
+            pts.append(pts[0])
+        if len(pts) > 1:
+            result.append((tuple(stroke["stroke"][:3]), tuple(pts)))
+    return result
 
 
 class Wires:
@@ -314,7 +304,7 @@ def cad_layers(strokes):
 
 def mos_network(strokes, labels):
     """Recover CAD outlines with a separate pin layer. No page identifiers are used."""
-    if any(re.search("PMOS|P-channel|CMOS", s, re.I) for s, *_ in labels):
+    if any(len(s) <= 24 and re.search("PMOS|P-channel|CMOS", s, re.I) for s, *_ in labels):
         return
     layers = cad_layers(strokes)
     if not layers:

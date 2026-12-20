@@ -100,12 +100,15 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
     warnings = [
         "Only the listed teaching adaptations are included. Check each circuit and its drive settings."
     ]
+    raster_pages = []
     if not found:
-        method = "Printed netlists and BJT label layout · offline"
+        method = "Printed netlists, vector geometry and BJT label layout · offline"
         warnings = [
-            "Only supported diagrams and literal netlists are listed. Review inferred connections and default settings."
+            "Vector circuits are review drafts. Check each symbol's polarity, printed values, sources and probes."
         ]
         from .bjt_layout import tokens
+        from .pdf_geometry import extract as extract_geometry
+        from .vector_engine import trace_geometry
         from .vector_trace import mos_network, paths, trace_groups
 
         for number, text in enumerate(pages, 1):
@@ -120,23 +123,79 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
                 )
             if item := from_page(raw, number, text):
                 found.append({**item, "page": number, "figure": "BJT label layout"})
-            elif not any(c["page"]==number for c in found):
+            elif not any(c["page"] == number for c in found):
+                traced = []
                 try:
-                    strokes = paths(raw, number)
-                    labels=tokens(raw,number) if strokes else []
-                    traced = trace_groups(strokes,labels)
-                    if not traced and strokes and re.search(r"(?i)MOSFET|NMOS|MOS array", " ".join(pages)):
-                        if item:=mos_network(strokes,labels):
-                            traced=[item]
+                    geometry = extract_geometry(raw, number)
+                    page_area = geometry["width"] * geometry["height"]
+                    if page_area and any(
+                        image["area"] >= 0.05 * page_area for image in geometry["images"]
+                    ):
+                        raster_pages.append(number)
+                    traced, _ = trace_geometry(geometry, number)
                 except (ValueError, RuntimeError, OSError):
-                    traced=None
+                    traced = []
                 if traced:
-                    found.extend({**entry,"page":number} for entry in traced)
-                    method = "Vector wiring and printed netlists · offline"
-                    warnings = ["Vector traces are review drafts. Verify all pins, drives and printed values."]
+                    found.extend({**entry, "page": number} for entry in traced)
+                    method = "Vector circuit graphs and printed netlists · offline"
+                    warnings = [
+                        "Vector traces are review drafts. Check symbol polarity, printed values, sources and probes."
+                    ]
+                else:
+                    try:
+                        strokes = paths(raw, number)
+                        labels = tokens(raw, number) if strokes else []
+                        traced = trace_groups(strokes, labels)
+                        if not traced and strokes and re.search(
+                            r"(?i)MOSFET|NMOS|MOS array", " ".join(pages)
+                        ):
+                            if item := mos_network(strokes, labels):
+                                traced = [item]
+                    except (ValueError, RuntimeError, OSError):
+                        traced = None
+                    if traced:
+                        found.extend({**entry, "page": number} for entry in traced)
+                        method = "Vector wiring and printed netlists · offline"
+                        warnings = [
+                            "Vector traces are review drafts. Verify all pins, drives and printed values."
+                        ]
             if len(found) > MAX_CIRCUITS:
                 warnings.append(f"Only the first {MAX_CIRCUITS} circuits are shown.")
                 break
+        if found:
+            # Repeated example/procedure figures share one wiring signature.
+            # Keep the later page occurrence (usually the procedure with its
+            # test settings) and discard earlier duplicates.
+            from .experiment_cases import prepare, signature
+
+            unique = {}
+            for item in found:
+                try:
+                    key = signature(prepare(item))
+                except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+                    key = ("incomplete", item.get("page"), item.get("figure"), item.get("title"))
+                previous = unique.get(key)
+                if previous is None or (item.get("page") or 0) >= (previous.get("page") or 0):
+                    unique[key] = item
+            if len(unique) < len(found):
+                warnings.append(
+                    f"Merged {len(found) - len(unique)} repeated figure(s) with identical wiring; "
+                    "the later page occurrence is kept."
+                )
+
+            def figure_number(entry):
+                match = re.search(r"(\d+)", str(entry.get("figure") or ""))
+                return int(match[1]) if match else 0
+
+            found = sorted(
+                unique.values(), key=lambda c: (c.get("page") or 0, figure_number(c))
+            )
+        if raster_pages:
+            warnings.append(
+                "Large raster or scanned diagram(s) on page(s) "
+                + ", ".join(map(str, raster_pages))
+                + " cannot be traced as vectors; open them in the single-page reader or enable vision."
+            )
     if vision:
         method = "Local vision, vector wiring and printed netlists · no catalog"
         from .experiment_cases import seq
@@ -171,6 +230,12 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
                 break
         found.sort(key=lambda c: c["page"])
     if not found:
+        if raster_pages:
+            raise ValueError(
+                "Only raster or scanned diagrams were found on page(s) "
+                + ", ".join(map(str, raster_pages))
+                + ". Choose a figure in the local single-page reader, enable vision, or enter its netlist."
+            )
         raise ValueError(
             "No supported circuit found offline. Choose a figure in the local single-page reader or enter its netlist."
         )

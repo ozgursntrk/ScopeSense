@@ -4,37 +4,27 @@ This is a circuit-family hypothesis. It does not trace wires, consult a handout
 catalog, read scans or infer unknown component values.
 """
 
-import ctypes
 import re
 from math import hypot
 
 import pypdfium2 as pdf
 
-from .assistant import PDF_LOCK
 from .spice import scalar
 
 
 def tokens(raw, number):
-    """Preserve individual text objects including subscript labels and unit glyphs."""
+    """Preserve individual text runs from nested forms with composed page bounds."""
+    from .pdf_geometry import extract as extract_geometry
+
     result = []
-    with PDF_LOCK, pdf.PdfDocument(raw) as doc:
-        page = doc[number - 1]
-        tp = page.get_textpage()
-        for obj in page.get_objects(filter=[pdf.raw.FPDF_PAGEOBJ_TEXT]):
-            if len(result) >= 1200:
-                return []
-            size = pdf.raw.FPDFTextObj_GetText(obj, tp, None, 0)
-            if not 2 < size <= 64:
-                continue
-            buf = ctypes.create_string_buffer(size)
-            pdf.raw.FPDFTextObj_GetText(
-                obj, tp, ctypes.cast(buf, ctypes.POINTER(ctypes.c_ushort)), size
-            )
-            s = re.sub(r"[\x00\s]", "", buf.raw.decode("utf-16-le", "replace"))
-            s = s.replace("Ω", "Ω").replace("μ", "u").replace("µ", "u")
-            if s:
-                x, y, right, _ = obj.get_bounds()
-                result.append((s, x, y, right))
+    for label in extract_geometry(raw, number)["labels"]:
+        if len(result) >= 1200:
+            return []
+        text = label["text"]
+        if not 2 <= len(text) <= 64:
+            continue
+        x0, y0, x1, _ = label["bbox"]
+        result.append((text, x0, y0, x1))
     return result
 
 
