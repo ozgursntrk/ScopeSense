@@ -38,3 +38,74 @@
 .schematic .graph-issue{pointer-events:none}
 .wire-compare .graph-issues{max-height:24vh;overflow:auto}
 @media(max-width:880px){.pin-fix .pin-grid{grid-template-columns:1fr}.issue-item{flex-direction:column}.issue-item button{white-space:normal}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .75s linear infinite;flex:none;vertical-align:-2px}
+button.is-loading{cursor:progress}
+.inline-state{display:flex;align-items:center;justify-content:center;gap:12px;min-height:120px;text-align:center;color:var(--muted)}
+.inline-state.note.warn{display:block;text-align:left}
+.inline-state.note.warn p{margin:6px 0 10px}
+.inline-loading{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:#edf6f6;color:#16594f;font-size:14px;margin:8px 0}
+#busy div{display:flex;align-items:center;gap:10px}
+#busy div:before{content:'';width:14px;height:14px;border:2px solid #fff;border-right-color:transparent;border-radius:50%;animation:spin .75s linear infinite}
+#toast{z-index:30}
+.schematic-host{min-width:0;max-width:100%}
+.schematic-viewer{border:1px solid var(--line);border-radius:14px;background:white;overflow:hidden;min-width:0;max-width:100%;margin:12px 0}
+.schematic-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;background:#f2f7f9;border-bottom:1px solid var(--line)}
+.schematic-toolbar-title{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 120px}
+.schematic-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.schematic-tools button{padding:6px 10px;min-width:34px;line-height:1.2}
+.schematic-zoom{font:12px/1 Consolas,monospace;color:var(--muted);min-width:42px;text-align:center}
+.schematic-stage{overflow:auto;max-height:min(70vh,640px);padding:8px;background:#fbfdfe;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.schematic-canvas{width:100%;min-width:0}
+.schematic-canvas>svg{width:100%!important;height:auto!important;max-width:none!important;display:block;margin:auto}
+.schematic-info{min-height:52px;padding:10px 12px;border-top:1px solid var(--line);background:#f8fbfc;font-size:13px;overflow-wrap:anywhere}
+.schematic-info p{margin:0 0 6px}
+.schematic-info-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.schematic-info-head b{font-size:15px;color:var(--ink)}
+.schematic-info-meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.schematic-connections>small{display:block;margin-bottom:6px;font-weight:600}
+.pin-list{display:flex;flex-wrap:wrap;gap:6px}
+.pin-row{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 8px;border:1px solid #d7e5ea;border-radius:8px;background:white;max-width:100%}
+.pin-name{font-weight:600;font-size:12px;color:var(--ink)}
+.pin-chip{background:#e8f4f2;color:#10534f;border:1px solid transparent;padding:3px 7px;border-radius:6px;font:600 12px/1.2 Consolas,monospace;cursor:pointer;display:inline-flex;align-items:center;gap:4px;min-height:26px}
+button.pin-chip:hover,.pin-chip:hover{background:#d3ece8;color:#0a4a45}
+.pin-chip.static{cursor:default}
+.pin-voltage{font:12px/1.2 Consolas,monospace;background:#edf3f6;border-radius:6px;padding:3px 6px;color:#244459;white-space:nowrap}
+.schematic-node-value{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:4px 0 10px}
+.schematic-node-value b{font-size:18px;color:var(--ink);font-variant-numeric:tabular-nums}
+.schematic-region{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0 10px;padding:7px 9px;border-radius:8px;background:#edf6f4}
+.schematic-hidden-note{margin:4px 0 8px;color:#784407;background:#fff5de;border-radius:8px;padding:7px 9px;font-size:12.5px}
+.schematic-viewer [data-element]{cursor:pointer}
+.schematic-viewer [data-element]:hover,.schematic-viewer [data-element]:focus{stroke:#c75412;stroke-width:3.5}
+.schematic-viewer [data-element].schematic-selected{stroke:#c75412;stroke-width:3.8}
+.schematic-node-label{cursor:pointer;pointer-events:all}
+.schematic-node-label:hover,.schematic-node-label:focus{fill:#c75412;font-weight:700}
+.schematic-node-label.schematic-node-selected{fill:#c75412;font-weight:700}
+.schematic-viewer.is-fullscreen{position:fixed;inset:0;z-index:12;display:flex;flex-direction:column;width:100vw;height:100vh;margin:0;border:0;border-radius:0;background:white}
+.schematic-viewer.is-fullscreen .schematic-stage{flex:1;max-height:none;min-height:0}
+.schematic-viewer.is-fullscreen .schematic-info{flex:none;max-height:34vh;overflow:auto}
+body.schematic-fullscreen-open{overflow:hidden}
+.assignment-shell>*{min-width:0}
+.table{max-width:100%}
+.filters>*{min-width:0}
+@media(max-width:880px){
+ .formrow{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+ .formrow.sm{display:none}
+ .formrow button{align-self:end}
+ .schematic-toolbar{padding:7px 8px}
+ .schematic-stage{padding:6px;max-height:62vh}
+ .schematic-info{padding:9px 10px}
+}
+@media(max-width:560px){
+ .top>div,main{padding-left:14px;padding-right:14px}
+ .card,.screen{padding:14px}
+ .formrow{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .schematic-toolbar-title{flex-basis:100%}
+ .schematic-tools{width:100%;justify-content:flex-start}
+ .schematic-tools button{padding:6px 9px;font-size:12px}
+ .schematic-zoom{min-width:38px}
+ .pin-row{width:100%}
+ .schematic-stage{padding:4px;max-height:56vh}
+ .filters button{margin-left:0}
+ h1{font-size:clamp(24px,8vw,30px);letter-spacing:-.7px}
+}
