@@ -101,6 +101,8 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
         "Only the listed teaching adaptations are included. Check each circuit and its drive settings."
     ]
     raster_pages = []
+    incomplete_figures = []
+    raster_active = False
     if not found:
         method = "Printed netlists, vector geometry and BJT label layout · offline"
         warnings = [
@@ -108,8 +110,13 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
         ]
         from .bjt_layout import tokens
         from .pdf_geometry import extract as extract_geometry
+        from .raster_import import MAX_REGIONS_TOTAL, configured_model, process_raster_pages
         from .vector_engine import trace_geometry
         from .vector_trace import mos_network, paths, trace_groups
+
+        raster_model, raster_model_warnings = configured_model()
+        raster_active = raster_model is not None
+        warnings.extend(raster_model_warnings)
 
         for number, text in enumerate(pages, 1):
             for net in literal_blocks(text):
@@ -180,6 +187,43 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
             if len(found) > MAX_CIRCUITS:
                 warnings.append(f"Only the first {MAX_CIRCUITS} circuits are shown.")
                 break
+        for message in raster_model_warnings:
+            if message not in warnings:
+                warnings.append(message)
+        if raster_active:
+            found_pages = {
+                item.get("page")
+                for item in found
+                if isinstance(item, dict) and isinstance(item.get("page"), int)
+            }
+            prior_found = bool(found)
+            raster_result = process_raster_pages(
+                raw,
+                pages,
+                model_path=raster_model,
+                progress=progress,
+                max_total=max(0, min(MAX_REGIONS_TOTAL, MAX_CIRCUITS - len(found))),
+                skip_pages=found_pages,
+            )
+            if raster_result["drafts"]:
+                found.extend(raster_result["drafts"])
+                if not prior_found:
+                    method = "Local raster symbols and wire geometry · offline review drafts"
+                    base_warning = "Vector circuits are review drafts. Check each symbol's polarity, printed values, sources and probes."
+                    if base_warning in warnings:
+                        warnings.remove(base_warning)
+                    warnings.insert(
+                        0,
+                        "Raster circuits are review drafts. Check each detected symbol, orientation, value, source and wire.",
+                    )
+            incomplete_figures = raster_result["incomplete"]
+            for message in raster_result["warnings"]:
+                if message not in warnings:
+                    warnings.append(message)
+            if raster_result["attempted_pages"]:
+                raster_pages = [
+                    page for page in raster_pages if page not in raster_result["attempted_pages"]
+                ]
         if found:
             # Repeated example/procedure figures share one wiring signature.
             # Keep the later page occurrence (usually the procedure with its
@@ -188,10 +232,22 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
 
             unique = {}
             for item in found:
-                try:
-                    key = signature(prepare(item))
-                except (ValueError, KeyError, TypeError, AttributeError, IndexError):
-                    key = ("incomplete", item.get("page"), item.get("figure"), item.get("title"))
+                graph = item.get("graph") if isinstance(item, dict) else None
+                source = graph.get("source") if isinstance(graph, dict) else None
+                if isinstance(source, dict) and "raster" in source:
+                    # Distinct raster pictures on one page must stay separate
+                    # even when their simple passive wiring happens to match.
+                    key = ("raster", item.get("page"), item.get("figure"), item.get("title"))
+                else:
+                    try:
+                        key = signature(prepare(item))
+                    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+                        key = (
+                            "incomplete",
+                            item.get("page"),
+                            item.get("figure"),
+                            item.get("title"),
+                        )
                 previous = unique.get(key)
                 if previous is None or (item.get("page") or 0) >= (previous.get("page") or 0):
                     unique[key] = item
@@ -248,6 +304,23 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
                 break
         found.sort(key=lambda c: c["page"])
     if not found:
+        if raster_active and incomplete_figures:
+            from .handout_reader import outline
+
+            steps = outline(pages)
+            warnings.append(
+                f"Raster review only: {len(incomplete_figures)} incomplete figure(s); "
+                "no reviewable draft was emitted."
+            )
+            return {
+                "method": "Local raster symbols and wire geometry · staff review only",
+                "circuits": [],
+                "steps": steps,
+                "pages": pages,
+                "source": "\n".join(pages)[:60000],
+                "warnings": warnings,
+                "incomplete_figures": incomplete_figures,
+            }
         if raster_pages:
             raise ValueError(
                 "Only raster or scanned diagrams were found on page(s) "
@@ -282,4 +355,6 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
             step["circuit"] = ids[0]
     result = assemble({"circuits": found, "steps": steps}, pages, progress, method)
     result["warnings"].extend(warnings)
+    if raster_active:
+        result["incomplete_figures"] = incomplete_figures
     return result
