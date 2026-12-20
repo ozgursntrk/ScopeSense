@@ -80,7 +80,7 @@ def svg(net):
                     if n == "0":
                         d += elm.Ground().at((x, yp))
             else:
-                d += elm.Rect((x - 0.6, y), (x + 2.8, y - 2.6))
+                d += elm.Rect((-0.6, 0), (2.8, -2.6)).at((x, y)).right()
                 d += elm.Label().at((x + 1.1, y - 0.75)).label(name + " " + val)
                 d += elm.Label().at((x + 1.1, y - 1.7)).label(" · ".join(nodes), color="#007966")
         return "<svg" + d.get_imagedata("svg").decode().split("<svg", 1)[1]

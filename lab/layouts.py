@@ -20,10 +20,89 @@ def templates():
     return {k: fingerprint(parse(d["netlist"])) for k, d in LIBRARY.items()}
 
 
+def single_stage(rows):
+    """Identify a resistor-loaded BJT from its pin connections, independent of labels."""
+    qs = [(name, nodes) for name, nodes, _ in rows if name.startswith("Q")]
+    if len(qs) != 1 or any(name[0] not in "QRCV" for name, _, _ in rows):
+        return None
+    q, (c, b, e) = qs[0]
+    if len({c, b, e}) != 3 or "0" in (c, b):
+        return None
+    used = {q}
+
+    def edge(k, node, other=None):
+        for name, pins, _ in rows:
+            if name in used or name[0] != k or node not in pins:
+                continue
+            far = pins[1] if pins[0] == node else pins[0]
+            if far == node or (other is not None and far != other):
+                continue
+            if k == "V" and pins[0] != node:
+                continue
+            used.add(name)
+            return name, far
+        return None, None
+
+    load, mid = edge("R", c)
+    supply, _ = edge("V", mid, "0")
+    extra = None
+    rail = mid
+    if not supply:
+        extra, rail = edge("R", mid)
+        supply, _ = edge("V", rail, "0")
+    if not supply or rail in (b, c, e, "0") or (extra and mid in (b, c, e, "0", rail)):
+        return None
+    top, _ = edge("R", b, rail)
+    bottom, _ = edge("R", b, "0")
+    re, _ = edge("R", e, "0")
+    if e != "0" and not re:
+        return None
+    bypass, _ = edge("C", e, "0")
+    basecap, _ = edge("C", b, "0")
+    coupling, src = edge("R", b)
+    at = b
+    if not coupling:
+        coupling, src = edge("C", b)
+    if not coupling and e != "0":
+        coupling, src = edge("C", e)
+        at = e
+    drive, _ = edge("V", src, "0")
+    if coupling and (not drive or src in (b, c, e, rail, mid, "0")):
+        return None
+    floating, tip = edge("C", e) if e != "0" else (None, None)
+    if floating and tip in (b, c, e, rail, mid, src, "0"):
+        return None
+    if len(used) != len(rows) or (not top and not drive):
+        return None
+    return dict(
+        q=q,
+        c=c,
+        b=b,
+        e=e,
+        load=load,
+        extra=extra,
+        rail=rail,
+        mid=mid,
+        supply=supply,
+        top=top,
+        bottom=bottom,
+        re=re,
+        bypass=bypass,
+        basecap=basecap,
+        coupling=coupling,
+        src=src,
+        drive=drive,
+        at=at,
+        floating=floating,
+        tip=tip,
+    )
+
+
 def connected(rows):
     signature = fingerprint(rows)
     key = next((k for k, pattern in templates().items() if pattern == signature), None)
-    if not key:
+    stage = single_stage(rows) if not key else None
+    if not key and not stage:
         return None
     values = {k: v for k, p, v in rows}
     width, height = 820, 440
@@ -61,7 +140,7 @@ def connected(rows):
         wire((lead, 0), (d, 0))
         if k[0] == "V":
             put('<circle r="21" fill="#f2fbfa"/>')
-            if k == "V1":
+            if (stage and k == stage["drive"]) or (not stage and k == "V1"):
                 put(f'<path d="M -13 0 Q -6 -15 0 0 T 13 0" stroke="{TEAL}"/>')
             else:
                 wire((-12, 0), (-5, 0))
@@ -77,7 +156,9 @@ def connected(rows):
             wire((13, -13), (13, 13))
         put("</g>")
         value = values[k]
-        if k[0] == "V":
+        if stage and k == stage["drive"]:
+            value = "AC input"
+        elif k[0] == "V":
             value += " V DC"
         if key == "mit5" and k in ("V1", "V2"):
             label(x, y + 104, k + "  " + value, color=ACCENT, size=13)
@@ -104,13 +185,67 @@ def connected(rows):
             wire((-28, -22), (-28, 22))
             wire((0, -50), (0, -28), (-28, -9))
             wire((-28, 9), (0, 28), (0, 50))
-            put(f'<path d="M-1 27 L-16 23 L-10 14 Z" fill="{INK}"/>')
+            arrow = (
+                "M-27 10 L-12 14 L-18 23 Z" if values[k] == "QPNP" else "M-1 27 L-16 23 L-10 14 Z"
+            )
+            put(f'<path d="{arrow}" fill="{INK}"/>')
         put("</g>")
         anchor = "end" if mirror else "start"
         label(x + 36 * s, y - 3, k, anchor)
         label(x + 36 * s, y + 16, values[k], anchor, ACCENT, 15)
 
-    if key in ("ee7", "mit5"):
+    if stage:
+        t = stage
+        width, height = 860, 540
+        wire((60, 45), (540, 45))
+        el(t["supply"], 60, 45, 60, 165)
+        ground(60, 165)
+        node(60, 45, t["rail"])
+        if t["extra"]:
+            el(t["extra"], 540, 45, 540, 130)
+            node(540, 130, t["mid"])
+        el(t["load"], 540, 130 if t["extra"] else 45, 540, 220)
+        node(540, 220, t["c"])
+        transistor(t["q"], 540, 270)
+        wire((355, 270), (460, 270))
+        node(355, 270, t["b"])
+        if t["top"]:
+            dot(355, 45)
+            el(t["top"], 355, 45, 355, 270)
+        if t["bottom"]:
+            el(t["bottom"], 355, 270, 355, 470)
+            ground(355, 470)
+        if t["basecap"]:
+            wire((355, 270), (230, 270))
+            el(t["basecap"], 230, 270, 230, 470)
+            ground(230, 470)
+        if t["re"]:
+            node(540, 320, t["e"])
+            el(t["re"], 540, 320, 540, 470)
+            ground(540, 470)
+        else:
+            ground(540, 320)
+        if t["drive"]:
+            left = t["at"] == t["b"]
+            x, y = (95, 270) if left else (750, 320)
+            el(t["drive"], x, y, x, 470)
+            ground(x, 470)
+            node(x, y, t["src"])
+            el(t["coupling"], x, y, 355 if left else 540, y, 1 if left else -1)
+        if t["bypass"] or t["floating"]:
+            wire((540, 320), (715, 320))
+            el(t["bypass"] or t["floating"], 715, 320, 715, 470)
+            if t["bypass"]:
+                ground(715, 470)
+            else:
+                node(715, 470, t["tip"])
+        if (
+            (t["at"] == t["e"] and t["drive"] and (t["bypass"] or t["floating"]))
+            or (t["bypass"] and t["floating"])
+            or (t["basecap"] and t["at"] == t["b"] and t["drive"])
+        ):
+            return None
+    elif key in ("ee7", "mit5"):
         height = 715 if key == "ee7" else 552
         mirror = key == "ee7"
         for x, k in [(285, 1), (535, 2)]:

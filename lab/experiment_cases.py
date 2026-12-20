@@ -87,7 +87,7 @@ def unknowns(net, cfg):
 
 
 def fill(net, cfg, answers):
-    net = normal_net(net)
+    net, cfg = split_sine(normal_net(net), cfg, [])
     cfg = {k: v for k, v in cfg.items() if k in DRIVE}
     for name in unknowns(net, cfg):
         if name in ("@source", "@output"):
@@ -131,6 +131,25 @@ def diagnostics(net, cfg):
         )
     if any(name.startswith("V") and nodes[0] == nodes[1] for name, nodes, _ in rows):
         issues.append("A voltage source is shorted.")
+    from .layouts import single_stage
+    from .spice import open_capacitors
+
+    for name in sorted(open_capacitors(rows)):
+        issues.append(
+            f"{name} has an open terminal. The solver uses a 1 TΩ reference across its plates "
+            "for DC stability. Check whether this lead should remain open."
+        )
+
+    stage = single_stage(rows)
+    if stage and stage["top"] and stage["bottom"]:
+        values = {k: scalar(v) for k, _, v in rows if k[0] in "VR"}
+        high, low = values[stage["top"]], values[stage["bottom"]]
+        if high + low:
+            base = values[stage["supply"]] * low / (high + low)
+            issues.append(
+                f"Unloaded base divider: {base:.4g} V. Check {stage['top']} from supply to base "
+                f"and {stage['bottom']} from base to ground against the diagram."
+            )
     return issues
 
 
@@ -209,6 +228,39 @@ def scalar_or_none(value):
         return None
 
 
+def split_sine(net, config, notes):
+    """Translate a single three-parameter SPICE sine into the simulator's drive fields."""
+    rows = net.splitlines()
+    candidates = []
+    for i, row in enumerate(rows):
+        fields = row.split(maxsplit=3)
+        if len(fields) != 4 or not fields[0].upper().startswith("V"):
+            continue
+        m = re.fullmatch(r"(?i)sin(?:e)?\s*\(\s*([^()]+?)\s*\)", fields[3])
+        if not m:
+            continue
+        args = re.split(r"(?:\s*,\s*|\s+)", m[1])
+        if len(args) != 3:
+            continue
+        try:
+            offset, peak, hz = (scalar(clean_value(a)) for a in args)
+        except ValueError:
+            continue
+        if peak < 0 or hz <= 0:
+            continue
+        candidates.append((i, fields, offset, peak, hz))
+    if len(candidates) != 1:
+        return net, config
+    i, fields, offset, peak, hz = candidates[0]
+    drive = dict(source=fields[0], amplitude=peak, frequency=hz, waveform="sine")
+    if any(k in config and str(config[k]).lower() != str(v).lower() for k, v in drive.items()):
+        notes.append(
+            "Source and drive settings differ. Using the sine row. Verify the peak voltage and frequency."
+        )
+    rows[i] = " ".join([*fields[:3], str(offset) if offset else "0"])
+    return "\n".join(rows), {**config, **drive}
+
+
 def prepare(raw):
     c = dict(raw)
     c["netlist"] = normal_net(c.get("netlist"))
@@ -222,6 +274,8 @@ def prepare(raw):
                 cfg[key] = "?"
     c["config"] = cfg
     c["uncertainties"] = [str(s)[:350] for s in seq(c.get("uncertainties"))[:8]]
+    c["netlist"], cfg = split_sine(c["netlist"], cfg, c["uncertainties"])
+    c["config"] = cfg
     c["netlist"] = rails(c["netlist"], cfg, c["uncertainties"])
     c["netlist"] = signal_inputs(c["netlist"], cfg, c["uncertainties"])
     if cfg.get("waveform") == "dc" or (cfg.get("frequency") == 0 and cfg.get("amplitude") == 0):

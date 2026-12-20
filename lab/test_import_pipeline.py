@@ -17,6 +17,66 @@ BASE = {"title": "Attenuator", "netlist": POT, "metrics": ["vpp"], "page": 1}
 
 
 class CircuitReviewTests(SimpleTestCase):
+    def test_open_capacitor_does_not_shift_bias(self):
+        net = "V1 rail 0 12\nR1 rail out 2k\nR2 out 0 1k\nC9 out loose 10u"
+        result = review({"netlist": net})
+        self.assertTrue(result["ok"] and result["check"])
+        self.assertAlmostEqual(result["simulation"]["dc"], 4, places=4)
+        self.assertIn("1 TΩ", str(result["warnings"]))
+        self.assertNotIn("RREF", result["netlist"])
+        self.assertNotIn("RREF", circuit(net.replace("loose", "0"), {})[0])
+        with self.assertRaisesRegex(ValueError, "floating"):
+            circuit(net, {"output": "loose"})
+
+    def test_sine_row_becomes_drive_before_missing_value_review(self):
+        for source in ("sine(0 0.5 1k)", "SIN(0,500m,1000)", "Sin ( 0 0.5 1k )"):
+            net = f"VX in 0 {source}\nR1 in out ?\nR2 out 0 1k"
+            d = review({"netlist": net, "config": {"source": "VX", "output": "out"}})
+            self.assertEqual(d["missing"], ["R1"])
+            net, cfg = fill(d["netlist"], d["config"], {"R1": "1k"})
+            self.assertEqual(cfg["frequency"], 1000)
+            self.assertEqual(cfg["amplitude"], 0.5)
+            self.assertAlmostEqual(
+                review({"netlist": net, "config": cfg})["simulation"]["vpp"], 0.5, places=3
+            )
+        for source in ("sin(0 1 60 2)", "sine(0 1 40) ;run", "sin(0 1 0)"):
+            self.assertFalse(
+                review({"netlist": POT.replace("V1 in 0 0", "V1 in 0 " + source)})["ok"]
+            )
+
+    def test_single_stage_connections_and_unloaded_bias(self):
+        from xml.etree.ElementTree import fromstring
+
+        from .layouts import connected
+
+        net = "VP plus 0 12\nRA plus b 33k\nRB b 0 11k\nRC plus c 3k\nRE e 0 1k\nQ7 c b e QNPN"
+        for extra in (
+            "",
+            "\nCG b i 10u",
+            "\nCG b i 10u\nCE e 0 1u",
+            "\nCG b i 10u\nCE e open 10u",
+            "\nCE i e 1u\nCG b 0 10u",
+        ):
+            rows = net + extra + ("\nV2 i 0 sin(0 10m 2k)" if extra else "")
+            d = review({"netlist": rows, "config": {"output": "c", "amplitude": 0}})
+            self.assertTrue(d["ok"], d["warnings"])
+            self.assertIn("divider: 3 V", str(d["warnings"]))
+            drawing = fromstring(connected(parse(d["netlist"])))
+            self.assertIn("Q7", list(drawing.itertext()))
+        self.assertIsNone(connected(parse(net + "\nRX plus e 1k")))
+
+    def test_both_bjt_polarities_with_series_load(self):
+        for kind, voltage in (("QNPN", 12), ("QPNP", -12)):
+            net = (
+                f"VIN x 0 sine(0 5 60)\nVCC supply 0 {voltage}\nRB x b 82k\n"
+                f"RA out tap 470\nRP tap supply 2k\nQ1 out b 0 {kind}"
+            )
+            d = review({"netlist": net})
+            self.assertTrue(d["ok"])
+            self.assertIn("tap", d["svg"])
+            self.assertIn(kind, d["svg"])
+            self.assertEqual(d["config"]["frequency"], 60)
+
     def test_ideal_short_preserves_nodes_and_component(self):
         net = POT.replace("out 1k", "out 0")
         self.assertEqual(parse(net)[1][-1], "0")
