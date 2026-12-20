@@ -186,6 +186,20 @@ def review(item):
             "Not simulated. Enter missing values and verify the probes.",
             *item["uncertainties"],
         ]
+    from .experiment_cases import wiring_warnings
+
+    try:
+        checks = wiring_warnings(result["netlist"])
+        if not result["ok"]:
+            from .schematics_general import general_svg
+            from .spice import parse
+
+            result["svg"] = general_svg(parse(result["netlist"], allow_missing=True))
+    except ValueError:
+        checks = []
+    if checks:
+        result["check"] = True
+        result["warnings"].extend(checks)
     if not result["ok"]:
         return result
     cfg = result["config"]

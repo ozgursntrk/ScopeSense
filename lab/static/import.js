@@ -92,7 +92,7 @@ function reviewCard(d,i){
  </div></div>
  <small>${esc(d.figure)}${d.page?' · '+pageButton(d.page):''} · ${d.readings.length} readings · ${d.questions.length} graded · ${opts.discussion?.length||0} discussion</small>
  ${d.ok?tiles(d.simulation,['dc','vpp','gain','phase'])+eeSummaryHtml(d.simulation):''}
- <div class="cols"><div class="schematic">${d.svg||'<p>Verify missing values and connections before simulating. Incomplete sections can still be saved inside the lab draft for later editing.</p>'}</div>
+ <div class="cols"><div class="schematic">${d.svg?`${d.svg}<button type="button" class="text" onclick="enlargeCircuit(imported.circuits[${i}].svg)">Enlarge diagram</button><small>${d.ok?"Verify wiring against the handout.":"Wiring preview only. ? marks an unknown value."}</small>`:'<p>Verify missing values and connections before simulating. Incomplete sections can still be saved inside the lab draft for later editing.</p>'}</div>
  <div><pre>${esc(d.netlist)}</pre>
  ${missing.length?`<div class="pair">${missing.map((name,j)=>missingControl(d,i,name,j)).join('')}</div>
  <div class="row"><button class="small" onclick="resolveCard(${i})">Apply & simulate locally</button>${hasSharedMissing(i)?`<button type="button" class="alt small" onclick="resolveCard(${i},false,true)">Apply to all matching sections</button>`:''}</div>`:''}</div></div>

@@ -169,6 +169,40 @@ def fill(net, cfg, answers, *, partial=False):
     return net, cfg
 
 
+def wiring_warnings(net):
+    """Structural checks work even before the instructor supplies component values."""
+    from collections import Counter
+
+    rows = parse(net, allow_missing=True)
+    counts = Counter(n for _, pins, _ in rows for n in pins)
+    issues = []
+    for name, pins, _ in rows:
+        if not name.startswith("E"):
+            continue
+        out, _, plus, minus = pins
+        for node, role in ((plus, "non-inverting (+)"), (minus, "inverting (-)"), (out, "output")):
+            if node != "0" and counts[node] == 1:
+                issues.append(f"{name} {role} pin {node} is open. Check the source diagram.")
+        if plus == minus:
+            issues.append(f"{name} inputs share node {plus}. Check the input polarity and wiring.")
+        if plus != "0" and minus != "0":
+            cross = [r for r, p, _ in rows if r.startswith("R") and set(p) == {plus, minus}]
+            if cross and not any(out in p and plus in p for _, p, _ in rows):
+                issues.append(f"{cross[0]} bridges both inputs. Verify the feedback path to {out}.")
+        for n in (plus, minus):
+            shunts = [r for r, p, _ in rows if r.startswith("R") and set(p) == {n, "0"}]
+            if n != "0" and len(shunts) > 1:
+                issues.append(f"{', '.join(shunts)} are parallel to ground at {n}. Check the divider supply.")
+    for name, (c, b, e), _model in (r for r in rows if r[2] == "QNPN" and r[0].startswith("Q")):
+        for other, legs, model in rows:
+            if other.startswith("Q") and model == "QPNP" and legs == [c, b, e]:
+                issues.append(
+                    f"{name} and {other} share all three nodes. Check collector and emitter order. "
+                    "In a complementary follower, the collectors go to separate rails."
+                )
+    return issues
+
+
 def diagnostics(net, cfg):
     """Warn on common transcription mistakes even when SPICE can find a solution."""
     from collections import Counter

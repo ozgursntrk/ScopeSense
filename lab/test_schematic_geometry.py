@@ -135,3 +135,19 @@ class SchematicGeometryAuditTests(SimpleTestCase):
         )
         self.assertEqual(lm6132["missing"], ["R1"])
         self.assertNotIn("Invalid SPICE value", " ".join(lm6132.get("warnings") or []))
+
+    def test_unresolved_preview_does_not_invent_a_simulation(self):
+        result = handout.review({
+            "title": "Unknown divider",
+            "netlist": ["V1 a 0 0", "R1 a b ?", "R2 b 0 2k", "E1 z 0 b open 100k"],
+            "config": {"source": "V1", "output": "z", "frequency": 600, "amplitude": 1},
+        })
+        self.assertFalse(result["ok"])
+        self.assertNotIn("simulation", result)
+        self.assertIn("?", result["svg"])
+        self.assertIn("inverting (-) pin open", " ".join(result["warnings"]))
+
+    def test_complementary_pins_must_be_reviewed(self):
+        net = "V1 a 0 0\nQ3 load a 0 QNPN\nQ4 load a 0 QPNP\nRL load 0 8"
+        self.assertIn("collector and emitter", " ".join(experiment_cases.wiring_warnings(net)))
+        self.assertFalse(experiment_cases.wiring_warnings(net.replace("load a 0 QPNP", "g a load QPNP")))

@@ -88,9 +88,9 @@ async function confirmScreen(trace){
  let a=trace?await act('trace',formData(pictureFile,{options:JSON.stringify(opt)})):await act('confirm',opt);
  if(!a.warning)lab.analysis=a;analysis(a);toast(a.warning||'Capture saved')
 }
-function enlargeCircuit(){
+function enlargeCircuit(drawing=lab.svg){
  const dlg=document.createElement('dialog');document.body.append(dlg);
- dlg.innerHTML='<button class="alt small" onclick="this.closest(\'dialog\').close()">Close</button><div class="schematic">'+lab.svg+'</div>';dlg.onclose=()=>dlg.remove();dlg.showModal()
+ dlg.innerHTML='<button class="alt small" onclick="this.closest(\'dialog\').close()">Close</button><div class="schematic">'+drawing+'</div>';dlg.onclose=()=>dlg.remove();dlg.showModal()
 }
 function circuitPanel(){positions=lab.config.positions||{};
  const sim=lab.simulation,locked=isExamLocked(lab);
