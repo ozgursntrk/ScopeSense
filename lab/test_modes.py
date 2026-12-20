@@ -241,6 +241,124 @@ class PracticeAndExamPolicyTests(APITestCase):
             Session.objects.get(student=self.student1, lab_id=exam_id).pk,
         )
 
+    def test_exam_schematic_inspector_payload_zero_leak(self):
+        """Interactive schematic metadata works in Practice while Exam hides all operating-point data."""
+        bjt = (
+            "V1 in 0 0\nVCC vcc 0 12\nRB1 vcc b 33k\nRB2 b 0 10k\n"
+            "RC1 vcc c 2.2k\nRE1 e 0 470\nCE1 e 0 47u\nCIN in b 10u\n"
+            "COUT c out 10u\nRLOAD out 0 10k\nQ1 c b e Q200"
+        )
+
+        def create(title, mode):
+            r = self.client.post(
+                "/api/studio/save/",
+                {
+                    "title": title,
+                    "summary": "Single-stage BJT amplifier.",
+                    "netlist": bjt,
+                    "config": {
+                        "source": "V1",
+                        "output": "out",
+                        "frequency": 2000,
+                        "amplitude": 0.005,
+                    },
+                    "readings": [{"metric": "vpp", "label": "Output swing", "tolerance": 5}],
+                    "questions": [],
+                    "mode": mode,
+                    "policy": {
+                        "ai_mode": "hints_only",
+                        "max_hints": 1,
+                        "max_attempts": 2,
+                        "hide_expected": True,
+                        "allow_photo_metrics": False,
+                        "allow_exploration": False,
+                    },
+                    "published": True,
+                    "confirmed": True,
+                },
+                format="json",
+            )
+            self.assertEqual(r.status_code, 200, r.data)
+            return r.data["id"]
+
+        practice_id = create("BJT Practice Inspector", "practice")
+        exam_id = create("BJT Exam Inspector", "exam")
+
+        self.client.force_authenticate(self.student1)
+        practice = self.client.get(f"/api/labs/{practice_id}/").data
+        practice_sim = practice["simulation"]
+        self.assertFalse(practice_sim.get("redacted"))
+        self.assertIn("nodes", practice_sim)
+        self.assertIn("ee", practice_sim)
+        self.assertEqual(practice_sim["ee"]["devices"][0]["region"], "Active")
+        self.assertIn('data-element="Q1"', practice["svg"])
+        self.assertIn('data-nodes="c b e"', practice["svg"])
+
+        exam_resp = self.client.get(f"/api/labs/{exam_id}/")
+        exam_raw = exam_resp.content.decode()
+        exam = exam_resp.data
+        exam_sim = exam["simulation"]
+        self.assertTrue(exam_sim.get("redacted"))
+        for hidden_key in (
+            "nodes",
+            "ee",
+            "devices",
+            "region",
+            "vbe",
+            "vce",
+            "vgs",
+            "vds",
+            "wave",
+            "ac",
+            "drive",
+            "band",
+            "dc",
+            "vpp",
+            "gain",
+            "phase",
+        ):
+            self.assertNotIn(hidden_key, exam_sim)
+        for hidden_text in (
+            '"nodes"',
+            '"ee"',
+            '"devices"',
+            "Active",
+            "Cutoff",
+            "Saturation",
+            "Vbe",
+            '"vbe"',
+            '"vce"',
+            "1.693",
+        ):
+            self.assertNotIn(hidden_text, exam_raw)
+        # The schematic still carries element names and pin labels for safe Exam inspection.
+        self.assertIn('data-element="Q1"', exam["svg"])
+        self.assertIn('data-nodes="c b e"', exam["svg"])
+
+        # Instructor review and released student results retain the full operating point.
+        self.client.force_authenticate(self.teacher)
+        teacher_sim = self.client.get(f"/api/labs/{exam_id}/").data["simulation"]
+        self.assertIn("nodes", teacher_sim)
+        self.assertIn("ee", teacher_sim)
+        self.client.force_authenticate(self.student1)
+        blocked_release = self.client.post(
+            "/api/studio/release/",
+            {"id": exam_id, "released": True},
+            format="json",
+        )
+        self.assertEqual(blocked_release.status_code, 403)
+        self.client.force_authenticate(self.teacher)
+        rel = self.client.post(
+            "/api/studio/release/",
+            {"id": exam_id, "released": True},
+            format="json",
+        )
+        self.assertEqual(rel.status_code, 200)
+        self.client.force_authenticate(self.student1)
+        released_sim = self.client.get(f"/api/labs/{exam_id}/").data["simulation"]
+        self.assertIn("nodes", released_sim)
+        self.assertIn("ee", released_sim)
+
     def test_exam_ai_disabled_blocks_hints_assistant_and_feedback(self):
         exam_id = self._create_standalone_lab(
             "Strict Closed-Book Exam",
