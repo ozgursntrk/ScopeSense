@@ -280,6 +280,25 @@ RL out 0 2.2k"""
         self.assertIn("ROPE1X ", deck)
         self.assertIn("COPE1X ", deck)
 
+    def test_bulk_and_feedback_layouts(self):
+        from .schematics_general import general_svg
+
+        examples = [
+            "V0 a 0 0\nCX t a 3n\nCY h t 10n\nRX 0 h 1k\nRY z t 5k\nEA z 0 h z 100k",
+            "VDD a 0 9\nRX p a 2k\nRY a y 4k\nRZ z a 3k\nMB y p 0 0 MN\nMA p p 0 0 MN\nMC z p 0 0 MN",
+        ]
+        for net in examples:
+            rows = spice.parse(net)
+            drawing = general_svg(rows)
+            self.assertNotIn("Auxiliary", drawing)
+            self.assertNotIn("G:", drawing)
+            self.assertEqual(
+                sorted((n, p) for n, p, _ in _extract_elements(drawing)),
+                sorted((n, " ".join(p)) for n, p, _ in rows),
+            )
+        bulk = "VA a 0 9\nVB sub 0 -5\nMX a a 0 sub MN"
+        self.assertIn("B:sub", general_svg(spice.parse(bulk)))
+
     def test_additional_feedback_and_bias_networks(self):
         examples = [
             "V1 s 0 0\nR1 s n 2k\nR2 n z 1k\nR3 p 0 1k\nE1 z 0 p n 100k",

@@ -2,6 +2,10 @@
 
 *Last updated: 2026-12-20 · Maintainer handoff log for EE 471*
 
+## Offline electrical validation on feat/pro-schematic-engine
+
+See [the reproduction steps and first-pass failures](docs/vector-review.md). The local pipeline now checks electrical connectivity and tries vector tracing before local vision. Review drafts before publishing. Eight selected graphs pass after supplying missing fields. Unseen raster handouts remain a major gap. Reimport to regenerate old drafts. No change to main or cloud quotas.
+
 ## Schematic review checkpoint on feat/pro-schematic-engine
 
 This checkpoint supersedes the earlier Phase 9 task list below. Base main was 37db6f2. The branch started this review at 1096b25. Check the current branch tip with git log -1.

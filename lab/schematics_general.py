@@ -163,12 +163,17 @@ class Canvas:
         self.wire((-70, 0), (-34, 0))
         self.wire((-34, -24), (-34, 24))
         self.wire((0, -48), (0, -18), (-25, -18), (-25, 18), (0, 18), (0, 48))
-        self.wire((-25, 0), (0, 0), (0, 18))
+        if nodes[3] == nodes[2]:
+            self.wire((-25, 0), (0, 0), (0, 18))
+        else:
+            self.wire((-25, 0), (32, 0))
         arrow = "M-10 0 L-21 -5 V5 Z" if pmos else "M-22 0 L-11 -5 V5 Z"
         self.put(f'<path d="{arrow}" fill="{INK}"/>')
         self.put("</g>")
         anchor = "end" if mirror else "start"
         self.text(x + 42 * s, y - 4, name, anchor, INK, 14, "bold")
+        if nodes[3] != nodes[2]:
+            self.node_label(x + 32*s, y, "B:"+nodes[3], dx=10*s, dy=-23, anchor=anchor)
         self.text(x + 42 * s, y + 16, model, anchor, ACCENT, 12)
 
     def opamp(self, name, nodes, val, x, y):
@@ -1408,10 +1413,13 @@ def general_svg(rows):
     channels between rows ensure EVERY shared signal net is physically wired WITHOUT ever
     slicing through a component symbol.
     """
+    from .feedback_layout import buffered_network, mirror_bank
     from .stage_layout import cascade
 
     specialized = (
-        _single_transistor_extended(rows)
+        buffered_network(rows, Canvas())
+        or mirror_bank(rows, Canvas())
+        or _single_transistor_extended(rows)
         or _single_transistor_current_source(rows)
         or cascade(rows, Canvas())
         or _differential_pair(rows)
@@ -1527,8 +1535,6 @@ def general_svg(rows):
             _port(d_n, cx + 12, cy - 48, col, row, exit_dir="right", dx=8, dy=-6, prefix="D:", top_pin=True)
             _port(g_n, cx - 58, cy, col, row, exit_dir="left", align="end", dx=4, dy=-17, prefix="G:")
             _port(s_n, cx + 12, cy + 48, col, row, exit_dir="right", dx=8, dy=14, prefix="S:")
-            if b_n != s_n:
-                cv.text(cx + 12, cy + 68, f"B:{b_n}", "middle", TEAL, 11)
         elif k == "E":
             cv.opamp(name, pins, val, cx, cy)
             out_n, ref_n, plus_n, minus_n = pins
