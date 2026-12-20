@@ -138,22 +138,170 @@ def assemble(data, pages, progress=None, method="Whole handout (Gemini)"):
     }
 
 
-def _apply_graph_views(item, result):
-    graph = item.get("graph")
-    if not isinstance(graph, dict):
-        return result
-    result["graph"] = graph
-    if isinstance(result.get("input"), dict):
-        result["input"]["graph"] = graph
-    try:
-        from .graph_svg import graph_issues, graph_views
+def _merge_graph_issues(*groups):
+    merged = []
+    seen = set()
+    for group in groups:
+        if not isinstance(group, list):
+            continue
+        for issue in group:
+            if not isinstance(issue, dict):
+                continue
+            message = str(issue.get("message") or "").strip()
+            if not message:
+                continue
+            key = (
+                str(issue.get("kind") or ""),
+                message,
+                str(issue.get("component") or ""),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(issue)
+    return merged
 
-        result["graph_issues"] = graph_issues(graph)
-        views = graph_views(graph)
-    except (ValueError, KeyError, TypeError, ZeroDivisionError):
+
+def _add_warnings(result, messages):
+    warnings = result.get("warnings")
+    if not isinstance(warnings, list):
+        if isinstance(warnings, (tuple, set)):
+            warnings = list(warnings)
+        elif warnings in (None, ""):
+            warnings = []
+        else:
+            warnings = [str(warnings)]
+    for message in messages or []:
+        text_message = str(message or "").strip()
+        if text_message and text_message not in warnings:
+            warnings.append(text_message)
+    result["warnings"] = warnings
+
+
+def _render_netlist_svg(netlist):
+    """Safe netlist-driven fallback drawing that never depends on the graph."""
+    if isinstance(netlist, (list, tuple)):
+        netlist = "\n".join(str(row) for row in netlist)
+    if not isinstance(netlist, str) or not netlist.strip():
+        return ""
+    try:
+        from .ladder import svg as ladder_svg
+        from .schematics_general import general_svg
+        from .spice import parse
+
+        try:
+            rows = parse(netlist)
+            from .schematic import svg as netlist_svg
+
+            drawing = netlist_svg(netlist)
+            if drawing:
+                return drawing
+        except (TypeError, ValueError):
+            rows = parse(netlist, allow_missing=True)
+        return ladder_svg(rows) or general_svg(rows) or ""
+    except Exception:
+        return ""
+
+
+def _existing_safe_svg(result):
+    existing = result.get("svg")
+    if not isinstance(existing, str) or not existing.strip():
+        return ""
+    old_views = result.get("views")
+    if isinstance(old_views, dict) and any(
+        isinstance(value, str) and existing == value for value in old_views.values()
+    ):
+        return ""
+    return existing
+
+
+def _apply_graph_views(item, result):
+    graph = item.get("graph") if isinstance(item, dict) else None
+    if graph is None and (not isinstance(item, dict) or "graph" not in item):
         return result
-    result["views"] = views
-    result["svg"] = views.get("reconstructed") or views.get("optimized") or result.get("svg")
+    if graph is None:
+        return result
+    from .graph_audit import audit_graph
+
+    try:
+        audit = audit_graph(graph, result.get("netlist"))
+    except Exception as ex:  # Never let a malformed graph crash review or look verified.
+        audit = {
+            "status": "invalid",
+            "usable": False,
+            "graph": None,
+            "issues": [
+                {
+                    "kind": "invalid_graph",
+                    "message": f"Graph data is malformed and could not be audited: {str(ex)[:160]}",
+                    "severity": "warn",
+                }
+            ],
+            "warnings": [f"Graph data is malformed and could not be audited: {str(ex)[:160]}"],
+            "report": None,
+        }
+    if audit.get("status") == "absent":
+        return result
+    if audit.get("usable"):
+        effective = audit.get("graph")
+        try:
+            from .graph_svg import graph_issues, graph_views
+
+            rendered_issues = graph_issues(effective)
+            views = graph_views(effective)
+            if not isinstance(views, dict):
+                raise ValueError("Graph views could not be rendered.")
+        except Exception:
+            issue = {
+                "kind": "invalid_graph",
+                "message": "Graph geometry could not be rendered safely; the source view was withheld.",
+                "severity": "warn",
+            }
+            audit = {
+                "status": "invalid",
+                "usable": False,
+                "graph": None,
+                "issues": [issue],
+                "warnings": [issue["message"]],
+                "report": audit.get("report"),
+            }
+        else:
+            result["graph"] = effective
+            if isinstance(result.get("input"), dict):
+                # Keep the original extracted graph in the review input so a
+                # later recheck continues comparing edits against the source.
+                result["input"]["graph"] = graph
+            combined_issues = _merge_graph_issues(rendered_issues, audit.get("issues"))
+            result["graph_issues"] = combined_issues
+            if audit.get("issues"):
+                result["check"] = True
+                _add_warnings(
+                    result,
+                    [issue.get("message") for issue in combined_issues if isinstance(issue, dict)],
+                )
+            result["views"] = views
+            result["svg"] = (
+                views.get("reconstructed") or views.get("optimized") or result.get("svg")
+            )
+            return result
+    # Mismatch or invalid graph: never keep stale graph-derived pin data or the
+    # reconstructed source view.  The manually edited netlist stays untouched
+    # and a safe netlist-driven optimized view is retained when available.
+    if isinstance(result.get("input"), dict) and "graph" not in result["input"]:
+        result["input"]["graph"] = graph
+    result.pop("graph", None)
+    issues = audit.get("issues") if isinstance(audit.get("issues"), list) else []
+    result["graph_issues"] = _merge_graph_issues(issues)
+    result["check"] = True
+    _add_warnings(result, audit.get("warnings") or [])
+    safe_svg = _existing_safe_svg(result) or _render_netlist_svg(result.get("netlist"))
+    if safe_svg:
+        result["views"] = {"optimized": safe_svg}
+        result["svg"] = safe_svg
+    else:
+        result.pop("views", None)
+        result.pop("svg", None)
+    result.setdefault("graph_issues", [])
     return result
 
 
