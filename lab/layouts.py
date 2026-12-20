@@ -1,6 +1,7 @@
 """Connected SVG layouts for reviewed topologies. Only the component values may vary."""
 
 from functools import lru_cache
+from html import escape
 from math import atan2, degrees, hypot
 
 from .catalog import LIBRARY
@@ -105,6 +106,7 @@ def connected(rows):
     if not key and not stage:
         return None
     values = {k: v for k, p, v in rows}
+    nodes_by_name = {k: p for k, p, _ in rows}
     width, height = 820, 440
     parts = []
     put = parts.append
@@ -134,7 +136,13 @@ def connected(rows):
         d = hypot(a - x, b - y) / 2
         u = (x + a) / 2
         v = (y + b) / 2
-        put(f'<g transform="translate({u} {v}) rotate({degrees(atan2(b - y, a - x))})">')
+        nodes = nodes_by_name.get(k, [])
+        attrs = (
+            f' data-element="{escape(k)}" data-nodes="{escape(" ".join(nodes))}"'
+            if nodes
+            else ""
+        )
+        put(f'<g{attrs} transform="translate({u} {v}) rotate({degrees(atan2(b - y, a - x))})">')
         lead = {"V": 21, "R": 25, "C": 5, "D": 13}[k[0]]
         wire((-d, 0), (-lead, 0))
         wire((lead, 0), (d, 0))
@@ -172,7 +180,13 @@ def connected(rows):
     def transistor(k, x, y, mirror=False, mos=False):
         # Pins C/D=(x,y-50), B/G=(x±80,y), E/S=(x,y+50)
         s = -1 if mirror else 1
-        put(f'<g transform="translate({x} {y}) scale({s} 1)">')
+        nodes = nodes_by_name.get(k, [])
+        attrs = (
+            f' data-element="{escape(k)}" data-nodes="{escape(" ".join(nodes))}"'
+            if nodes
+            else ""
+        )
+        put(f'<g{attrs} transform="translate({x} {y}) scale({s} 1)">')
         put('<circle cx="-13" r="38" fill="#f5fafb" stroke="#9eb6bc" stroke-width="1.3"/>')
         if mos:
             wire((-80, 0), (-36, 0))
