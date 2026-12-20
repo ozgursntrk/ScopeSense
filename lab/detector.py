@@ -163,12 +163,167 @@ def detector():
     return YOLO(str(MODEL))
 
 
-def detect(image):
+SINA_ENV = "SCOPESENSE_SINA_MODEL"
+SINA_IMGSZ = 960
+SINA_NAMES = [
+    "Resistor",
+    "Capacitor",
+    "Inductor",
+    "Transistor_BJT",
+    "Transistor_MOSFET",
+    "Voltage_src",
+    "Current_src",
+    "GND",
+    "Op-Amp",
+    "Diode",
+]
+SINA_CLASSES = {
+    "Resistor": "resistor",
+    "Capacitor": "capacitor",
+    "Inductor": "inductor",
+    "Transistor_BJT": "bjt",
+    "Transistor_MOSFET": "mosfet",
+    "Voltage_src": "voltage",
+    "Current_src": "current",
+    "GND": "ground",
+    "Op-Amp": "opamp",
+    "Diode": "diode",
+}
+
+
+def _sina_class(name):
+    text = str(name)
+    return SINA_CLASSES.get(text, text.lower())
+
+
+@lru_cache(maxsize=4)
+def _sina_torch_model(path):
+    from ultralytics import YOLO
+
+    return YOLO(str(path))
+
+
+def _sina_torch(image_bgr, path):
+    model = _sina_torch_model(str(path))
+    result = model.predict(
+        image_bgr, imgsz=SINA_IMGSZ, conf=0.25, device="cpu", verbose=False
+    )[0]
+    return [
+        {
+            "class": _sina_class(model.names[int(box.cls.item())]),
+            "box": [float(v) for v in box.xyxyn[0].tolist()],
+            "score": round(float(box.conf.item()), 2),
+        }
+        for box in result.boxes
+    ][:50]
+
+
+def _letterbox(image_bgr, imgsz=SINA_IMGSZ):
+    import cv2
+
+    height, width = image_bgr.shape[:2]
+    ratio = min(imgsz / height, imgsz / width)
+    new_w = max(round(width * ratio), 1)
+    new_h = max(round(height * ratio), 1)
+    dw, dh = (imgsz - new_w) / 2, (imgsz - new_h) / 2
+    top, bottom = round(dh - 0.1), round(dh + 0.1)
+    left, right = round(dw - 0.1), round(dw + 0.1)
+    resized = cv2.resize(image_bgr, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+    padded = cv2.copyMakeBorder(
+        resized, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(114, 114, 114)
+    )
+    rgb = padded[:, :, ::-1].copy()
+    tensor = rgb.transpose(2, 0, 1).astype(np.float32) / 255.0
+    return tensor[None, ...], (new_w, new_h, left, top)
+
+
+def _sina_onnx(image_bgr, path):
+    import cv2
+
+    try:
+        import onnxruntime as ort
+
+        session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        input_name = session.get_inputs()[0].name
+        tensor, meta = _letterbox(image_bgr)
+        raw = session.run(None, {input_name: tensor})[0]
+    except ImportError:
+        net = cv2.dnn.readNetFromONNX(str(path))
+        tensor, meta = _letterbox(image_bgr)
+        net.setInput(tensor)
+        raw = net.forward()
+    array = np.asarray(raw)
+    if array.ndim == 3:
+        array = array[0]
+    channels = 4 + len(SINA_NAMES)
+    if array.shape[0] != channels and array.shape[1] == channels:
+        array = array.T
+    boxes_xywh = array[:4].T
+    scores_all = array[4:].T
+    classes = scores_all.argmax(axis=1)
+    scores = scores_all.max(axis=1)
+    keep = scores >= 0.25
+    if not np.any(keep):
+        return []
+    boxes_xywh, classes, scores = boxes_xywh[keep], classes[keep], scores[keep]
+    new_w, new_h, left, top = meta
+    x, y, w, h = (boxes_xywh[:, i] for i in range(4))
+    boxes = np.stack(
+        [
+            np.clip((x - w / 2 - left) / new_w, 0.0, 1.0),
+            np.clip((y - h / 2 - top) / new_h, 0.0, 1.0),
+            np.clip((x + w / 2 - left) / new_w, 0.0, 1.0),
+            np.clip((y + h / 2 - top) / new_h, 0.0, 1.0),
+        ],
+        axis=1,
+    )
+    order = np.argsort(-scores)
+    kept = []
+    for index in order:
+        box = boxes[index]
+        duplicate = False
+        for other in kept:
+            if classes[index] != classes[other]:
+                continue
+            ix1, iy1 = max(box[0], boxes[other][0]), max(box[1], boxes[other][1])
+            ix2, iy2 = min(box[2], boxes[other][2]), min(box[3], boxes[other][3])
+            inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+            area_a = max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
+            area_b = max(0.0, boxes[other][2] - boxes[other][0]) * max(
+                0.0, boxes[other][3] - boxes[other][1]
+            )
+            union = area_a + area_b - inter
+            if union > 0 and inter / union > 0.45:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(index)
+    output = []
+    for index in kept:
+        cls_index = int(classes[index])
+        output.append(
+            {
+                "class": _sina_class(SINA_NAMES[cls_index]),
+                "box": [float(v) for v in boxes[index]],
+                "score": round(float(scores[index]), 2),
+            }
+        )
+    return output[:50]
+
+
+def _sina_detect(image, path):
+    bgr = np.asarray(image)[:, :, ::-1].copy()
+    if Path(path).suffix.lower() == ".onnx":
+        return _sina_onnx(bgr, path)
+    return _sina_torch(bgr, path)
+
+
+def _legacy_detect(image):
     if not MODEL.exists():
         return []
-    result = detector().predict(np.asarray(image)[:, :, ::-1], imgsz=512, conf=0.3, verbose=False)[
-        0
-    ]
+    result = detector().predict(
+        np.asarray(image)[:, :, ::-1], imgsz=512, conf=0.3, verbose=False
+    )[0]
     return [
         {
             "class": NAMES[int(b.cls.item())],
@@ -177,6 +332,25 @@ def detect(image):
         }
         for b in result.boxes
     ][:50]
+
+
+def detect(image):
+    """Optional local SINA IC detector with silent fallback to ``symbols.pt``.
+
+    ``SCOPESENSE_SINA_MODEL`` may point to a local SINA ``.pt`` or ``.onnx``
+    checkpoint outside the repository.  Missing, unreadable or failing models
+    never block the existing detector; if that also fails, return no boxes.
+    """
+    configured = os.getenv(SINA_ENV)
+    if configured and Path(configured).is_file():
+        try:
+            return _sina_detect(image, configured)
+        except Exception:
+            pass
+    try:
+        return _legacy_detect(image)
+    except Exception:
+        return []
 
 
 if __name__ == "__main__":
