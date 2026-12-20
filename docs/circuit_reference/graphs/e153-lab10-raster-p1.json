@@ -1,0 +1,370 @@
+{
+  "schema": "scopesense.circuit_graph/1",
+  "page": 1,
+  "figure": {
+    "id": "figure-1",
+    "bbox": null
+  },
+  "components": [
+    {
+      "id": "R1",
+      "kind": "R",
+      "value": "2k",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "12vL"
+        },
+        {
+          "name": "b",
+          "net": "base1"
+        }
+      ]
+    },
+    {
+      "id": "R2",
+      "kind": "R",
+      "value": "10",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "base1"
+        },
+        {
+          "name": "b",
+          "net": "outL"
+        }
+      ]
+    },
+    {
+      "id": "R3",
+      "kind": "R",
+      "value": "10",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "outL"
+        },
+        {
+          "name": "b",
+          "net": "mid"
+        }
+      ]
+    },
+    {
+      "id": "R4",
+      "kind": "R",
+      "value": "2k",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "mid"
+        },
+        {
+          "name": "b",
+          "net": "base2"
+        }
+      ]
+    },
+    {
+      "id": "D1",
+      "kind": "D",
+      "value": "DGEN",
+      "model": "DGEN",
+      "pins": [
+        {
+          "name": "a",
+          "net": "base1"
+        },
+        {
+          "name": "b",
+          "net": "outL"
+        }
+      ]
+    },
+    {
+      "id": "D2",
+      "kind": "D",
+      "value": "DGEN",
+      "model": "DGEN",
+      "pins": [
+        {
+          "name": "a",
+          "net": "mid"
+        },
+        {
+          "name": "b",
+          "net": "base2"
+        }
+      ]
+    },
+    {
+      "id": "Q1",
+      "kind": "Q",
+      "value": "QNPN",
+      "model": "QNPN",
+      "pins": [
+        {
+          "name": "c",
+          "net": "12vR"
+        },
+        {
+          "name": "b",
+          "net": "base1"
+        },
+        {
+          "name": "e",
+          "net": "outR"
+        }
+      ]
+    },
+    {
+      "id": "Q2",
+      "kind": "Q",
+      "value": "QPNP",
+      "model": "QPNP",
+      "pins": [
+        {
+          "name": "c",
+          "net": "gndR"
+        },
+        {
+          "name": "b",
+          "net": "base2"
+        },
+        {
+          "name": "e",
+          "net": "outR"
+        }
+      ]
+    },
+    {
+      "id": "R5",
+      "kind": "R",
+      "value": "100",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "12vR"
+        },
+        {
+          "name": "b",
+          "net": "outR"
+        }
+      ]
+    },
+    {
+      "id": "R6",
+      "kind": "R",
+      "value": "100",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "gndR"
+        },
+        {
+          "name": "b",
+          "net": "outR"
+        }
+      ]
+    },
+    {
+      "id": "V1",
+      "kind": "V",
+      "value": "12",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "12vL"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "V2",
+      "kind": "V",
+      "value": "12",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "12vR"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "name": "0",
+      "pins": [
+        {
+          "component": "V1",
+          "pin": "b"
+        },
+        {
+          "component": "V2",
+          "pin": "b"
+        }
+      ],
+      "ground": true
+    },
+    {
+      "name": "12vL",
+      "pins": [
+        {
+          "component": "R1",
+          "pin": "a"
+        },
+        {
+          "component": "V1",
+          "pin": "a"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "12vR",
+      "pins": [
+        {
+          "component": "Q1",
+          "pin": "c"
+        },
+        {
+          "component": "R5",
+          "pin": "a"
+        },
+        {
+          "component": "V2",
+          "pin": "a"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "base1",
+      "pins": [
+        {
+          "component": "R1",
+          "pin": "b"
+        },
+        {
+          "component": "R2",
+          "pin": "a"
+        },
+        {
+          "component": "D1",
+          "pin": "a"
+        },
+        {
+          "component": "Q1",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "base2",
+      "pins": [
+        {
+          "component": "R4",
+          "pin": "b"
+        },
+        {
+          "component": "D2",
+          "pin": "b"
+        },
+        {
+          "component": "Q2",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "gndR",
+      "pins": [
+        {
+          "component": "Q2",
+          "pin": "c"
+        },
+        {
+          "component": "R6",
+          "pin": "a"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "mid",
+      "pins": [
+        {
+          "component": "R3",
+          "pin": "b"
+        },
+        {
+          "component": "R4",
+          "pin": "a"
+        },
+        {
+          "component": "D2",
+          "pin": "a"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "outL",
+      "pins": [
+        {
+          "component": "R2",
+          "pin": "b"
+        },
+        {
+          "component": "R3",
+          "pin": "a"
+        },
+        {
+          "component": "D1",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "outR",
+      "pins": [
+        {
+          "component": "Q1",
+          "pin": "e"
+        },
+        {
+          "component": "Q2",
+          "pin": "e"
+        },
+        {
+          "component": "R5",
+          "pin": "b"
+        },
+        {
+          "component": "R6",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    }
+  ]
+}

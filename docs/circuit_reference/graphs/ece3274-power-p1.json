@@ -1,0 +1,78 @@
+{
+  "schema": "scopesense.circuit_graph/1",
+  "page": 1,
+  "figure": {
+    "id": "figure-1",
+    "bbox": null
+  },
+  "components": [
+    {
+      "id": "Vpos",
+      "kind": "V",
+      "value": "5",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "pos"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "Vneg",
+      "kind": "V",
+      "value": "5",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "0"
+        },
+        {
+          "name": "b",
+          "net": "neg"
+        }
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "name": "0",
+      "pins": [
+        {
+          "component": "Vpos",
+          "pin": "b"
+        },
+        {
+          "component": "Vneg",
+          "pin": "a"
+        }
+      ],
+      "ground": true
+    },
+    {
+      "name": "neg",
+      "pins": [
+        {
+          "component": "Vneg",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "pos",
+      "pins": [
+        {
+          "component": "Vpos",
+          "pin": "a"
+        }
+      ],
+      "ground": false
+    }
+  ]
+}

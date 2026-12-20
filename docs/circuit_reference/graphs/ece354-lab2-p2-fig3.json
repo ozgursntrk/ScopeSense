@@ -1,0 +1,210 @@
+{
+  "schema": "scopesense.circuit_graph/1",
+  "page": 2,
+  "figure": {
+    "id": "figure-3",
+    "bbox": null
+  },
+  "components": [
+    {
+      "id": "VDD",
+      "kind": "V",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "vdd"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "RB",
+      "kind": "R",
+      "value": "?",
+      "model": null,
+      "pins": [
+        {
+          "name": "a",
+          "net": "mirror"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "M1",
+      "kind": "M",
+      "value": "MP",
+      "model": "MP",
+      "pins": [
+        {
+          "name": "d",
+          "net": "mirror"
+        },
+        {
+          "name": "g",
+          "net": "mirror"
+        },
+        {
+          "name": "s",
+          "net": "vdd"
+        },
+        {
+          "name": "b",
+          "net": "vdd"
+        }
+      ]
+    },
+    {
+      "id": "M2",
+      "kind": "M",
+      "value": "MN",
+      "model": "MN",
+      "pins": [
+        {
+          "name": "d",
+          "net": "out"
+        },
+        {
+          "name": "g",
+          "net": "vin"
+        },
+        {
+          "name": "s",
+          "net": "0"
+        },
+        {
+          "name": "b",
+          "net": "0"
+        }
+      ]
+    },
+    {
+      "id": "M3",
+      "kind": "M",
+      "value": "MP",
+      "model": "MP",
+      "pins": [
+        {
+          "name": "d",
+          "net": "out"
+        },
+        {
+          "name": "g",
+          "net": "mirror"
+        },
+        {
+          "name": "s",
+          "net": "vdd"
+        },
+        {
+          "name": "b",
+          "net": "vdd"
+        }
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "name": "0",
+      "pins": [
+        {
+          "component": "VDD",
+          "pin": "b"
+        },
+        {
+          "component": "RB",
+          "pin": "b"
+        },
+        {
+          "component": "M2",
+          "pin": "s"
+        },
+        {
+          "component": "M2",
+          "pin": "b"
+        }
+      ],
+      "ground": true
+    },
+    {
+      "name": "mirror",
+      "pins": [
+        {
+          "component": "RB",
+          "pin": "a"
+        },
+        {
+          "component": "M1",
+          "pin": "d"
+        },
+        {
+          "component": "M1",
+          "pin": "g"
+        },
+        {
+          "component": "M3",
+          "pin": "g"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "out",
+      "pins": [
+        {
+          "component": "M2",
+          "pin": "d"
+        },
+        {
+          "component": "M3",
+          "pin": "d"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vdd",
+      "pins": [
+        {
+          "component": "VDD",
+          "pin": "a"
+        },
+        {
+          "component": "M1",
+          "pin": "s"
+        },
+        {
+          "component": "M1",
+          "pin": "b"
+        },
+        {
+          "component": "M3",
+          "pin": "s"
+        },
+        {
+          "component": "M3",
+          "pin": "b"
+        }
+      ],
+      "ground": false
+    },
+    {
+      "name": "vin",
+      "pins": [
+        {
+          "component": "M2",
+          "pin": "g"
+        }
+      ],
+      "ground": false
+    }
+  ]
+}
