@@ -166,8 +166,22 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
     from .handout_reader import outline
 
     steps = outline(pages)
-    # A unique same-page match is a navigation aid. Never choose between diagrams.
+    # Link a step to a circuit by explicit unique figure reference first, then unique same-page match.
+    fig_re = re.compile(r"(?i)\b(?:fig(?:ure)?\.?\s*[A-Z]?\d+(?:\.\d+)*|circuit\s*[A-Z0-9]+)\b")
     for step in steps:
+        refs = {m.group(0).lower().replace("figure", "fig").replace(" ", "") for m in fig_re.finditer(step["title"])}
+        if refs:
+            fig_ids = [
+                i
+                for i, c in enumerate(found, 1)
+                if any(
+                    r in str(c.get("figure", "")).lower().replace("figure", "fig").replace(" ", "")
+                    for r in refs
+                )
+            ]
+            if len(fig_ids) == 1:
+                step["circuit"] = fig_ids[0]
+                continue
         ids = [i for i, c in enumerate(found, 1) if c.get("page") == step["page"]]
         if len(ids) == 1:
             step["circuit"] = ids[0]

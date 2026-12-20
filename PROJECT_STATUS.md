@@ -6,10 +6,11 @@
 
 - **Repository:** `https://github.com/ozgursntrk/ScopeSense`
 - **Base `main` commit:** `6875666` (`Merge pull request #7 from ozgursntrk/codex/sine-bjt-review`, 2026-12-20)
-- **Active working branch:** `feat/ee-simulation-schematics` (stacked on `feat/practice-exam-modes` `f797e04`)
+- **Active working branch:** `feat/handout-extraction` (stacked on `feat/ee-simulation-schematics` `cb58a4a`)
 - **Feature branches pushed to GitHub:**
   - `origin/feat/lab-assignments` (`c5f9eb9`) — CI **PASSED** (`api` + `android`, run `#50633864080`)
-  - `origin/feat/practice-exam-modes` (`f797e04`) — CI `api` **PASSED**, `android` building (run `#50634960114`)
+  - `origin/feat/practice-exam-modes` (`f797e04`) — CI **PASSED** (`api` + `android`, run `#50634960114`)
+  - `origin/feat/ee-simulation-schematics` (`cb58a4a`) — CI running (run `#50635449024`)
 - **Latest CI run on `main` (`6875666`):** `ScopeSense checks` run `#50623747928` — **PASSED** (`api` + `android`)
 - **Preserved local untracked files (do not commit unless requested):** `Proposal/`, `ScopeSense-Antigravity.docx`, `ScopeSense-Antigravity.md`
 
@@ -50,6 +51,13 @@ All checks executed on branch `feat/practice-exam-modes` using `%LOCALAPPDATA%\S
   - Vanilla JS browser workspace (instructor studio + student bench) and Flutter Android student app with JWT auth, measurements, pre-lab hints, scope capture, circuit exploration, voice/text assistant, and single-experiment ReportLab PDF export.
 
 ## 4. Known Bugs, Electrical Issues & Technical Gaps
+
+### Resolved in Phase 4 (`feat/handout-extraction`)
+- **Question classifier refinement (`lab/handout.py`):** Preserved legitimate quantitative `cutoff`, `bandwidth`, `resonant`, `impedance`, and `resistance` questions while still routing qualitative prose (`why`, `compare`, `explain`, `is it`, `inverting`, `high or low`) to ungraded discussion.
+- **Unknown-value grouping bug fix (`lab/experiment_cases.py`):** Fixed `group()` crashing on `scalar("?")` when base and variant circuits mix `?` placeholders and numeric values.
+- **Figure-aware step linking (`lab/local_import.py`):** Matches explicit unique figure references (`Fig. 2`, `Circuit B`, etc.) before falling back to unique same-page linking, without guessing on ambiguous pages.
+- **Disk-backed import result cache (`lab/import_jobs.py`):** Persists Gemini handout extraction results under `SCOPE_HOME/import_cache/` (24-hour TTL, bypassed by `refresh=True`, raw PDF bytes never stored) so restarts never waste duplicate paid API calls.
+- **Regression tests (`lab/test_handout_extraction.py`):** Verified all 40 handout/import tests passing.
 
 ### Resolved in Phase 3 (`feat/ee-simulation-schematics`)
 - **Connected professional schematic engine (`lab/schematics_general.py`, `lab/schematic.py`):**
@@ -100,10 +108,10 @@ All checks executed on branch `feat/practice-exam-modes` using `%LOCALAPPDATA%\S
 | Phase | Scope | Target Branch | Status |
 | --- | --- | --- | --- |
 | **Phase 1** | Single PDF – Single Lab architecture (`LabAssignment`, `LabSection`, `LabProgress`, backward-compatible API, instructor section management, student multi-section workspace, unified multi-section PDF report, Flutter section navigation) + urgent confirmed bug fixes (`import.js`, `tolerances.py`, `assistant.py`, `signals.py`) | `feat/lab-assignments` | **Completed & CI Green (`c5f9eb9`)** |
-| **Phase 2** | Practice & Exam Modes (server-side policy engine in Django, full leak audit across `labs/`, `detail()`, `act()`, `assistant.py`, `report.py`, attempt/hint tracking, instructor release flow, Web + Flutter UI parity) | `feat/practice-exam-modes` | **Completed & Pushed (`f797e04`)** |
-| **Phase 3** | Circuit Drawing, SPICE Accuracy & EE Robustness (connected schematic layout for op-amps/MOSFETs/CC/CB/PNP/diff-amp/active-filters, adaptive settling & RMS consistency, multi-sine support, EE operating-region diagnostics) | `feat/ee-simulation-schematics` | **Completed (Pushing PR)** |
-| **Phase 4** | PDF & Handout Reading Improvements (generalized offline parsing, improved table/step-to-circuit matching, uncertainty flagging, cleaner `clean_question`, reduced unnecessary API calls) | `feat/handout-extraction` | **Next** |
-| **Phase 5** | Oscilloscope CV & Signal Processing (brand-agnostic grid/ROI detection, 4-color two-channel transfer, peak-preserving trace recovery, confidence scoring & actionable capture guidance) | `feat/scope-vision-pipeline` | Planned |
+| **Phase 2** | Practice & Exam Modes (server-side policy engine in Django, full leak audit across `labs/`, `detail()`, `act()`, `assistant.py`, `report.py`, attempt/hint tracking, instructor release flow, Web + Flutter UI parity) | `feat/practice-exam-modes` | **Completed & CI Green (`f797e04`)** |
+| **Phase 3** | Circuit Drawing, SPICE Accuracy & EE Robustness (connected schematic layout for op-amps/MOSFETs/CC/CB/PNP/diff-amp/active-filters, adaptive settling & RMS consistency, multi-sine support, EE operating-region diagnostics) | `feat/ee-simulation-schematics` | **Completed & Pushed (`cb58a4a`)** |
+| **Phase 4** | PDF & Handout Reading Improvements (generalized offline parsing, figure-aware step linking, unknown-value grouping fix, cleaner `clean_question`, disk-backed import cache) | `feat/handout-extraction` | **Completed (Pushing PR)** |
+| **Phase 5** | Oscilloscope CV & Signal Processing (brand-agnostic grid/ROI detection, 4-color two-channel transfer, peak-preserving trace recovery, confidence scoring & actionable capture guidance) | `feat/scope-vision-pipeline` | **Next** |
 | **Phase 6** | UX Polish, Browser E2E Verification & Unseen Academic Validation (unseen university handouts benchmark, real scope photos/CSV validation, mobile responsiveness, full metrics table) | `feat/validation-ux` | Planned |
 
 ## 6. Technical Decisions & Handoff Notes

@@ -1,5 +1,6 @@
-"""Short-lived teacher-owned jobs in the single-process Waitress demo."""
+"""Short-lived teacher-owned jobs with disk-backed result caching to avoid redundant API calls."""
 
+import json
 import logging
 import os
 import secrets
@@ -7,6 +8,9 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+from pathlib import Path
+
+from django.conf import settings
 
 from .handout import import_handout
 from .local_import import local_handout
@@ -15,6 +19,33 @@ _POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="handout")
 _LOCK = threading.RLock()
 _JOBS = {}
 TTL = 600
+DISK_TTL = 24 * 3600
+
+
+def _cache_file(digest_key):
+    folder = Path(settings.DATA) / "import_cache"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / (digest_key + ".json")
+
+
+def _load_disk_cache(digest_key):
+    path = _cache_file(digest_key)
+    if not path.is_file():
+        return None
+    try:
+        if time.time() - path.stat().st_mtime > DISK_TTL:
+            path.unlink(missing_ok=True)
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _save_disk_cache(digest_key, data):
+    try:
+        _cache_file(digest_key).write_text(json.dumps(data), encoding="utf-8")
+    except (OSError, TypeError, ValueError):
+        pass
 
 
 def prune():
@@ -24,10 +55,11 @@ def prune():
             del _JOBS[key]
 
 
-def work(key, raw, provider):
+def work(key, raw, provider, digest_key):
     def progress(stage):
         with _LOCK:
-            _JOBS[key]["stage"] = stage
+            if key in _JOBS:
+                _JOBS[key]["stage"] = stage
 
     try:
         progress("Opening document")
@@ -41,6 +73,7 @@ def work(key, raw, provider):
                 progress=progress,
                 reviewed_only=provider == "reviewed",
             )
+        _save_disk_cache(digest_key, data)
         final = {"stage": "Review results", "result": data}
     except ValueError as ex:
         final = {"stage": "Import stopped", "error": str(ex)[:350]}
@@ -51,18 +84,37 @@ def work(key, raw, provider):
             "error": "Could not read this document. Check its format or select a smaller section.",
         }
     with _LOCK:
-        _JOBS[key].update(final, end=time.monotonic())
+        if key in _JOBS:
+            _JOBS[key].update(final, end=time.monotonic())
 
 
 def submit(owner, raw, provider, refresh=False):
     if provider not in ("gemini", "local", "vision", "reviewed"):
         raise ValueError("Select an import method.")
-    digest = (owner, provider, os.getenv("GEMINI_HANDOUT_MODEL", ""), sha256(raw).digest())
+    model_id = os.getenv("GEMINI_HANDOUT_MODEL", "") if provider == "gemini" else ""
+    digest = (owner, provider, model_id, sha256(raw).digest())
+    digest_key = sha256(
+        f"{owner}|{provider}|{model_id}|".encode() + sha256(raw).digest()
+    ).hexdigest()
     with _LOCK:
         prune()
         for key, job in reversed(_JOBS.items()):
             if job["digest"] == digest and ("end" not in job or ("result" in job and not refresh)):
                 return {"id": key, "cached": "result" in job}
+        if not refresh and provider == "gemini":
+            cached = _load_disk_cache(digest_key)
+            if cached is not None:
+                key = secrets.token_urlsafe(24)
+                now = time.monotonic()
+                _JOBS[key] = {
+                    "owner": owner,
+                    "start": now,
+                    "end": now,
+                    "digest": digest,
+                    "stage": "Review results",
+                    "result": cached,
+                }
+                return {"id": key, "cached": True}
         active = [j for j in _JOBS.values() if "end" not in j]
         if len(active) >= 4 or sum(j["owner"] == owner for j in active) >= 2:
             raise ValueError("An import is already running. Wait for it to finish.")
@@ -75,7 +127,7 @@ def submit(owner, raw, provider, refresh=False):
             "digest": digest,
             "stage": "Queued",
         }
-        _POOL.submit(work, key, raw, provider)
+        _POOL.submit(work, key, raw, provider, digest_key)
         return {"id": key, "cached": False}
 
 

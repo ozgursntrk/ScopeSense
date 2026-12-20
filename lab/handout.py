@@ -348,7 +348,7 @@ def clean_question(q, sim):
     if re.search(
         r"(?i)\b(why|compare|describe|explain|discuss|qualitatively|higher|lower|sketch|derive|how does|how would|"
         r"advantage|disadvantage|effect|happens|proportionality|inverting|redesign|clipping|high or low|"
-        r"common[ -]mode|cmrr|resonant|cutoff|damping|impedance|resistance|bandwidth)\b",
+        r"is it|does it|what happens)\b",
         item["text"],
     ):
         return None
@@ -356,13 +356,13 @@ def clean_question(q, sim):
         # The model sometimes labels a qualitative question with an unrelated metric.
         # Restrict automatic grading to questions that actually name the measured quantity.
         subjects = {
-            "gain": r"gain|db|vout\s*/\s*vin",
-            "phase": r"phase",
-            "vpp": r"vpp|peak[ -]to[ -]peak|swing",
-            "dc": r"dc|bias|quiescent",
-            "offset": r"offset",
+            "gain": r"gain|db|vout\s*/\s*vin|attenuation",
+            "phase": r"phase|shift|delay",
+            "vpp": r"vpp|peak[ -]to[ -]peak|swing|amplitude",
+            "dc": r"dc|bias|quiescent|operating point",
+            "offset": r"offset|average|mean",
             "rms": r"rms",
-            "frequency": r"frequency|hz",
+            "frequency": r"frequency|hz|cutoff|corner|resonant|bandwidth",
         }
         subject = subjects.get(q["metric"])
         if not subject or not re.search(rf"(?i)\b({subject})\b", item["text"]):

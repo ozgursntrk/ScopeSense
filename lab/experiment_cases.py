@@ -353,7 +353,10 @@ def group(circuits):
             changes = {
                 name: val
                 for name, _, val in parse(c["netlist"], allow_missing=True)
-                if name[0] in "RLCE" and val != "?" and scalar(val) != scalar(orig[name])
+                if name[0] in "RLCE"
+                and val != "?"
+                and orig.get(name) not in (None, "?")
+                and scalar(val) != scalar(orig[name])
             }
             if changes:
                 base["variants"].append(
