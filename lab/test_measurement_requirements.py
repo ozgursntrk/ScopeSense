@@ -488,6 +488,45 @@ class NonNumericTaskSeparationTests(SimpleTestCase):
         self.assertEqual(first["counts"]["by_category"]["input_impedance"], 1)
 
 
+class TurkishCategoryRegressionTests(SimpleTestCase):
+    def test_turkish_category_suffixes_and_postfix_units(self):
+        cases = [
+            ("DC çalışma noktasını ölçün.", "dc_operating_point", "V/A", "measure"),
+            ("Gerilim kazancını 1 kHz'de ölçün.", "voltage_gain", "V/V", "measure"),
+            ("Akım kazancını ölçün.", "current_gain", "A/A", "measure"),
+            ("Güç kazancını hesaplayın.", "power_gain", "W/W", "calculate"),
+            (
+                "Giriş empedansını kΩ cinsinden hesaplayın.",
+                "input_impedance",
+                "kΩ",
+                "calculate",
+            ),
+            ("Çıkış empedansını ölçün.", "output_impedance", "Ω", "measure"),
+            ("Kesim frekansını ölçün.", "frequency_response", "Hz", "measure"),
+            (
+                "Çıkış gerilim salınımını ölçün.",
+                "output_voltage_swing",
+                "V",
+                "measure",
+            ),
+            ("Yük gerilimini ölçün.", "node_voltage", "V", "measure"),
+            ("Kolektör akımını ölçün.", "branch_current", "A", "measure"),
+            ("Yük gücünü ölçün.", "power", "W", "measure"),
+            ("Toplam harmonik bozulmayı ölçün.", "distortion", "%", "measure"),
+            ("Faz kaymasını 2 kHz'de ölçün.", "phase", "deg", "measure"),
+        ]
+        for text, category, unit, action in cases:
+            with self.subTest(text=text):
+                result = mr.extract_requirements_from_text(text)
+                self.assertEqual(len(result["measurement_requirements"]), 1)
+                record = result["measurement_requirements"][0]
+                self.assertEqual(record["category"], category)
+                self.assertEqual(record["unit"], unit)
+                self.assertEqual(record["action"], action)
+                if category == "phase":
+                    self.assertEqual(record["conditions"]["frequency_hz"], 2000.0)
+
+
 class RealHandoutRequirementSmokeTests(SimpleTestCase):
     def test_real_local_pdf_requirement_extraction_is_json_safe(self):
         root = Path(__file__).resolve().parents[1] / "tmp" / "input"

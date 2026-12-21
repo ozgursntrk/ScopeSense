@@ -1140,7 +1140,7 @@ def _parse_frequency_settings(text, record, used_spans):
             continue
         if re.search(
             r"(?i)\b(?:frequency\s+response|frequency\s+sweep|bode|plots?|graphs?|"
-            r"waveforms?|transient|found|measured|response)\b",
+            r"transient|found|measured|response)\b",
             local,
         ) and not re.search(
             r"(?i)\b(?:change|set|adjust|tune|switch|increase|decrease|reduce|raise|lower)"

@@ -163,16 +163,16 @@ _CATEGORY_DEFINITIONS = {
         r"\b(?:dc\s+)?(?:operating|quiescent|bias)\s+point\b",
         r"\bq[-\s]?point\b",
         r"\bdc\s+(?:bias|analysis|operating\s+conditions?)\b",
-        r"\b(?:q\s*noktas[ıi]|çal[ıi][şs]ma\s+noktas[ıi]|dc\s+çal[ıi][şs]ma|"
-        r"kutuplama\s+noktas[ıi]|kutuplama|ön\s+gerilim)\b",
+        r"\b(?:q\s*noktas\w*|çal[ıi][şs]ma\s+noktas\w*|dc\s+çal[ıi][şs]ma\w*|"
+        r"kutuplama\s+noktas\w*|kutuplama\w*|ön\s+gerilim\w*)\b",
     ),
     "output_voltage_swing": (
         r"\b(?:maximum\s+|max\.?\s+|largest\s+)?(?:undistorted\s+)?"
         r"output\s+(?:voltage\s+)?swing\b",
         r"\b(?:maximum\s+|max\.?\s+)?(?:undistorted\s+)?(?:output\s+)?swing\b",
         r"\bclipping\s+(?:level|point|voltage)\b",
-        r"\b(?:ç[ıi]k[ıi][şs]\s+)?(?:gerilim\s+)?sal[ıi]n[ıi]m[ıi]?\b",
-        r"\bmaksimum\s+(?:ç[ıi]k[ıi][şs]\s+)?(?:gerilim\s+)?sal[ıi]n[ıi]m\b",
+        r"\b(?:ç[ıi]k[ıi][şs]\s+)?(?:gerilim\s+)?sal[ıi]n[ıi]m\w*\b",
+        r"\bmaksimum\s+(?:ç[ıi]k[ıi][şs]\s+)?(?:gerilim\s+)?sal[ıi]n[ıi]m\w*\b",
     ),
     "frequency_response": (
         r"\bfrequency\s+response\b",
@@ -192,12 +192,12 @@ _CATEGORY_DEFINITIONS = {
         r"\b(?:thd|total\s+harmonic\s+distortion)\b",
         r"\bharmonic\s+distortion\b",
         r"\bdistortion\b",
-        r"\b(?:bozulma|harmonik\s+bozulma|distorsiyon)\b",
+        r"\b(?:bozulma\w*|harmonik\s+bozulma\w*|distorsiyon\w*)\b",
     ),
     "phase": (
         r"\bphase\s+(?:shift|response|angle|measurement|plot)\b",
         r"\bphase\b",
-        r"\bfaz\s+(?:kaymas[ıi]|a[çc][ıi]s[ıi]|yan[ıi]t[ıi])\b",
+        r"\bfaz\s+(?:kaymas\w*|a[çc][ıi]s\w*|yan[ıi]t\w*)\b",
         r"\bfaz\b",
     ),
     "voltage_gain": (
@@ -230,8 +230,8 @@ _CATEGORY_DEFINITIONS = {
         r"\bcurrent\s+(?:through|in|at|of)\b",
         r"(?-i:\bI_?[CDBGESL]\b|\bi_[cdbgesl]\b)|"
         r"\b(?:i_load|i_out|i_in|i_r\d+|i_\d+)\b",
-        r"\b(?:ç[ıi]k[ıi][şs]|giri[şs]|kollekt[oö]r|drain|base|gate|emitter|"
-        r"kaynak|y[üu]k|kol|diyot|zener)\s+ak[ıi]m\w*\b",
+        r"\b(?:ç[ıi]k[ıi][şs]|giri[şs]|kollekt[oö]r|kolekt[oö]r|drain|base|gate|"
+        r"emitter|kaynak|y[üu]k|kol|diyot|zener)\s+ak[ıi]m\w*\b",
         r"\bak[ıi]m\s+(?:öl[çc][üu]m[üu]|de[ğg]eri)\b",
     ),
     "power": (
@@ -242,8 +242,8 @@ _CATEGORY_DEFINITIONS = {
         r"\bpower\b(?!\s+(?:supply|supplies|rails?|lines?|spectrum|gain|source|"
         r"amplifier|transistor|diode|stage|switch|connection|socket|outlet|"
         r"requirements?|specifications?))\b",
-        r"\bg[üu][çc]\s+t[üu]ketimi\b",
-        r"\bg[üu][çc]\b(?!\s*(?:kayna|besleme|kazan))",
+        r"\bg[üu][çc]\s+t[üu]ketim\w*\b",
+        r"\bg[üu][çc]\w*\b(?!\s*(?:kayna|besleme|kazan))",
     ),
 }
 
@@ -576,6 +576,10 @@ _LOAD_PATTERNS = (
     re.compile(
         rf"(?i)\b(?:with|into|using|driving|for)\s+(?:a\s+|an\s+)?"
         rf"{_RES_NUM}\s*{_RES_PREFIX}\s*(?:load|resistor|R_?L)\b"
+    ),
+    re.compile(
+        rf"(?i)\b{_RES_NUM}\s*{_RES_PREFIX}\s*{_RES_UNIT}\s*"
+        rf"(?:y[üu]k|y[üu]k\s+diren[çc]\w*|diren[çc]\w*)\b"
     ),
 )
 _RES_PREFIX_SCALE = {"": 1.0, "k": 1e3, "m": 1e6}

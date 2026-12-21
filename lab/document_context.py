@@ -3068,14 +3068,13 @@ def resolve_component_values(source, *, circuits=None, tables=None):
             cv = {}
             proposed = {}
             ca = {}
+            rows_by_designator = {}
             for row in table.get("rows") or []:
                 condition = row.get("condition")
-                if condition and len(targets) > 1 and not _qualifier_matches_circuit(condition, circuit):
-                    continue
-                if condition and len(targets) == 1 and not _qualifier_matches_circuit(condition, circuit):
-                    # An explicit target does not match this row's qualifier;
-                    # leave the row unassigned and mark ambiguity.
-                    if status == "applied":
+                if condition and not _qualifier_matches_circuit(condition, circuit):
+                    if len(targets) == 1 and status == "applied":
+                        # An explicit target does not match this row's qualifier;
+                        # leave the row unassigned and mark ambiguity.
                         status = "suggestion"
                         requires = True
                         ambiguity = "row_qualifier_conflicts_with_target"
@@ -3083,23 +3082,93 @@ def resolve_component_values(source, *, circuits=None, tables=None):
                 designator = row.get("designator")
                 if not designator:
                     continue
-                row_status = row.get("status")
+                rows_by_designator.setdefault(designator, []).append(row)
+            for designator, group in rows_by_designator.items():
+                value_rows = [row for row in group if row.get("status") == "value"]
+                non_value_rows = [row for row in group if row.get("status") != "value"]
+                distinct_values = sorted(
+                    {
+                        row.get("value")
+                        for row in value_rows
+                        if row.get("value") is not None
+                    }
+                )
+                group_evidence = [
+                    ev for row in group for ev in (row.get("evidence") or [])
+                ]
+                row_evidence_list.extend(group_evidence)
+                group_source_text = "; ".join(
+                    dict.fromkeys(str(row.get("source_text") or "") for row in group)
+                )
+                if len(distinct_values) > 1:
+                    # Duplicate rows with different fixed values inside one
+                    # table are a conflict, not last-row-wins.
+                    if status == "applied":
+                        status = "suggestion"
+                        requires = True
+                        ambiguity = "conflicting_values_inside_table"
+                    ca[designator] = {
+                        "designator": designator,
+                        "value": None,
+                        "status": "conflict",
+                        "candidates": distinct_values,
+                        "raw_value": "; ".join(
+                            str(row.get("raw_value")) for row in value_rows
+                        ),
+                        "ambiguity_reason": "conflicting_values:"
+                        + ",".join(distinct_values),
+                        "source_page": value_rows[0].get("source_page"),
+                        "source_text": group_source_text,
+                        "evidence": group_evidence,
+                    }
+                    continue
+                if non_value_rows:
+                    row = non_value_rows[0]
+                    row_status = row.get("status")
+                    if value_rows and status == "applied":
+                        # A fixed value plus a choose/range row for the same
+                        # component contradicts itself; keep it unresolved.
+                        status = "suggestion"
+                        requires = True
+                        ambiguity = "conflicting_values_inside_table"
+                    assigned = {
+                        "designator": designator,
+                        "value": None,
+                        "status": (
+                            "conflict"
+                            if value_rows and row_status == "student_choice"
+                            else row_status
+                        ),
+                        "candidates": distinct_values if value_rows else None,
+                        "raw_value": row.get("raw_value"),
+                        "ambiguity_reason": (
+                            "conflicting_fixed_value_and_choice"
+                            if value_rows
+                            else row.get("ambiguity_reason")
+                        ),
+                        "source_page": row.get("source_page"),
+                        "source_text": group_source_text,
+                        "evidence": group_evidence,
+                    }
+                    ca[designator] = assigned
+                    continue
+                if not value_rows:
+                    continue
+                row = value_rows[0]
                 assigned = {
                     "designator": designator,
-                    "value": row.get("value") if row_status == "value" else None,
-                    "status": "applied" if row_status == "value" and status == "applied" else row_status,
+                    "value": row.get("value"),
+                    "status": "applied" if status == "applied" else "value",
                     "raw_value": row.get("raw_value"),
                     "ambiguity_reason": row.get("ambiguity_reason"),
                     "source_page": row.get("source_page"),
-                    "source_text": row.get("source_text"),
-                    "evidence": row.get("evidence") or [],
+                    "source_text": group_source_text,
+                    "evidence": group_evidence,
                 }
                 ca[designator] = assigned
-                if row_status == "value":
-                    proposed[designator] = row.get("value")
-                    if status == "applied":
-                        cv[designator] = row.get("value")
-                row_evidence_list.extend(row.get("evidence") or [])
+                proposed[designator] = row.get("value")
+                if status == "applied":
+                    cv[designator] = row.get("value")
             component_values[circuit["key"]] = cv
             proposed_values[circuit["key"]] = proposed
             component_assignments[circuit["key"]] = ca

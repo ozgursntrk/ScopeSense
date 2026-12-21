@@ -235,6 +235,17 @@ class SignalSettingTests(SimpleTestCase):
             )
 
 
+    def test_input_waveform_phrase_does_not_suppress_frequency(self):
+        record = self.extract_one(
+            "Drive the circuit with a 2.5 kHz sine waveform at 200 mVpp."
+        )
+        self.assertEqual(record["waveform"], "sine")
+        self.assertEqual(record["frequency_hz"], 2500.0)
+        self.assertAlmostEqual(record["vpp_v"], 0.2)
+        self.assertAlmostEqual(record["rms_voltage_v"], 0.070710678)
+        self.assert_evidence(record)
+
+
 class ExperimentVariantTests(SimpleTestCase):
     BASE_VALUES = {"R1": "10k", "C1": "100n", "Cbyp": "10u", "Rload": "1k"}
     BASE_CONDITIONS = {

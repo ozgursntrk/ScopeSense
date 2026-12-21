@@ -382,6 +382,27 @@ class InheritanceTests(SimpleTestCase):
         self.assertEqual(result["component_values"][by_ref["Figure 1"]["key"]].get("Ri"), "150")
 
 
+class DuplicateRowConflictTests(SimpleTestCase):
+    def test_duplicate_fixed_rows_in_one_table_do_not_last_row_win(self):
+        pages = [
+            "Experiment 1: Test\nFigure 1. RC circuit.\n"
+            "Component values for Figure 1\nComponent Value\n"
+            "R1 10kΩ\nR1 22kΩ\n"
+        ]
+        result = dc.resolve_component_values(pages)
+        key = result["circuits"][0]["key"]
+        self.assertEqual(result["component_values"][key], {})
+        self.assertEqual(result["applied_associations"], [])
+        suggestion = next(
+            item
+            for item in result["suggestions"]
+            if item.get("ambiguity_reason") == "conflicting_values_inside_table"
+        )
+        assignment = suggestion["component_assignments"][key]["R1"]
+        self.assertEqual(assignment["status"], "conflict")
+        self.assertEqual(assignment["candidates"], ["10k", "22k"])
+
+
 class StructuralHeadingTests(SimpleTestCase):
     def test_experiment_heading_requires_number_or_separator(self):
         pages = [
