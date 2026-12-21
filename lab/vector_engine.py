@@ -1685,50 +1685,26 @@ def _wire_segments(active, used):
     return segments, wire_strokes
 
 
-def _wire_gap_bridges(wire_segments, max_gap=2.8):
-    """Close tiny gaps between separately drawn wire strokes.
+def _wire_gap_bridges(
+    wire_segments,
+    max_gap=2.8,
+    *,
+    components=(),
+    wire_strokes=(),
+    dots=(),
+    t_points=(),
+):
+    """Close small wire gaps only when geometry and terminal evidence agree."""
+    from . import vector_gap_guard
 
-    Handouts exported from drawing tools often leave 1-2 pt slack at L
-    corners and T junctions.  Only nearby endpoints/orthogonal touches are
-    bridged; ordinary interior crossings stay electrically separate.
-    """
-    bridges = []
-    for i, (sid_i, a, b) in enumerate(wire_segments):
-        u1 = _unit(_sub(b, a))
-        for p in (a, b):
-            for j, (sid_j, c, d) in enumerate(wire_segments):
-                if i == j:
-                    continue
-                v = _sub(d, c)
-                length2 = _dot(v, v)
-                if length2 < 1e-9:
-                    continue
-                t = max(0.0, min(1.0, _dot(_sub(p, c), v) / length2))
-                q = (c[0] + t * v[0], c[1] + t * v[1])
-                gap = _dist(p, q)
-                if not 0.2 < gap <= max_gap:
-                    continue
-                u2 = _unit(v)
-                interior = 0.03 < t < 0.97
-                if interior:
-                    # Endpoint touching the middle of another wire (T).
-                    if gap > 2.0 or abs(_dot(u1, u2)) > 0.35:
-                        continue
-                else:
-                    # Endpoint-to-endpoint L corner or collinear gap.
-                    if abs(_dot(u1, u2)) > 0.35 and abs(_cross(u1, u2)) > 0.35:
-                        continue
-                mid = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
-                if any(_dist(mid, item["mid"]) <= 0.8 for item in bridges):
-                    continue
-                bridges.append({
-                    "mid": mid,
-                    "p": p,
-                    "q": q,
-                    "strokes": [sid_i, sid_j],
-                    "gap": gap,
-                })
-    return bridges
+    return vector_gap_guard.find_gap_bridges(
+        wire_segments,
+        components=components,
+        wire_strokes=wire_strokes,
+        dots=dots,
+        t_points=t_points,
+        max_gap=max_gap,
+    )
 
 
 def _t_junctions(segments):
@@ -2436,7 +2412,13 @@ def _trace_figure(figure, page, fig_index, page_size):
     wire_segments, wire_strokes = _wire_segments(active, used)
     dots = _junction_dots(fills, active)
     t_points = _t_junctions(wire_segments)
-    bridges = _wire_gap_bridges(wire_segments)
+    bridges = _wire_gap_bridges(
+        wire_segments,
+        components=components,
+        wire_strokes=wire_strokes,
+        dots=dots,
+        t_points=t_points,
+    )
     bridge_evidence = {}
     for bridge_index, item in enumerate(bridges):
         synthetic_id = -1000 - bridge_index
