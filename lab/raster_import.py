@@ -31,6 +31,10 @@ from .circuit_graph import (
     validate_graph,
 )
 from .pdf_geometry import extract as extract_geometry
+from .raster_connectivity import (
+    audit_electrical_completeness,
+    reconstruct_connectivity,
+)
 
 SINA_ENV = detector.SINA_ENV
 RENDER_SIZE = 1550
@@ -118,7 +122,33 @@ except ImportError:  # pragma: no cover
     _DEFAULT_RECOGNIZE_PINS = None
 recognize_pins = _DEFAULT_RECOGNIZE_PINS
 
+try:  # Optional supply/port recognizer; tests may inject a fake here too.
+    from .raster_ports import recognize_ports as _DEFAULT_RECOGNIZE_PORTS
+except ImportError:  # pragma: no cover
+    _DEFAULT_RECOGNIZE_PORTS = None
+recognize_ports = _DEFAULT_RECOGNIZE_PORTS
+
 PIN_MIN_CONFIDENCE = 0.5
+
+
+def _call_recognize_ports(rgb, detections, **kwargs):
+    recognizer = recognize_ports
+    if recognizer is _DEFAULT_RECOGNIZE_PORTS:
+        try:
+            from . import raster_ports
+
+            recognizer = getattr(raster_ports, "recognize_ports", None)
+        except ImportError:
+            recognizer = None
+    if not callable(recognizer):
+        return {}
+    try:
+        result = recognizer(rgb, detections, **kwargs)
+    except Exception as exc:
+        return {"warnings": [f"Port/supply recognition failed: {type(exc).__name__}: {exc}"]}
+    if not isinstance(result, dict):
+        return {}
+    return result
 
 
 def _call_recognize_pins(rgb, detections):
@@ -565,7 +595,17 @@ def _incomplete_record(
     return record
 
 
-def _build_figure(page, figure_index, detections, trace, transform, warnings, pin_result=None):
+def _build_figure(
+    page,
+    figure_index,
+    detections,
+    trace,
+    transform,
+    warnings,
+    pin_result=None,
+    ports_result=None,
+    connectivity=None,
+):
     """Build a shared graph and decide draft versus staff-only metadata."""
     page_w, page_h = transform["page_size"]
     width, height = transform["working_size"]
@@ -605,6 +645,26 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings, pi
             text = str(note)[:240]
             if text and text not in figure_warnings:
                 figure_warnings.append(text)
+
+    if isinstance(ports_result, dict):
+        for note in ports_result.get("warnings") or []:
+            text = str(note)[:240]
+            if text and text not in figure_warnings:
+                figure_warnings.append(text)
+    if isinstance(connectivity, dict):
+        for note in connectivity.get("warnings") or []:
+            text = str(note)[:240]
+            if text and text not in figure_warnings:
+                figure_warnings.append(text)
+        for item in connectivity.get("ambiguities") or []:
+            if (
+                isinstance(item, dict)
+                and item.get("kind") == "ambiguous_contact"
+                and item.get("reason")
+            ):
+                text = str(item["reason"])[:240]
+                if text not in figure_warnings:
+                    figure_warnings.append(text)
 
     det_by_id = {det["id"]: det for det in detections}
     contacts_by_id = {det_id: [] for det_id in det_by_id}
@@ -1086,22 +1146,44 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings, pi
 
     # Wires and junctions are mapped through the preserved crop transform.
     mapped_segments = []
-    for segment in trace["segments"]:
+    inferred_by_index = {
+        int(item["segment_index"]): item
+        for item in trace.get("inferred_segments") or []
+        if isinstance(item, dict) and isinstance(item.get("segment_index"), int)
+    }
+    for segment_index, segment in enumerate(trace["segments"]):
         a = crop_point_to_page(segment[0], transform)
         b = crop_point_to_page(segment[1], transform)
         if math.hypot(a[0] - b[0], a[1] - b[1]) <= 0.05:
             continue
         mapped_segments.append(((a[0], a[1]), (b[0], b[1])))
-        add_wire(
-            graph,
-            [a, b],
-            confidence=0.75,
-            evidence=[
+        inferred = inferred_by_index.get(segment_index)
+        if inferred is not None:
+            evidence = [
+                {
+                    "kind": "raster-inferred-link",
+                    "method": inferred.get("method"),
+                    "confidence": inferred.get("confidence"),
+                    "crop_points": [list(segment[0]), list(segment[1])],
+                    "details": inferred.get("evidence"),
+                }
+            ]
+            wire_confidence = max(
+                0.55, min(0.85, float(inferred.get("confidence", 0.7)))
+            )
+        else:
+            evidence = [
                 {
                     "kind": "raster-wire-segment",
                     "crop_points": [list(segment[0]), list(segment[1])],
                 }
-            ],
+            ]
+            wire_confidence = 0.75
+        add_wire(
+            graph,
+            [a, b],
+            confidence=wire_confidence,
+            evidence=evidence,
         )
     verified_junction_points = []
     for junction in trace["junctions"]:
@@ -1124,6 +1206,32 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings, pi
         else:
             blockers.append("unverified junction")
             figure_warnings.append("Unverified junction requires manual review.")
+
+    # Ground *labels* attached to wires are ground anchors too; ground-symbol
+    # entities are already anchored through the ground detections above.
+    port_ground_entities = []
+    if isinstance(ports_result, dict):
+        for entity in ports_result.get("grounds") or []:
+            if not isinstance(entity, dict):
+                continue
+            if entity.get("anchor_kind") == "ground_symbol":
+                continue
+            if str(entity.get("net_name") or "0").lower() not in ("0", "gnd", "ground"):
+                continue
+            point = entity.get("point")
+            if not (isinstance(point, (list, tuple)) and len(point) >= 2):
+                continue
+            try:
+                confidence = float(entity.get("confidence", 0.0))
+            except (TypeError, ValueError):
+                confidence = 0.0
+            if confidence < 0.6:
+                figure_warnings.append(
+                    f"Low-confidence ground label {entity.get('label')!r} was not used as an anchor."
+                )
+                continue
+            ground_anchors.append(crop_point_to_page(point, transform))
+            port_ground_entities.append(entity)
 
     # Resolve wires into nets using only verified junction proofs.
     page_px = max(
@@ -1163,20 +1271,228 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings, pi
             points=[item.get("point") for item in conflicts[:6] if item.get("point")],
         )
     preferred = {}
+    ground_anchor_keys = set()
     for anchor in ground_anchors:
         for root in resolver.roots_at(anchor, tol=max(resolver.tol, tolerance)):
-            preferred[("wire", root)] = "0"
+            key = ("wire", root)
+            preferred[key] = "0"
+            ground_anchor_keys.add(key)
     # ``assign_net_names`` sanitizes preferred names, so "0" must be passed
     # through the dedicated ground_roots channel; otherwise it becomes "n0".
     ground_roots = {key for key, name in preferred.items() if name == "0"}
     preferred_names = {key: name for key, name in preferred.items() if name != "0"}
-    assign_net_names(
+    key_remap = {}
+    alias_conflicts = []
+
+    def attachment_keys(attachment):
+        point = attachment.get("point")
+        if not (isinstance(point, (list, tuple)) and len(point) >= 2):
+            return set()
+        page_pt = crop_point_to_page(point, transform)
+        keys = set()
+        for root in resolver.roots_at(page_pt, tol=max(resolver.tol, tolerance)):
+            keys.add(("wire", root))
+        for (ci, pi), key in raw_net.items():
+            if key is None:
+                continue
+            pin_point = graph["components"][ci]["pins"][pi]["point"]
+            if (
+                math.hypot(pin_point[0] - page_pt[0], pin_point[1] - page_pt[1])
+                <= max(tolerance * 1.5, 1.5)
+            ):
+                keys.add(key)
+        return {
+            key
+            for key in keys
+            if not (
+                isinstance(key, tuple)
+                and key
+                and key[0] == "open"
+                and str(key[1] if len(key) > 1 else "").startswith("ambiguous_")
+            )
+        }
+
+    alias_groups = (
+        list(ports_result.get("net_aliases") or [])
+        if isinstance(ports_result, dict)
+        else []
+    )
+    claimed_by = {}
+    for group in alias_groups:
+        if not isinstance(group, dict):
+            continue
+        net_name = str(group.get("net_name") or "").strip()
+        kind = group.get("kind")
+        merge = bool(group.get("merge", True))
+        attachments = [item for item in (group.get("attachments") or []) if isinstance(item, dict)]
+        att_keys = [(attachment, attachment_keys(attachment)) for attachment in attachments]
+        if kind == "ground" and net_name.lower() == "0":
+            for _attachment, keys in att_keys:
+                for key in keys:
+                    ground_roots.add(key)
+                    ground_anchor_keys.add(key)
+            continue
+        if not net_name:
+            continue
+        if merge:
+            all_keys = set()
+            for _attachment, keys in att_keys:
+                all_keys.update(keys)
+            all_keys = {key for key in all_keys if key not in ground_roots}
+            if not all_keys:
+                continue
+            if len(all_keys) == 1:
+                key = next(iter(all_keys))
+                if key in claimed_by and claimed_by[key] != net_name:
+                    alias_conflicts.append(
+                        {"net_name": net_name, "previous": claimed_by[key], "key": repr(key)}
+                    )
+                else:
+                    claimed_by[key] = net_name
+                    preferred_names[key] = net_name
+            else:
+                alias_key = ("alias", net_name.lower())
+                for key in all_keys:
+                    if key in claimed_by and claimed_by[key] != net_name:
+                        alias_conflicts.append(
+                            {"net_name": net_name, "previous": claimed_by[key], "key": repr(key)}
+                        )
+                        continue
+                    claimed_by[key] = net_name
+                    for (ci, pi), old_key in list(raw_net.items()):
+                        if old_key == key:
+                            raw_net[(ci, pi)] = alias_key
+                    key_remap[key] = alias_key
+                preferred_names[alias_key] = net_name
+        else:
+            used_keys = set()
+            attachment_index = 0
+            for attachment, keys in att_keys:
+                fresh = sorted(
+                    (key for key in keys if key not in ground_roots and key not in used_keys),
+                    key=repr,
+                )
+                if not fresh:
+                    continue
+                for key in fresh:
+                    used_keys.add(key)
+                    suffix = f"_{attachment_index + 1}" if attachment_index > 0 else ""
+                    preferred_names[key] = f"{net_name}{suffix}"
+                    claimed_by[key] = net_name
+                attachment_index += 1
+    if alias_conflicts:
+        unknown = {
+            "kind": "ambiguous_net_label",
+            "message": (
+                f"{len(alias_conflicts)} geometric net(s) carry conflicting net/supply labels; "
+                "first label kept, others require review."
+            ),
+            "points": [],
+        }
+        if unknown not in graph["unknowns"]:
+            graph["unknowns"].append(unknown)
+        figure_warnings.append(str(unknown["message"]))
+    useful_names = assign_net_names(
         graph,
         raw_net,
         ground_roots=ground_roots,
         preferred_names=preferred_names,
         name_prefix="rn",
     )
+
+    def resolve_net_at_crop(point):
+        if not (isinstance(point, (list, tuple)) and len(point) >= 2):
+            return None
+        page_pt = crop_point_to_page(point, transform)
+        roots = resolver.roots_at(page_pt, tol=max(resolver.tol, tolerance))
+        for root in sorted(roots):
+            old_key = ("wire", root)
+            new_key = key_remap.get(old_key, old_key)
+            if new_key in useful_names:
+                return useful_names[new_key]
+            if old_key in useful_names:
+                return useful_names[old_key]
+        best = None
+        for (ci, pi), key in raw_net.items():
+            pin_point = graph["components"][ci]["pins"][pi]["point"]
+            distance = math.hypot(pin_point[0] - page_pt[0], pin_point[1] - page_pt[1])
+            if distance > max(tolerance * 1.5, 1.5):
+                continue
+            new_key = key_remap.get(key, key)
+            if new_key in useful_names:
+                if best is None or distance < best[0]:
+                    best = (distance, useful_names[new_key])
+        return None if best is None else best[1]
+
+    def _graph_port_metadata(entity):
+        point = entity.get("point")
+        page_point = crop_point_to_page(point, transform) if isinstance(point, (list, tuple)) and len(point) >= 2 else None
+        return {
+            "id": entity.get("id"),
+            "kind": entity.get("kind"),
+            "role": entity.get("role"),
+            "label": entity.get("label"),
+            "net_name": entity.get("net_name"),
+            "polarity": entity.get("polarity"),
+            "net": resolve_net_at_crop(point),
+            "point": list(point) if isinstance(point, (list, tuple)) else None,
+            "page_point": page_point,
+            "anchor_kind": entity.get("anchor_kind"),
+            "confidence": entity.get("confidence"),
+            "evidence": list(entity.get("evidence") or []),
+        }
+
+    if isinstance(ports_result, dict):
+        graph["ports"] = [
+            _graph_port_metadata(entity)
+            for entity in (ports_result.get("ports") or [])
+            if isinstance(entity, dict)
+        ]
+        graph["supplies"] = [
+            _graph_port_metadata(entity)
+            for entity in (ports_result.get("supplies") or [])
+            if isinstance(entity, dict)
+        ]
+        graph["ground_labels"] = [
+            _graph_port_metadata(entity)
+            for entity in (ports_result.get("grounds") or [])
+            if isinstance(entity, dict) and entity.get("anchor_kind") != "ground_symbol"
+        ]
+        graph["net_aliases"] = [
+            {
+                "net_name": group.get("net_name"),
+                "kind": group.get("kind"),
+                "merge": bool(group.get("merge", True)),
+                "merge_policy": group.get("merge_policy"),
+                "labels": list(group.get("labels") or []),
+                "confidence": group.get("confidence"),
+                "attachment_count": len(group.get("attachments") or []),
+                "net": resolve_net_at_crop(
+                    (group.get("attachments") or [{}])[0].get("point")
+                )
+                if group.get("attachments")
+                else None,
+            }
+            for group in alias_groups
+            if isinstance(group, dict)
+        ]
+    else:
+        graph["ports"] = []
+        graph["supplies"] = []
+        graph["ground_labels"] = []
+        graph["net_aliases"] = []
+    if alias_conflicts:
+        graph["net_alias_conflicts"] = alias_conflicts
+    ground_anchor_names = []
+    for key in sorted(ground_anchor_keys, key=repr):
+        new_key = key_remap.get(key, key)
+        name = useful_names.get(new_key, useful_names.get(key))
+        if name is not None:
+            ground_anchor_names.append(name)
+    expected_grounds = sum(
+        1 for det in detections if isinstance(det, dict) and det.get("class") == "ground"
+    ) + len(port_ground_entities)
+
     for (ci, pi), key in raw_net.items():
         if not (isinstance(key, tuple) and key and key[0] == "open"):
             continue
@@ -1197,6 +1513,39 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings, pi
     finalize_graph(graph, warnings=figure_warnings)
     issues = validate_graph(graph)
     graph["graph_issues"] = issues
+    audit = audit_electrical_completeness(
+        graph,
+        schema_issues=issues,
+        detections=detections,
+        pin_result=pin_result,
+        ports_result=ports_result,
+        connectivity=connectivity,
+        ground_expected=expected_grounds,
+        ground_anchor_names=ground_anchor_names,
+        trace=trace,
+    )
+    graph["electrical_audit"] = audit
+    graph["electrically_complete"] = bool(audit["electrically_complete"])
+    graph["auto_grade_ready"] = bool(audit["auto_grade_ready"])
+    for finding in audit["findings"]:
+        if finding.get("severity") not in ("blocker", "warning"):
+            continue
+        message = str(finding.get("message") or "")[:300]
+        if message and message not in figure_warnings:
+            figure_warnings.append(message)
+        add_unknown(
+            graph,
+            str(finding.get("kind") or "electrical_audit"),
+            message,
+            component=finding.get("component"),
+            points=finding.get("points"),
+        )
+    for message in [*audit.get("warnings", []), *audit.get("blockers", [])]:
+        text = str(message)[:300]
+        if text and text not in graph.get("warnings", []):
+            graph["warnings"].append(text)
+        if text and text not in figure_warnings:
+            figure_warnings.append(text)
 
     complete = (
         bool(graph["components"])
@@ -1210,12 +1559,18 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings, pi
         "detections": len(detections),
         "symbols": [det["class"] for det in detections],
         "segments": len(trace["segments"]),
+        "inferred_segments": len(trace.get("inferred_segments") or []),
         "junctions": len(trace["junctions"]),
         "verified_junctions": len(verified_junction_points),
         "contacts": len(trace["contacts"]),
         "components": len(graph["components"]),
         "nets": len(graph.get("nets", [])),
+        "ports": len(graph.get("ports", [])),
+        "supplies": len(graph.get("supplies", [])),
         "graph_issues": len(issues),
+        "electrically_complete": bool(audit["electrically_complete"]),
+        "auto_grade_ready": bool(audit["auto_grade_ready"]),
+        "audit_counts": dict(audit.get("counts") or {}),
         "draft": bool(complete),
         "incomplete": not complete,
         "reason": "; ".join(dict.fromkeys(blockers)) or ("; ".join(issues[:2]) if issues else ""),
@@ -1230,6 +1585,8 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings, pi
             if item.get("kind") in ("missing_value", "uncertain_orientation")
         )
         uncertainties.extend(str(w)[:240] for w in figure_warnings[:6])
+        uncertainties.extend(str(message)[:300] for message in audit.get("blockers", []))
+        uncertainties.extend(str(message)[:300] for message in audit.get("warnings", []))
         draft = {
             "graph": graph,
             "netlist": "\n".join(graph["rows"]),
@@ -1243,6 +1600,9 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings, pi
             "figure": f"Raster figure {figure_index}",
             "title": f"Raster schematic · page {page} · figure {figure_index}",
             "uncertainties": list(dict.fromkeys(uncertainties)),
+            "electrical_audit": audit,
+            "electrically_complete": bool(audit["electrically_complete"]),
+            "auto_grade_ready": bool(audit["auto_grade_ready"]),
         }
         return draft, None, diagnostics
 
@@ -1484,14 +1844,46 @@ def extract_raster(raw, number, *, model=None, page_text="", progress=None, geom
         raw_trace = _call_trace_wires(working_rgb, trace_input)
         trace = sanitize_trace(raw_trace, work_w, work_h, detections)
         pin_result = _call_recognize_pins(working_rgb, trace_input)
+        ports_result = _call_recognize_ports(
+            working_rgb,
+            trace_input,
+            pin_result=pin_result,
+            trace=trace,
+            geometry=geometry,
+            transform=transform,
+            page_text=page_text,
+        )
+        try:
+            connectivity = reconstruct_connectivity(
+                working_rgb,
+                trace_input,
+                pin_result,
+                trace,
+                ports_result=ports_result,
+            )
+        except Exception as exc:
+            connectivity = {
+                "warnings": [
+                    f"Connectivity reconstruction failed: {type(exc).__name__}: {exc}"
+                ],
+                "trace": trace,
+                "inferred_segments": [],
+                "ambiguities": [],
+                "diagnostics": {},
+            }
+        trace_for_build = (
+            connectivity.get("trace", trace) if isinstance(connectivity, dict) else trace
+        )
         draft, incomplete, diagnostics = _build_figure(
             number,
             figure_index,
             detections,
-            trace,
+            trace_for_build,
             transform,
             list(det_warnings),
             pin_result=pin_result,
+            ports_result=ports_result,
+            connectivity=connectivity,
         )
         if draft is not None:
             result["drafts"].append(draft)
