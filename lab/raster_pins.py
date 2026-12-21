@@ -1548,9 +1548,6 @@ def _pin_entry(points, confidence, pin_conf=None, pin_dist=None, pin_quality=Non
             conf *= max(0.25, 1.0 - min(1.0, distance / 6.0) * 0.35)
         if pin_quality is not None:
             conf *= float(pin_quality.get(name, 1.0))
-        # A raster-derived pin endpoint is always a review item; never claim
-        # near-certainty above this cap.
-        conf = min(conf, 0.78)
         result[name] = {
             "point": [float(point[0]), float(point[1])],
             "confidence": round(float(max(0.0, min(1.0, conf))), 3),
@@ -2372,17 +2369,6 @@ def _recognize_diode_topology(roi, box, offset, det):
     cathode_pt = base_mid + axis * cathode_extent
     bar_ok = bar_support >= 0.4
     confidence = 0.88 if bar_ok else 0.5
-    ys_all, xs_all = np.where(ink > 0)
-    has_outer_ink = bool(
-        (
-            (xs_all < x1 - 2.2)
-            | (xs_all > x2 + 2.2)
-            | (ys_all < y1 - 2.2)
-            | (ys_all > y2 + 2.2)
-        ).any()
-    )
-    if has_outer_ink:
-        confidence = min(confidence, 0.78)
     pins = {
         "anode": _map_point(anode_pt, offset),
         "cathode": _map_point(cathode_pt, offset),
@@ -2793,7 +2779,14 @@ def recognize_pins(rgb, detections, *, strategy="hybrid"):
         for note in notes or []:
             if note not in warnings:
                 warnings.append(note)
-    return {"symbols": symbols, "warnings": warnings}
+    result = {"symbols": symbols, "warnings": warnings}
+    try:
+        from .raster_confidence import annotate_pin_result
+
+        annotate_pin_result(result)
+    except Exception:  # Policy annotation must never break recognition.
+        pass
+    return result
 
 
 def recognize_template(rgb, detections):
