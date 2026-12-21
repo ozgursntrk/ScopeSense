@@ -5,7 +5,7 @@ from hashlib import sha256
 
 from . import assistant
 from .bjt_layout import from_page
-from .catalog import REPORT, match
+from .catalog import EDITIONS, RC_HANDOUT, REPORT, match_digest
 from .handout import MAX_BYTES, MAX_CIRCUITS
 from .spice import MODELS, NUMBER, parse
 
@@ -36,6 +36,15 @@ def filters():
         }
 
 
+DIODE_HANDOUT = EDITIONS["ee1"]
+BJT_DC_HANDOUT = EDITIONS["ee3dc"]
+DIODE_REVIEW_NOTE = (
+    "Scoped to page 7 Part 2 step 3: series diode D1 from IN to OUT feeding R1 = 1 kΩ to ground, "
+    "driven by a 1 kHz triangle with 5 V peak. DRECT approximates the rectifier. "
+    "This is not step 2 (voltage across the diode) or step 4 (sine drive). Other pages are not solved."
+)
+
+
 def reviewed(raw, digest):
     if digest == DAVIS:
         return list(filters())
@@ -53,7 +62,51 @@ def reviewed(raw, digest):
                 ],
             }
         ]
-    return [{**c, "figure": c["course"], "uncertainties": [c["notes"]]} for c in match(raw)]
+    adapted = []
+    for c in match_digest(digest):
+        if digest == RC_HANDOUT:
+            adapted.append(
+                {
+                    **c,
+                    "figure": "Page 1 · RC low-pass filter",
+                    "uncertainties": [c["notes"]],
+                    "steps": list(c.get("steps") or []),
+                }
+            )
+        elif digest == DIODE_HANDOUT:
+            adapted.append(
+                {
+                    **c,
+                    "figure": "Page 7 · Part 2 step 3 · Series diode",
+                    "uncertainties": [DIODE_REVIEW_NOTE, c["notes"]],
+                    "steps": [
+                        {"page": 7, "title": "Part 2 step 3 · Series diode rectifier"}
+                    ],
+                }
+            )
+        elif digest == BJT_DC_HANDOUT:
+            manual = list((c.get("config") or {}).get("discussion") or [])
+            adapted.append(
+                {
+                    **c,
+                    "figure": "Page 1 Figure 2 · Voltage-divider bias",
+                    "uncertainties": [c["notes"]],
+                    "steps": list(c.get("steps") or []),
+                    "questions": [
+                        *c.get("questions", []),
+                        *({"text": prompt} for prompt in manual),
+                    ],
+                }
+            )
+        else:
+            adapted.append(
+                {
+                    **c,
+                    "figure": c.get("figure") or c["course"],
+                    "uncertainties": [c["notes"]],
+                }
+            )
+    return adapted
 
 
 def literal_blocks(text):
@@ -92,13 +145,18 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
     digest = sha256(raw).hexdigest()
     if digest == REPORT:
         raise ValueError("Choose a circuit handout instead of a solution report.")
-    pages = assistant.page_text(raw)
-    found = reviewed(raw, digest) if reviewed_only else []
-    if reviewed_only and not found:
-        raise ValueError("No reviewed edition found. Choose offline extraction or Gemini.")
+    if reviewed_only:
+        found = reviewed(raw, digest)
+        if not found:
+            raise ValueError("No reviewed edition found. Choose offline extraction or Gemini.")
+        pages = assistant.page_text(raw)
+    else:
+        found = []
+        pages = assistant.page_text(raw)
     method = "Reviewed edition · offline"
     warnings = [
-        "Only the listed teaching adaptations are included. Check each circuit and its drive settings."
+        "Only the listed teaching adaptations are included. Check each circuit and its drive settings. "
+        "Only the named page and section are covered; other pages and figures are not solved."
     ]
     raster_pages = []
     incomplete_figures = []
@@ -334,6 +392,22 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
     from .handout_reader import outline
 
     steps = outline(pages)
+    if reviewed_only:
+        scoped = []
+        for idx, circuit in enumerate(found, 1):
+            for entry in circuit.get("steps") or []:
+                if isinstance(entry, dict) and entry.get("title"):
+                    scoped.append(
+                        {
+                            "title": str(entry["title"])[:160],
+                            "page": entry.get("page")
+                            if isinstance(entry.get("page"), int)
+                            else None,
+                            "circuit": idx,
+                        }
+                    )
+        if scoped:
+            steps = scoped
     # Link a step to a circuit by explicit unique figure reference first, then unique same-page match.
     fig_re = re.compile(r"(?i)\b(?:fig(?:ure)?\.?\s*[A-Z]?\d+(?:\.\d+)*|circuit\s*[A-Z0-9]+)\b")
     for step in steps:

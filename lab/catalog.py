@@ -8,7 +8,8 @@ from .spice import UNITS
 EDITIONS = {
     "ee1": "3d039a443cbc4991c19e1a1ac2b2c7b60adf6a4f88ac88da7990a375029a4d61",
     "ee2": "92ee2314905536c9203b26561465c6d3d213d1fc55d45337c3aa61a18f285a50",
-    "ee3": "7a17f174d0e280ab0d991a412e94259117855d6229d3f48111cfe1565b96e9be",
+    # EE315 Experiment 3 maps to the additive DC adaptation, not the legacy ripple record.
+    "ee3dc": "7a17f174d0e280ab0d991a412e94259117855d6229d3f48111cfe1565b96e9be",
     "ee4": "4ded2351334e73d56ee3758995ea0da73a5dfa5ceb079609ee5cbbcee71aaa00",
     "ee5": "8ef1015ce3c6993a6e9dcdbff072408dc4ea7e0e2ccf285e7c93098ca4fa3139",
     "ee6": "63a7cbb97bbde56999309c132659907c1910e90b38a5d174ea714f319ad6e03d",
@@ -19,6 +20,9 @@ EDITIONS = {
     "mit2": "b946d16822782b620492090d987c4698ecb4130055e270f81a8eaa98b54c41d6",
     "mit5": "ca7723cd6070b37026f33122486f65e50302a859404ca1710e27bdf6fdb221f2",
 }
+RC_HANDOUT = "45f843342273d4fa3e929618e3165ce6721bd246a7e9e6c8ad8ff11641081d32"
+# RC is supported by the reviewed edition flow without joining the seeded LIBRARY count.
+REVIEWED_EDITIONS = {"rc": RC_HANDOUT}
 REPORT = "8bc7ecd60e1e3bb63540fc0b197b4c879e0841bc6097d3cb1b3d45d9c7350aaa"
 LABELS = {
     "dc": "Quiescent voltage",
@@ -29,6 +33,7 @@ LABELS = {
     "phase": "Small-signal phase",
 }
 LIBRARY = {}
+REVIEWED = {}
 
 
 def lesson(
@@ -44,6 +49,11 @@ def lesson(
     q,
     metrics="dc gain phase vpp",
     waveform="sine",
+    *,
+    source=None,
+    labels=None,
+    discussion=None,
+    steps=None,
 ):
     text, answer, unit, hint1, hint2, solution = q
     cfg = {
@@ -53,8 +63,11 @@ def lesson(
         "frequency": frequency,
         "waveform": waveform,
     }
-    source = f"{course} · p. {page} · Reviewed adaptation. {aim} {notes} Drive V1 with {amplitude:g} V peak at {frequency:g} Hz ({waveform}). Probe out relative to node 0."
-    LIBRARY[key] = dict(
+    if discussion:
+        cfg["discussion"] = list(discussion)
+    if source is None:
+        source = f"{course} · p. {page} · Reviewed adaptation. {aim} {notes} Drive V1 with {amplitude:g} V peak at {frequency:g} Hz ({waveform}). Probe out relative to node 0."
+    item = dict(
         title=title,
         summary=aim,
         config=cfg,
@@ -67,7 +80,7 @@ def lesson(
         readings=[
             dict(
                 metric=k,
-                label=LABELS[k],
+                label=(labels or LABELS)[k],
                 unit=UNITS[k],
                 tolerance=5,
                 absolute=0.015 if k in ("offset", "dc") else 0.5 if k == "phase" else 0,
@@ -78,11 +91,28 @@ def lesson(
         course=course,
         notes=notes,
     )
+    if steps:
+        item["steps"] = list(steps)
+    LIBRARY[key] = item
+
+
+def match_digest(digest):
+    found = [
+        deepcopy(LIBRARY[key])
+        for key, h in EDITIONS.items()
+        if h == digest and key in LIBRARY
+    ]
+    if not found:
+        found = [
+            deepcopy(REVIEWED[key])
+            for key, h in REVIEWED_EDITIONS.items()
+            if h == digest and key in REVIEWED
+        ]
+    return found
 
 
 def match(raw):
-    digest = sha256(raw).hexdigest()
-    return [deepcopy(LIBRARY[key]) for key, h in EDITIONS.items() if h == digest]
+    return match_digest(sha256(raw).hexdigest())
 
 
 def opamp(plus, minus, pole):
@@ -451,3 +481,116 @@ CM out b 1n""",
         "1 nF × (1 + 40) = 41 nF.",
     ),
 )
+
+DC_BIAS_NOTES = (
+    "DC reviewed adaptation, p. 1 Fig. 2 and p. 2 step 2a only. 10 V DC supply, no ripple; "
+    "Q300 approximates beta 300. Graded reading is collector voltage to ground, not VCE. "
+    "Manual prompts cover IB, IC, VB, VBE and VCE = Vout - Ve. Textbook and SPICE differ. "
+    "Other pages are not solved."
+)
+DC_BIAS_DETAIL = (
+    "V1 is a 10 V DC supply with zero transient amplitude; no supply ripple is modeled. "
+    "Q300 approximates beta 300, and SPICE includes finite beta and Early effect. "
+    "The only graded reading is the collector voltage to ground (out), not VCE. "
+    "Manual prompts, not auto-graded: measure IB, IC, VB, VBE and VCE; "
+    "compute VCE = Vout - Ve, and never label collector-to-ground as VCE. "
+    "Textbook estimate ignoring base current with VBE = 0.7 V: VB = 1.882 V, VE = 1.182 V, "
+    "IC ≈ 1.182 mA, VC ≈ 4.445 V, VCE ≈ 3.263 V. "
+    "SPICE operating point: Vout ≈ 4.933 V, VB ≈ 1.738 V, VE ≈ 1.082 V, VCE ≈ 3.852 V. "
+    "DC only. The AC probe uses 1 kHz and the transient input amplitude is zero. "
+    "This is a simulation teaching adaptation, not a physical transistor measurement. "
+    "Other figures and pages are not solved."
+)
+DC_BIAS_DISCUSSION = [
+    "Measure IB in the laboratory and compare it with the simulated base current.",
+    "Measure IC in the laboratory and compare it with (10 V - Vout) / 4.7 kΩ.",
+    "Measure VB at the base and compare it with the unloaded divider estimate.",
+    "Measure VE at the emitter and check VBE = VB - VE.",
+    "Measure VCE from collector to emitter (Vout - Ve), not Vout to ground.",
+]
+DC_BIAS_STEPS = [
+    {"page": 1, "title": "Figure 2 · Voltage-divider bias"},
+    {"page": 2, "title": "Step 2a · Measure IB, IC, VB, VBE and VCE"},
+]
+lesson(
+    "ee3dc",
+    "İYTE EE315 · Experiment 3",
+    1,
+    "Voltage-divider bias",
+    "Find the DC operating point of the voltage-divider biased NPN stage in Figure 2.",
+    DC_BIAS_NOTES,
+    """V1 vcc 0 10
+R1 vcc b 220k
+R2 b 0 51k
+RC vcc out 4.7k
+RE e 0 1k
+Q1 out b e Q300""",
+    0,
+    1000,
+    (
+        "Textbook estimate ignoring base current: what is the unloaded base-divider voltage VB, in volts?",
+        10 * 51 / 271,
+        "V",
+        "Open the base connection.",
+        "Use the lower divider resistance in the numerator.",
+        "10 × 51 / 271 = 1.882 V.",
+    ),
+    "dc",
+    "sine",
+    source=(
+        "İYTE EE315 · Experiment 3 · p. 1 Figure 2 and p. 2 step 2a · "
+        "Reviewed DC teaching adaptation. " + DC_BIAS_DETAIL
+    ),
+    labels={"dc": "Collector voltage (to ground)"},
+    discussion=DC_BIAS_DISCUSSION,
+    steps=DC_BIAS_STEPS,
+)
+
+RC_REVIEWED_NOTES = (
+    "Reviewed adaptation, page 1 only: R1 = 1 kΩ in series, C1 = 100 nF from out to 0, "
+    "OUT across C1. 1 kHz sine, 1 V peak (2 Vpp), zero offset. Vpp, RMS, gain and phase use "
+    "5% tolerance; RC = 100 µs. Other pages are not solved."
+)
+REVIEWED["rc"] = {
+    "title": "RC low-pass filter",
+    "summary": "Compare gain and phase at 1 kHz. Explore the cutoff by changing the capacitor.",
+    "config": {
+        "source": "V1",
+        "output": "out",
+        "amplitude": 1,
+        "frequency": 1000,
+        "waveform": "sine",
+    },
+    "netlist": "V1 in 0 0\nR1 in out 1k\nC1 out 0 100n",
+    "source": "SCOPESENSE · p. 1 · Reviewed adaptation. " + RC_REVIEWED_NOTES,
+    "pages": ["SCOPESENSE · p. 1 · Reviewed adaptation. " + RC_REVIEWED_NOTES],
+    "questions": [
+        dict(
+            text="What is the time constant of R1 and C1, in seconds?",
+            answer=0.0001,
+            unit="s",
+            hint1="A capacitor stores charge through the series resistor.",
+            hint2="Multiply resistance in ohms by capacitance in farads.",
+            solution="τ = RC = 1000 × 100 × 10⁻⁹ = 0.0001 s.",
+        ),
+        dict(
+            text="What is the −3 dB cutoff frequency?",
+            answer=1591.55,
+            unit="Hz",
+            hint1="Find the point where the reactance equals the resistance.",
+            hint2="Use fc = 1 / (2πRC).",
+            solution="RC = 100 µs. Divide 1 by 2π × 0.0001 to get 1591.55 Hz.",
+        ),
+    ],
+    "readings": [
+        dict(metric="vpp", label="Output swing", unit="V", tolerance=5, absolute=0),
+        dict(metric="rms", label="Output RMS", unit="V", tolerance=5, absolute=0),
+        dict(metric="gain", label="Small-signal gain", unit="dB", tolerance=5, absolute=0),
+        dict(metric="phase", label="Phase shift", unit="°", tolerance=5, absolute=0),
+        dict(metric="frequency", label="Drive frequency", unit="Hz", tolerance=2, absolute=0),
+    ],
+    "page": 1,
+    "course": "SCOPESENSE · Analog Lab",
+    "notes": RC_REVIEWED_NOTES,
+    "steps": [{"page": 1, "title": "Page 1 · RC low-pass filter"}],
+}
