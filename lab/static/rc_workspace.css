@@ -428,7 +428,7 @@
   display: flex;
   align-items: center;
   flex: none;
-  height: 44px;
+  height: 46px;
   padding: 0 8px 0 10px;
   border: 1px solid #b9bbb7;
   border-radius: 6px;
@@ -442,7 +442,7 @@
 
 .s1w-num input {
   width: 76px;
-  height: 40px;
+  height: 44px;
   padding: 0;
   text-align: right;
   font-size: 16px;
@@ -699,7 +699,7 @@
 
 .s1w-reading input {
   width: 96px;
-  height: 40px;
+  height: 44px;
   padding: 0;
   font-size: 18px;
   font-variant-numeric: tabular-nums;
@@ -860,7 +860,7 @@
 .s1w-history-head p {
   margin: 0;
   color: var(--s1w-muted);
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.4;
 }
 

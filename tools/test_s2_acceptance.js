@@ -2006,6 +2006,8 @@ async function runIntegrated(run, ctx, tools, page) {
     for (const key of MODULE_KEYS) {
       const tabLoc = page.locator(`[data-s2="tab-${key}"]`).first();
       assert(await tabLoc.count() && await tabLoc.isVisible().catch(() => false), `Tab [data-s2="tab-${key}"] not visible`);
+      // A real key press first: browsers show :focus-visible only after keyboard input.
+      await page.keyboard.press('Tab');
       await tabLoc.focus();
       const focused = await readFocusInfo(page);
       assert(focused.exists && focused.visible && focused.connected, `Tab ${key} did not take keyboard focus`);

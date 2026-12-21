@@ -1615,8 +1615,13 @@
         body = 'Press Check to compare your reading with the simulated IN and OUT bands at the current R1 and frequency.';
       }
       var attr = freshPreview && state.snapshot.verdict === 'preview' ? 'preview' : '';
+      var suggested = freshPreview ? Number(state.snapshot.suggested_hz) : NaN;
+      var suggestion = suggested >= F_MIN && suggested <= F_MAX ? {
+        id: 'next-frequency', label: 'Try ' + formatHz(suggested), primary: true,
+        run: function () { applyFrequency(suggested, { fromAction: true }); }
+      } : null;
       return {
-        tone: 'neutral', attr: attr, title: title, body: body, action: null,
+        tone: 'neutral', attr: attr, title: title, body: body, action: suggestion,
         chart: null, emptyBands: 'IN and OUT bands share one Vpp axis after a check.'
       };
     }
