@@ -27,6 +27,12 @@ function pickVoice() {
   return all.find((v) => v.lang === 'en-US') || all[0];
 }
 
+// How a line sounds: units as words. The caption keeps the symbols.
+export const aloud = (s) => s
+  .replace(/(\d) ?kΩ/g, '$1 kiloohms').replace(/(\d) ?Ω/g, '$1 ohms').replace(/(\d) ?kHz/g, '$1 kilohertz').replace(/(\d) ?Hz/g, '$1 hertz')
+  .replace(/(\d) ?Vpp/g, '$1 volts peak to peak').replace(/(\d) ?mV/g, '$1 millivolts').replace(/(\d) ?V\b/g, '$1 volts')
+  .replace(/(\d) ?µA/g, '$1 microamps').replace(/(\d) ?mA/g, '$1 milliamps').replace(/(\d) ?nF/g, '$1 nanofarads').replace(/\bR(\d)/g, 'R $1').replace(/\bC(\d)/g, 'C $1').replace(/\b(R)(C|E)\b/g, '$1 $2');
+
 // Says a line. onProgress gets 0..1 so the caption can follow. Resolves true if it finished.
 export function speak(text, { clip, onProgress = () => {} } = {}) {
   hush();
@@ -67,22 +73,22 @@ export function speak(text, { clip, onProgress = () => {} } = {}) {
     if (clip && recorded[clip]) return byAudio(`/static/bench/voice/${clip}.mp3`);
     if (serverVoice) {
       job.stop = () => finish(false);
-      call('tutor/say', { text }).then((b) => { if (!over) byAudio(URL.createObjectURL(b)); }).catch(() => { if (!over) byClock(guess); });
+      call('tutor/say', { text: aloud(text) }).then((b) => { if (!over) byAudio(URL.createObjectURL(b)); }).catch(() => { if (!over) byClock(guess); });
       return undefined;
     }
     const v = 'speechSynthesis' in window && pickVoice();
     if (!v) { job.stop = () => finish(false); return byClock(guess); }
-    const u = new SpeechSynthesisUtterance(text);
+    const u = new SpeechSynthesisUtterance(aloud(text));
     u.voice = v; u.lang = v.lang; u.rate = 1.02;
     let real = false;
     u.onstart = () => { real = true; };
-    u.onboundary = (e) => onProgress(e.charIndex / text.length);
+    u.onboundary = (e) => onProgress(e.charIndex / u.text.length);
     u.onend = () => finish(true);
     u.onerror = () => { if (!over) byClock(guess); };
     job.stop = () => { speechSynthesis.cancel(); finish(false); };
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
-    setTimeout(() => { if (!real && !over) { speechSynthesis.cancel(); byClock(guess); } }, 1500);
+    setTimeout(() => { if (!real && !over) { speechSynthesis.cancel(); byClock(guess); } }, 3000);
   });
 }
 if ('speechSynthesis' in window) speechSynthesis.getVoices();

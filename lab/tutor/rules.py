@@ -27,6 +27,10 @@ GOALS = {
 # (pattern, part to point at, simple answer, deeper answer)
 TOPICS = {
     "rc-lowpass": [
+        (r"prov|both|same|which (one|wire)|ambig", "in", "At low frequency the input and the output look the same, so one number can't tell you which wire you touched.",
+         "Raise the frequency until the two separate, then measure again."),
+        (r"(remove|without|unplug|take out).*(capacit|c1)", "C1", "Without the capacitor nothing slows the signal down. The output would copy the input.", ""),
+        (r"(how much|what is|how many).*(phase|late|delay|lag)", "C1", "It arrives about {delay_us:.0f} microseconds late. That is {lag:.0f} degrees.", ""),
         (r"cut.?off|corner|3 ?db", "R1", "The cutoff is {cutoff_hz:.0f} Hz. Below it signals pass, above it they shrink.",
          "At the cutoff the output is 0.707 of the input and lags by 45 degrees."),
         (r"late|lag|delay|phase|shift|behind", "C1", "The capacitor needs time to charge, so the output always runs late.",
@@ -42,6 +46,8 @@ TOPICS = {
         (r"use|real|life|where", "out", "Tone knobs, noise filters and sensor inputs all use this circuit.", ""),
     ],
     "diode-halfwave": [
+        (r"revers|backward|flip|turn.*around", "D1", "Turn the diode around and you keep the bottom half. The output would go negative.", ""),
+        (r"current|amp", "R1", "The current peaks at {peak_current_ma:.2f} mA, at the top of each bump.", "It is the output voltage divided by R1."),
         (r"drop|gap|0\.6|0\.7|less than|lower|lost|missing volt", "D1", "Opening the diode costs {diode_drop:.2f} V, so the output peaks at {output_peak:.2f} V.",
          "The drop grows slowly with current. It is not a fixed number."),
         (r"negative|half|below|flat|zero|other", "D1", "When the input goes negative the diode shuts. No current, no voltage.",
@@ -54,14 +60,16 @@ TOPICS = {
         (r"use|real|life|charger|where", "out", "Chargers and power supplies start with a step like this.", ""),
     ],
     "bjt-bias": [
-        (r"v ?c ?e|3\.85|emitter", "Q1", "Collector to emitter is {vce:.2f} V. Collector to ground is {collector_v:.2f} V. The lab wants the second one.",
+        (r"gain|how much bigger|amplif.*much", "RC", "Roughly RC divided by RE, so about {ratio:.1f} times, and upside down.",
+         "That rule of thumb ignores the small resistance inside the emitter."),
+        (r"\bv ?c ?e\b|3\.85|emitter", "Q1", "Collector to emitter is {vce:.2f} V. Collector to ground is {collector_v:.2f} V. The lab wants the second one.",
          "The difference is the {emitter_v:.2f} V across RE."),
         (r"satur|stuck|fully open|bottom", "Q1", "Saturated means the transistor is fully open. The output can't fall any further.",
          "It happens when collector and emitter are almost at the same voltage."),
         (r"base|handle|small|tiny|control", "in", "The base takes {base_current_ua:.1f} µA and steers {collector_current_ma:.2f} mA.",
          "That ratio is the current gain."),
         (r"bias|divider|r1|r2|rest", "R2", "R1 and R2 hold the base at {base_v:.2f} V. That sets where the output rests.", ""),
-        (r"re\b|stead|temperature|drift", "RE", "RE pushes back. If the current grows, the emitter rises and closes the transistor a little.", ""),
+        (r"\bre\b|stead|temperature|drift", "RE", "RE pushes back. If the current grows, the emitter rises and closes the transistor a little.", ""),
         (r"probe|where.*(measure|connect)", "out", "Red lead on the collector, black lead on ground. Not on the emitter.", ""),
         (r"why|fall|drop|upside|invert|opposite|happen", "RC", "More current loses more voltage in RC, so less is left at the output.",
          "RC drops {rc_drop:.2f} V right now."),
@@ -109,6 +117,7 @@ def command(ctx):
     """A plan for a clear order, or None. These never need a language model."""
     t = digits(ctx.question)
     call = lambda tool, **k: {"tool": tool, **k}  # noqa: E731
+    yes_no = re.match(r"\s*(is|are|does|do|did|was|will|isn't|doesn't)\b", t)
     if ctx.circuit is None:
         for key, words in LABS:
             if re.search(words, t):
@@ -120,14 +129,20 @@ def command(ctx):
     got = quantity(t)
     if got and re.search(r"\b(measured?|read|reading|got|get|see|scope (says|shows))\b", t) and re.search(r"\bi\b|scope|my", t):
         return [call("check_reading", value=got[0])]
+    if got and yes_no and re.search(r"right|correct|ok\b|okay|normal|expected|good", t):
+        return [call("check_reading", value=got[0])]
     if got and re.search(r"find|which|what (value|resist)|need|want|so that|give|make|set|get", t):
         for words, param, fact in GOALS[ctx.circuit.key]:
             if re.search(words, t):
                 target = got[0] * (1000 if fact.endswith("_ma") and got[0] < 0.1 else 1)
                 return [call("find_value", param=param, query=fact, value=target)]
     param = param_for(ctx, t, got[1] if got else "")
-    if param and not re.match(r"\s*(why|how (does|do|is))", t):
+    if param and not yes_no and not re.match(r"\s*(why|how (does|do|is|much|many))", t):
         now = ctx.values[param]
+        percent = re.search(r"by (\d+) ?(%|percent)", t)
+        if percent:
+            less = re.search(r"smaller|lower|decreas|reduc|\bdown\b|less", t)
+            return [call("change_part", param=param, value=now * (1 + (-1 if less else 1) * int(percent[1]) / 100))]
         for words, factor in (
             (r"\bdoubl|twice", 2), (r"\bhal(f|ve)", 0.5), (r"tripl", 3),
             (r"\b(5|10) times", None), (r"bigger|larger|higher|increase|raise|\bup\b|faster|more", 2),
@@ -144,7 +159,8 @@ def command(ctx):
             return [call("change_part", param=param, value=got[0])]
     for words, tool in (
         (r"\breset|start over|go back|undo|original", "reset"),
-        (r"freeze|pause|hold on|stop (it|the signal)", "freeze"),
+        (r"freeze|pause|hold on|^stop\b|stop (it|the signal)", "freeze"),
+        (r"(continue|resume|back to|go on with)( the lesson)?$|^(continue|go on|next)$", "resume_lesson"),
         (r"\b(play|run|resume|unfreeze)\b(?!.*lesson)|keep going", "run"),
         (r"\bmath|formula|equation|derive|calculat", "show_math"),
         (r"quiz|test me|exam|ask me|question me", "quiz_me"),
@@ -165,6 +181,8 @@ def after(ctx, steps):
         f.update(s.facts)
     if not f:
         last = steps[-1].actions[0] if steps and steps[-1].actions else {}
+        if last.get("lesson") == "resume":
+            return "Where were we."
         if "lab" in last:
             return f"Here is the {ctx.circuit.title}. It is already running."
         return {
@@ -207,8 +225,39 @@ def topic(ctx):
     if ctx.circuit is None:
         return None
     t, facts = digits(ctx.question), ctx.facts
-    values = {**facts, "lag": -facts.get("phase_deg", 0)}
+    values = {**facts, "lag": -facts.get("phase_deg", 0), "ratio": ctx.values.get("rc", 0) / 1000}
+    asked = re.match(r"what (does|do|is) (the )?(.+?)( do here| do| for)?[?.!]*$", ctx.question.strip().lower())
+    if asked:  # a click on "Ask about it" names the part exactly
+        for part, info in ctx.circuit.parts.items():
+            if info["name"].lower() == asked[3]:
+                return part, info["is"], ""
     for words, part, short, more in TOPICS[ctx.circuit.key]:
         if re.search(words, t):
             return part, short.format(**values), more.format(**values)
+    return None
+
+
+FIXED = {
+    "rc-lowpass": (r"capacit|\bc ?1\b", "C1 stays at 100 nF in this lab. Changing R1 does the same job."),
+    "diode-halfwave": (r"diode|\bd ?1\b|frequen", "That part is fixed in this lab. You can change the input and R1."),
+    "bjt-bias": (r"\br ?1\b|\br ?e\b|supply|transistor", "That part is fixed in this lab. You can change R2 and RC."),
+}
+
+
+def small_talk(ctx):
+    """Short human answers that need neither a model nor a circuit."""
+    t = digits(ctx.question).strip(" ?.!")
+    if re.search(r"^(thanks|thank you|thx|cool|great|nice|ok|okay|got it)\b", t) and len(t.split()) < 6:
+        return "Any time. What do you want to try next?"
+    if re.search(r"\b(again|repeat|say that|what did you say)\b", t) and len(t.split()) < 7:
+        last = next((x[7:] for x in reversed(ctx.turns) if x.startswith("Tutor: ")), "")
+        return last or "Press play and I'll start from the beginning."
+    if re.search(r"^(hi|hello|hey)\b|what can you do|who are you|^help", t):
+        if ctx.circuit is None:
+            return "I teach circuits by running them. Ask about a filter, a diode or a transistor."
+        return "Ask me why something happens, tell me to change a part, or give me a reading to judge."
+    if ctx.circuit and re.search(r"\b(set|change|make|increase|decrease|raise|lower|double|halve|swap|replace)\b", t):
+        words, answer = FIXED[ctx.circuit.key]
+        if re.search(words, t) and not param_for(ctx, re.sub(words, "", t)):
+            return answer
     return None

@@ -73,6 +73,8 @@ def _card(key, lab, user):
 def _endpoint(view):
     def wrapped(request, *args, **kwargs):
         try:
+            if request.method == "POST" and not hasattr(request.data, "get"):
+                raise ValueError("Send an object.")
             return view(request, *args, **kwargs)
         except ValueError as ex:
             return Response({"detail": str(ex) or "Check the request."}, status=400)
@@ -148,6 +150,8 @@ def lab(request, key, action):
         file = request.FILES.get("file")
         if key == "bjt-bias" or file is None:
             raise ValueError("Choose a photo of a scope screen, for the filter or the rectifier.")
+        if file.size > 12_000_000:
+            raise ValueError("Use a photo under 12 MB.")
         raw = file.read()
         if not d.get("volts"):
             return Response(photo.look(raw))

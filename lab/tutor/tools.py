@@ -181,6 +181,7 @@ TOOLS = {
         ReadHandout(),
         OpenLab(),
         Show("play_lesson", "Start the narrated lesson from the beginning.", "Started the lesson", {"lesson": True}),
+        Show("resume_lesson", "Go on with the lesson where it stopped.", "Back to the lesson", {"lesson": "resume"}),
         Show("show_math", "Open the worked formulas.", "Opened the math", {"math": True}),
         Show("hand_signal", "Let the student be the signal with mouse or hand.", "Handed you the signal", {"source": "hand"}),
         Show("hear_it", "Play sound through the circuit.", "Opened the sound test", {"source": "voice"}),

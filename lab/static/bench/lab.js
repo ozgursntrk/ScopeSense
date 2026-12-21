@@ -207,7 +207,7 @@ export class LabView {
       if (s.ask) {
         const pick = await new Promise((r) => {
           this.tutor.offer(s.ask.choices.map((label, k) => ({ label, run: () => r(k) })));
-          this.answerBy = (text) => { const k = s.ask.choices.findIndex((c) => text.toLowerCase().includes(c.toLowerCase().split(' ').at(-1)) || c.toLowerCase().includes(text.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim().split(' ').at(-1))); if (k >= 0) r(k); return k >= 0; };
+          this.answerBy = (text) => { const k = closest(text, s.ask.choices); if (k >= 0) r(k); return k >= 0; };
         });
         this.answerBy = null;
         if (!live()) return;
@@ -229,12 +229,17 @@ export class LabView {
   stopLesson() { this.lesson = null; this.answerBy = null; this.playIcon(false); }
 
   // The student cut in. The lesson waits exactly where it was.
-  onAsk() { if (this.playing) { this.cutIn = true; this.stopLesson(); this.tutor.stop(); this.paper.hold(); } }
-
-  onSpoken(text) {
-    if (this.oral) return this.oral.spoken(text);
-    return this.answerBy?.(text) || false;
+  onAsk(sure = false) {
+    if (!this.playing || (this.answerBy && !sure)) return; // the lesson is waiting for an answer
+    this.cutIn = true;
+    this.stopLesson(); this.tutor.stop(); this.paper.hold();
+    this.tutor.offer([{ label: 'Back to the lesson', run: () => { this.paper.release(); this.play(); } }]);
   }
+
+  // Words that answer the lesson's own question, typed or spoken.
+  onAnswer(text) { return this.answerBy?.(text) || false; }
+
+  onSpoken(text) { return this.oral ? this.oral.spoken(text) : false; }
 
   onAnswered() {
     if (!this.cutIn || this.playing) return;
@@ -428,7 +433,7 @@ export class LabView {
       if (a.wiggle && this.key === 'bjt-bias') { await this.needTransfer(); this.paper.setMode('wiggle'); }
       if (a.math) this.openMath();
       if (a.offer) this.pending = a.offer;
-      if (a.lesson) { this.lessonAt = 0; this.play(); handled = true; }
+      if (a.lesson) { if (a.lesson !== 'resume') this.lessonAt = 0; this.play(); handled = true; }
       if (a.source) { this.source(a.source); handled = true; }
       if (a.oral) { this.startOral(); handled = true; }
       if (a.net) { if (this.hasGame) this.startGame(); else notify('The waveform game needs PyTorch on this computer.'); handled = true; }
@@ -483,6 +488,18 @@ export class LabView {
     m.classList.remove('open');
     setTimeout(() => m.remove(), 260);
   }
+}
+
+// Which choice did the student mean? -1 if it is not clearly one of them.
+export function closest(text, choices) {
+  const plain = (s) => s.toLowerCase().replace(/five/g, '5').replace(/zero/g, '0').replace(/volts?/g, 'v').replace(/(\d) ?v\b/g, '$1 v').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/)
+    .map((w) => ({ smaller: 'shrinks', shrink: 'shrinks', less: 'shrinks', bigger: 'grows', larger: 'grows', grow: 'grows', same: 'nothing', change: 'changes', fall: 'falls', down: 'falls', drops: 'falls', rise: 'rises', up: 'rises', under: 'below', less_than: 'below', stays: 'stays', stay: 'stays' }[w] || w));
+  const dull = new Set(['it', 'a', 'the', 'is', 'to', 'i', 'think', 'v', 'gets', 'will', 'little', 'put']);
+  const said = plain(text).filter((w) => w && !dull.has(w));
+  if (!said.length || said.length > 9 || /\b(why|how|what)\b/i.test(text)) return -1;
+  const score = choices.map((c) => { const own = plain(c).filter((w) => w && !dull.has(w)); return own.filter((w) => said.includes(w)).length / own.length; });
+  const best = Math.max(...score);
+  return best >= 0.5 && score.filter((q) => q === best).length === 1 ? score.indexOf(best) : -1;
 }
 
 export { MODES };

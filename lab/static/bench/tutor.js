@@ -124,7 +124,8 @@ export class Tutor {
   async ask(text) {
     text = String(text || '').trim();
     if (!text) { this.input.focus(); return; }
-    this.scene?.onAsk?.();
+    if (this.scene?.onAnswer?.(text)) return;
+    this.scene?.onAsk?.(true);
     this.stop();
     this.think(`“${text}”`);
     const turn = this.turn, lab = this.scene?.key;

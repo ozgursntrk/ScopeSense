@@ -145,7 +145,7 @@ def _rules_answer(ctx):
         part, short, more = found
         return _pack(ctx, [run(ctx, {"tool": "point_at", "part": part})], short, more, SOURCE_RULES)
     if ctx.circuit is None:
-        say = "Ask about a filter, a diode or a transistor, and I'll open the right lab."
+        say = "Open a lab first. Do you want the filter, the diode or the transistor?"
     else:
         first = ctx.circuit.params[0].label
         say = f"I don't have a good answer to that. Try asking why the output looks like this, or tell me to change {first}."
@@ -157,6 +157,9 @@ def answer(ctx):
     ctx.question = ctx.question.strip()[:400]
     if not ctx.question:
         raise ValueError("Say or type a question first.")
+    chat = rules.small_talk(ctx)
+    if chat:
+        return _pack(ctx, [], chat, "", SOURCE_RULES)
     plan = rules.command(ctx)
     if plan:
         steps = [run(ctx, call) for call in plan]
