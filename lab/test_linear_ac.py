@@ -324,6 +324,38 @@ class LinearACTests(SimpleTestCase):
         )
         self.assertEqual(complex_rows["status"], "solved")
 
+    def test_ac_benchmark_independent_math_and_ngspice_smoke(self):
+        from tools import ac_validation_bench as bench
+
+        first = bench.generate_variations(count=1000, seed=7)
+        second = bench.generate_variations(count=1000, seed=7)
+        self.assertGreaterEqual(len(first), 1000)
+        self.assertEqual(
+            [(v["id"], v["netlist"], v["frequencies"]) for v in first],
+            [(v["id"], v["netlist"], v["frequencies"]) for v in second],
+        )
+        self.assertEqual(set(v["family"] for v in first), set(bench.FAMILIES))
+        report = bench.evaluate(first, seed=7, count=1000, ngspice_samples=3)
+        self.assertEqual(report["total"], 1000)
+        analytic = report["analytic_comparison"]
+        self.assertGreaterEqual(analytic["solver_points"], 1000)
+        self.assertEqual(analytic["failed_points"], [])
+        self.assertLess(analytic["magnitude_abs_error"]["max"], 1e-6)
+        self.assertLess(analytic["phase_deg_error"]["max"], 1e-4)
+        self.assertLess(analytic["current_abs_error"]["max"], 1e-6)
+        self.assertLess(analytic["kcl_max_residual"]["max"], 1e-6)
+        ng = report["ngspice_comparison"]
+        self.assertEqual(ng["representative_successful"], 3)
+        self.assertEqual(ng["failures"], [])
+        self.assertLess(ng["solver_vs_ngspice"]["magnitude_abs_error"]["max"], 1e-5)
+        self.assertLess(ng["solver_vs_ngspice"]["current_abs_error"]["max"], 1e-5)
+        self.assertLess(ng["solver_vs_ngspice"]["kcl_max_residual"]["max"], 1e-5)
+        text = bench.format_report(report)
+        self.assertIn("ngspice representative sweep comparison", text)
+        self.assertIn("Feature frequency relative errors", text)
+        self.assertIn("resonance peak", text)
+        self.assertIn("-3 dB cutoff", text)
+
     def test_phasor_conversion_helper(self):
         self.assertEqual(phasor_to_complex({"real": 1.0, "imag": -2.0}), 1 - 2j)
         self.assertEqual(phasor_to_complex([3.0, 4.0]), 3 + 4j)
