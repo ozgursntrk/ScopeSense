@@ -1251,3 +1251,29 @@ def enrich_local_handout(source=None, **kwargs):
 
 def semantic_bridge_payload(source=None, **kwargs):
     return build_semantic_payload(source, **kwargs)
+
+
+def instructor_outline(pages, limit=80):
+    """Bounded, non-executable excerpts for the teacher import preview."""
+    payload = build_semantic_payload(pages=pages)
+    rows = []
+    seen = set()
+    for key, kind in (
+        ("source_configuration_suggestions", "Generator"),
+        ("experiment_variants", "Variation"),
+        ("measurement_requirements", "Measurement"),
+        ("non_numeric_tasks", "Discussion / design"),
+    ):
+        for record in payload.get(key, []):
+            text = str(record.get("source_text") or "").strip()
+            page = record.get("source_page")
+            if not text or not isinstance(page, int) or not 1 <= page <= len(pages):
+                continue
+            identity = (page, kind, text)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            rows.append({"page": page, "kind": kind, "text": text[:380],
+                         "figure": str(record.get("figure_ref") or "")[:70]})
+    rows.sort(key=lambda row: row["page"])
+    return {"rows": rows[:limit], "total": len(rows)}

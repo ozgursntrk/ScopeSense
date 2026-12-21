@@ -2363,6 +2363,10 @@ def _trace(image_rgb, boxes, scale_x, scale_y, original_size):
             if other is None or other == node_id or other not in graph.nodes:
                 continue
             if graph.degree(other) < 2:
+                # An isolated lead with a verified contact is an open terminal,
+                # not a spur. Keep both ends so the contact stays on a wire.
+                if other in contact_endpoints:
+                    decor_protected.add(node_id)
                 continue
             own_pts = graph.oriented_points(eid, other)
             probe_own, _ = _polyline_point_at(

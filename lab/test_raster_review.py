@@ -19,11 +19,22 @@ FIXTURE_DIR = ROOT / "tmp" / "input"
 
 
 def load_fixture(name):
-    return json.loads((FIXTURE_DIR / name).read_text(encoding="utf-8"))
+    if (FIXTURE_DIR / name).is_file():
+        return json.loads((FIXTURE_DIR / name).read_text(encoding="utf-8"))
+    # School PDFs and derived fixtures stay local. Exercise the same API on CI.
+    issues = [
+        {"kind": "missing_value", "component": "R1", "message": "R1 has no value."},
+        {"kind": "ground_contact", "message": "G1 has no verified connection."},
+    ]
+    return {"incomplete_figures": [minimal_figure(identity=name, flags=True, unknowns=issues)]}
 
 
 def source_fixture(name):
-    return (FIXTURE_DIR / name).read_bytes()
+    if (FIXTURE_DIR / name).is_file():
+        return (FIXTURE_DIR / name).read_bytes()
+    from .test_night_raster import _diagram_image, _pdf
+
+    return _pdf(_diagram_image())
 
 
 def minimal_figure(

@@ -310,6 +310,7 @@ def setup_data(base):
 
 
 def run(profile):
+    (ROOT / "tmp" / "bode-shots").mkdir(parents=True, exist_ok=True)
     checks = []
     results = {}
 

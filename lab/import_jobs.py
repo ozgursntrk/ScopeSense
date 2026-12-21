@@ -24,7 +24,7 @@ DISK_TTL = 24 * 3600
 # Kept for compatibility with existing payload/tests; graph-view and cache
 # validation changes invalidate old entries through CACHE_REVISION below.
 CACHE_VERSION = "v6"
-CACHE_REVISION = "v7"
+CACHE_REVISION = "v8"
 CACHE_KEY_VERSION = f"{CACHE_VERSION}.{CACHE_REVISION}"
 DISK_CACHE = None  # None = auto (enabled in server, disabled under manage.py test)
 
@@ -280,6 +280,18 @@ def work(key, raw, provider, digest_key, quality="accurate"):
                 progress=progress,
                 reviewed_only=provider == "reviewed",
             )
+        pages = data.get("pages")
+        if isinstance(pages, list) and pages and all(isinstance(page, str) for page in pages):
+            progress("Finding lab instructions for instructor review")
+            try:
+                from .semantic_bridge import instructor_outline
+
+                data["instruction_review"] = instructor_outline(pages)
+            except Exception:
+                logging.getLogger(__name__).exception("Optional instruction review failed")
+                data.setdefault("warnings", []).append(
+                    "Instruction preview unavailable. Check the original handout."
+                )
         if _disk_cache_enabled():
             _save_disk_cache(digest_key, data)
         final = {"stage": "Review results", "result": data}
@@ -310,6 +322,13 @@ def submit(owner, raw, provider, refresh=False, quality="accurate"):
         model_id = os.getenv("OPENAI_COMPAT_MODEL", "")
     else:
         model_id = ""
+    if provider in ("local", "vision"):
+        from .raster_import import configured_model
+
+        model, _ = configured_model()
+        if model:
+            stat = model.stat()
+            model_id = sha256(f"{model.resolve()}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
     digest = (CACHE_KEY_VERSION, owner, provider, model_id, sha256(raw).digest())
     digest_key = sha256(
         f"{CACHE_KEY_VERSION}|{owner}|{provider}|{model_id}|".encode() + sha256(raw).digest()

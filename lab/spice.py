@@ -159,7 +159,7 @@ def bounded(v, lo, hi):
     return x
 
 
-def parse(net, *, allow_missing=False):
+def parse(net, *, allow_missing=False, require_ground=True):
     rows = []
     names = set()
     for line in net.splitlines():
@@ -190,7 +190,7 @@ def parse(net, *, allow_missing=False):
                 )
         names.add(name)
         rows.append((name, nodes, val))
-    if len(rows) > 45 or not rows or "0" not in {n for _, nodes, _ in rows for n in nodes}:
+    if len(rows) > 45 or not rows or (require_ground and "0" not in {n for _, nodes, _ in rows for n in nodes}):
         raise ValueError("Use 1–45 components, including ground node 0.")
     return rows
 

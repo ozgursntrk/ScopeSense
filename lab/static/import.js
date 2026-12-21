@@ -1580,6 +1580,13 @@ function showSavedRasterDraft(detail){
  showImport();
  if(typeof attachSavedRasterDraft==='function')attachSavedRasterDraft(detail);
 }
+function instructionReviewHtml(review){
+ if(!Array.isArray(review?.rows)||!review.rows.length)return '';
+ const rows=review.rows.map(row=>`<tr><td>${pageButton(row.page)}</td><td>${esc(row.figure||'—')}</td><td>${esc(row.kind)}</td><td>${esc(row.text)}</td></tr>`).join('');
+ return `<details class="card gap"><summary>Handout instructions · ${review.rows.length} of ${esc(review.total)}</summary>
+ <p>Check each excerpt against the original page. These suggestions do not change the circuit or grading.</p>
+ <div class="table"><table><tr><th>Page</th><th>Figure</th><th>Task</th><th>Source excerpt</th></tr>${rows}</table></div></details>`;
+}
 function showImport(options={}){
  if(!imported)return;
  if(!Array.isArray(imported.circuits))imported.circuits=[];
@@ -1606,6 +1613,7 @@ function showImport(options={}){
  <h1>${savedDraft?'Saved raster review':'Review handout'} · ${esc(imported.name||'Handout')}</h1><p id="batchCount">${summary}</p>
  ${savedDraft?'<p>Reopened from the server. Original and edited graphs are kept separate; review the differences, validation state and revision history. Reattach the same PDF locally to inspect the original page preview.</p>':(hasCircuits?'<p>Default: one handout creates one multi-section lab draft. You can reorder, rename, split, merge, and approve each section separately inside the saved lab.</p>':'<p>No automatic draft was emitted for this handout. The incomplete figure sections below are staff-only review items: they are not simulated and are not ready for auto-grading. Use the interactive overlay to inspect detections and the local correction panel to prepare a draft.</p>')}
  ${hasCircuits?`<div class="card gap">${reviewField('Lab title','importLabTitle',imported.labTitle??(imported.name||'').replace(/\.pdf$/i,''),'import-title','text','oninput="setImportLabTitle(this.value)"')}</div>`:''}
+ ${instructionReviewHtml(imported.instruction_review)}
  ${plan?section('Lab steps',`<div class="table"><table><tr><th>Page</th><th>Task</th><th>Review</th></tr>${plan}</table></div>`):''}
  ${warnings.length?'<div class="note warn">'+list(warnings)+'</div>':''}
  ${rasterHtml?`<div id="rasterReviewHost" class="raster-review-host">${rasterHtml}</div>`:''}

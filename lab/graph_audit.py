@@ -811,7 +811,11 @@ def audit_graph(graph, netlist):
     else:
         netlist_text = "" if raw_netlist is None else str(raw_netlist)
     try:
-        rows = parse(netlist_text, allow_missing=True)
+        # Compare unfinished raster drawings without inventing a reference.
+        # Simulation and approval still use the strict parser.
+        source = graph.get("source")
+        raster = isinstance(source, dict) and "raster" in source
+        rows = parse(netlist_text, allow_missing=True, require_ground=not raster)
     except (TypeError, ValueError) as ex:
         issue = _issue(
             "graph_mismatch",
