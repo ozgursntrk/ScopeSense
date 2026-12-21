@@ -1441,6 +1441,31 @@ def sweep_ac_linear(
     )
 
 
+# Bode integration bridge (separate from the existing AC API contract).
+def ac_sweep_to_bode(sweep, **kwargs):
+    """Convert an AC sweep to a conservative Bode-engine payload/rows.
+
+    See :func:`lab.solver_bridge.ac_sweep_to_bode`; the existing sweep API is
+    unchanged.  Incomplete sweeps are reported explicitly and never silently
+    interpolated.
+    """
+    from .solver_bridge import ac_sweep_to_bode as _convert
+
+    return _convert(sweep, **kwargs)
+
+
+def bode_from_ac_sweep(sweep, **kwargs):
+    from .solver_bridge import bode_from_ac_sweep as _convert
+
+    return _convert(sweep, **kwargs)
+
+
+def bode_simulation_from_ac_sweep(sweep, **kwargs):
+    from .solver_bridge import bode_simulation_from_ac_sweep as _convert
+
+    return _convert(sweep, **kwargs)
+
+
 # Public aliases.
 solve_ac = solve_ac_linear
 ac_solve = solve_ac_linear
