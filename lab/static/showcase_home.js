@@ -53,6 +53,20 @@
     }
   }
 
+  function syncHiddenMotionClass() {
+    try {
+      if (!document.body) return;
+      document.body.classList.toggle('s1-motion-off', Boolean(document.hidden));
+    } catch (_) {
+      /* visibility gating is best-effort */
+    }
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', syncHiddenMotionClass);
+    syncHiddenMotionClass();
+  }
+
   /* ---------- transition orchestration (home <-> workspace, home <-> library) ---------- */
 
   function finishTransitionNow() {
@@ -401,9 +415,17 @@
     let tMin = pts[0][0];
     let tMax = pts[pts.length - 1][0];
     if (!(tMax > tMin)) return emptyScopeHtml('Preview unavailable');
+    const freqValue = Number(item.frequency);
+    const hasDriveFrequency = Number.isFinite(freqValue) && freqValue > 0;
+    // The seeded RC invitation drives C1 with a 2 Vpp (1 V peak) zero-offset
+    // sine at item.frequency. Draw that calibrated source alongside the real
+    // simulated OUT samples (item.mini) on the same time grid.
+    const drivePts = hasDriveFrequency
+      ? pts.map((p) => [p[0], Math.sin(2 * Math.PI * freqValue * p[0])])
+      : [];
     let vMin = Infinity;
     let vMax = -Infinity;
-    for (const p of pts) {
+    for (const p of pts.concat(drivePts)) {
       if (p[1] < vMin) vMin = p[1];
       if (p[1] > vMax) vMax = p[1];
     }
@@ -416,9 +438,10 @@
     if (vMin <= 0 && vMax >= 0) {
       const maxAbs = Math.max(Math.abs(vMin), Math.abs(vMax));
       const step = niceStep(maxAbs / 2);
-      const lim = Math.ceil(maxAbs / step) * step;
-      vLo = -lim;
-      vHi = lim;
+      const lim = Math.ceil(maxAbs / step - 1e-9) * step;
+      const safeLim = lim > 0 ? lim : niceStep(maxAbs || 1);
+      vLo = -safeLim;
+      vHi = safeLim;
     } else {
       const step = niceStep((vMax - vMin) / 2);
       vLo = Math.floor(vMin / step) * step;
@@ -465,6 +488,12 @@
       const y = yFor(pts[i][1]);
       d += `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`;
     }
+    let dDrive = '';
+    for (let i = 0; i < drivePts.length; i++) {
+      const x = xFor(drivePts[i][0]);
+      const y = yFor(drivePts[i][1]);
+      dDrive += `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`;
+    }
     const stepLabel = tickStep;
     const xLabels = xTicks
       .map((v, i) => `<span>${i === xTicks.length - 1 ? esc(`${axisNumber(v, stepLabel)} ms`) : esc(axisNumber(v, stepLabel))}</span>`)
@@ -472,11 +501,13 @@
     const yMid = (vHi + vLo) / 2;
     const yLabels = `<span>${esc(`${axisNumber(vHi, 1)} V`)}</span><span>${esc(axisNumber(yMid, 1))}</span><span>${esc(`${axisNumber(vLo, 1)} V`)}</span>`;
     const freq = frequencyLabel(item.frequency);
-    const label = `Simulated output waveform across the capacitor${freq ? ` at ${freq}` : ''}: ${pts.length} samples from ${axisNumber(startMs, stepMs)} to ${axisNumber(endMs, stepMs)} milliseconds.`;
+    const drivePath = dDrive ? `<path class="s1-preview-trace-in" d="${dDrive}" />` : '';
+    const label = `Simulated ${dDrive ? 'input and ' : ''}output waveforms${dDrive ? ' of the RC low-pass' : ' across the capacitor'}${freq ? ` at ${freq}` : ''}: ${pts.length} samples from ${axisNumber(startMs, stepMs)} to ${axisNumber(endMs, stepMs)} milliseconds.`;
+    const driveLegend = dDrive ? `<span class="s1-preview-legend-item s1-preview-legend-in"><span class="s1-legend-line s1-legend-line--in" aria-hidden="true"></span>IN</span>` : '';
     return `<div class="s1-preview">
       <div class="s1-preview-bar">
         <span class="s1-preview-title">Simulated output${freq ? `<span class="s1-preview-meta"> · ${esc(freq)} · ${pts.length} samples</span>` : `<span class="s1-preview-meta"> · ${pts.length} samples</span>`}</span>
-        <span class="s1-preview-legend"><span class="s1-legend-line" aria-hidden="true"></span>OUT</span>
+        <span class="s1-preview-legend">${driveLegend}<span class="s1-preview-legend-item s1-preview-legend-out"><span class="s1-legend-line" aria-hidden="true"></span>OUT</span></span>
       </div>
       <div class="s1-preview-body">
         <div class="s1-preview-y" aria-hidden="true">${yLabels}</div>
@@ -484,7 +515,7 @@
           <svg class="s1-preview-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}" focusable="false">
             <g class="s1-preview-grid">${grid.join('')}</g>
             ${zeroLine}
-            <g class="s1-preview-trace${reveal ? ' s1-preview-trace--reveal' : ''}"><path d="${d}" /></g>
+            <g class="s1-preview-trace${reveal ? ' s1-preview-trace--reveal' : ''}"><path class="s1-preview-trace-out" d="${d}" />${drivePath}</g>
           </svg>
         </div>
       </div>
@@ -1016,7 +1047,7 @@
     state.homeContext = { scrollY: window.scrollY, focusKey: key };
     state.pending = { key, id, token, button: trigger || null, labelEl: null, oldLabel: null };
     if (trigger) {
-      trigger.classList.add('s1-home-busy');
+      if (motionAllowed() && !document.hidden) trigger.classList.add('s1-home-busy');
       trigger.setAttribute('aria-busy', 'true');
       const labelEl = trigger.querySelector('[data-s1-cta-label]');
       if (labelEl) {

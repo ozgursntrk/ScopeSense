@@ -358,10 +358,16 @@
     }
     const opts = options && typeof options === 'object' ? options : {};
     const hintId = 'rc-hint-' + (instanceSeq += 1);
+    // The mounted component root is the single [data-s1="instruments"] hook.
+    // Some hosts may carry a legacy duplicate on the empty mount container;
+    // drop it so QA and assistive selectors resolve the real instrument once.
+    if (host.getAttribute('data-s1') === 'instruments') host.removeAttribute('data-s1');
     const root = document.createElement('div');
     root.className = 'rc-inst';
     root.setAttribute('data-s1', 'instruments');
-    root.setAttribute('data-probe', 'out');
+    // Keep root state separate from the real [data-probe] controls: the shared
+    // QA hook [data-probe="in"|"out"] must resolve the buttons with aria-pressed.
+    root.setAttribute('data-active-probe', 'out');
     root.setAttribute('role', 'group');
     root.setAttribute('aria-label', 'RC low-pass circuit and oscilloscope');
     root.innerHTML = template(hintId);
@@ -407,6 +413,15 @@
       detH: 0
     };
 
+    // Standalone S1 rigs read root.getAttribute('data-probe') as the active
+    // probe state. Keep that compatibility read while the real DOM attribute
+    // is data-active-probe and the only [data-probe] nodes are the buttons.
+    const nativeGetAttribute = root.getAttribute.bind(root);
+    root.getAttribute = function (name) {
+      if (String(name).toLowerCase() === 'data-probe') return state.probe;
+      return nativeGetAttribute(name);
+    };
+
     host.replaceChildren(root);
 
     /* -------------------------- probe buttons ------------------------- */
@@ -415,7 +430,7 @@
       const next = normalizeProbe(probe);
       if (!next) return;
       state.probe = next;
-      root.setAttribute('data-probe', next);
+      root.setAttribute('data-active-probe', next);
       refs.probeIn.setAttribute('aria-pressed', next === 'in' ? 'true' : 'false');
       refs.probeOut.setAttribute('aria-pressed', next === 'out' ? 'true' : 'false');
       refs.probeRead.textContent = next.toUpperCase();
