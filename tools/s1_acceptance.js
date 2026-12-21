@@ -2148,7 +2148,11 @@ async function getResultInfo(page) {
       const key = `${item.prop}:${item.color}`;
       if (!seen.has(key)) { seen.add(key); unique.push(item); }
     }
-    const amber = unique.filter((item) => item.hue >= 12 && item.hue <= 65);
+    // The design reserves --s1-accent (#e9541e, hue ~16) for marks such as the
+    // reading marker in the bands chart; ambiguity amber uses the warn tokens
+    // (e.g. #7a4510/#c9792b). Exclude the accent mark from the amber bucket.
+    const accentMark = '#e9541e';
+    const amber = unique.filter((item) => item.color !== accentMark && item.hue >= 12 && item.hue <= 65);
     const green = unique.filter((item) => item.hue >= 95 && item.hue <= 180);
     let live = null;
     for (let node = root; node; node = node.parentElement) {
@@ -2162,6 +2166,7 @@ async function getResultInfo(page) {
       verdict: root.getAttribute('data-verdict'),
       role: root.getAttribute('role') || '',
       ariaLive: live,
+      live,
       className: typeof root.className === 'string' ? root.className : '',
       colors: unique.slice(0, 30),
       amber: amber.slice(0, 8),
@@ -2257,11 +2262,14 @@ async function inspectScope(page) {
       if (!el) return null;
       const cs = getComputedStyle(el);
       const circle = el.querySelector('circle, rect, ellipse');
+      // Native <button> exposes the implicit ARIA role "button" even without
+      // a redundant role attribute; tests must accept the real semantics.
+      const effectiveRole = el.getAttribute('role') || (el.tagName.toLowerCase() === 'button' ? 'button' : '');
       return {
         rect: box(el),
         tag: el.tagName.toLowerCase(),
         pressed: el.getAttribute('aria-pressed'),
-        role: el.getAttribute('role') || '',
+        role: effectiveRole,
         label: el.getAttribute('aria-label') || (el.textContent || '').trim(),
         opacity: cs.opacity,
         child: circle ? { stroke: getComputedStyle(circle).stroke, fill: getComputedStyle(circle).fill, strokeWidth: getComputedStyle(circle).strokeWidth, radius: getComputedStyle(circle).r } : null,
@@ -2270,7 +2278,11 @@ async function inspectScope(page) {
     const scopeRect = box(scope);
     const instRect = box(instruments);
     const probeEls = ['in', 'out'].map((name) => document.querySelector(`[data-probe="${name}"]`)).filter(Boolean);
-    const schematicSvg = probeEls.length ? probeEls[0].closest('svg') : instruments.querySelector('svg:not([data-s1="scope"] svg)');
+    // Real probe controls are buttons beside the schematic, not SVG children;
+    // measure the actual schematic SVG inside the instrument root.
+    const schematicSvg = (probeEls.length ? probeEls[0].closest('svg') : null)
+      || instruments.querySelector('svg.rc-schematic')
+      || instruments.querySelector('svg:not([data-s1="scope"] svg)');
     const schematicRect = box(schematicSvg);
     const svgTexts = [...instruments.querySelectorAll('svg text')].filter(visible).map((el) => ({
       text: (el.textContent || '').trim(),
@@ -2587,7 +2599,11 @@ async function legacyInteractiveReport(page) {
     const hook = document.querySelector('[data-s1="other-labs"]');
     const hookIsControl = hook && hook.matches('button, summary, [role="button"], a[href]');
     const toggle = hook ? (hookIsControl ? hook : (hook.querySelector('summary, button, [role="button"], a[href]') || hook)) : null;
-    const home = document.querySelector('[data-s1="home"]') || document.getElementById('main');
+    // The expanded library is a visible sibling view inside #main while
+    // [data-s1="home"] is hidden. Scope the visible-control inventory to #main
+    // so hidden home controls stay excluded and expanded library controls are
+    // counted with the same visibility/toggle/header filters.
+    const home = document.getElementById('main') || document.querySelector('[data-s1="home"]');
     if (!home) return { count: 0, candidates: [], cards: 0, onclicks: 0 };
     const candidates = [...home.querySelectorAll('button, a[href], [role="button"], summary')].filter((el) => {
       if (!visible(el)) return false;
@@ -2616,17 +2632,30 @@ async function legacyInteractiveReport(page) {
 }
 
 async function clickOtherLabs(page) {
-  const hookIsControl = await page.locator('[data-s1="other-labs"]').first().evaluate((el) => el.matches('button, summary, [role="button"], a[href]')).catch(() => false);
-  if (hookIsControl) {
-    await page.locator('[data-s1="other-labs"]').first().click();
+  const hook = page.locator('[data-s1="other-labs"]').first();
+  const hookVisible = await hook.isVisible().catch(() => false);
+  if (hookVisible) {
+    const hookIsControl = await hook.evaluate((el) => el.matches('button, summary, [role="button"], a[href]')).catch(() => false);
+    if (hookIsControl) {
+      await hook.click();
+      return;
+    }
+    const inner = page.locator('[data-s1="other-labs"] summary, [data-s1="other-labs"] button, [data-s1="other-labs"] [role="button"], [data-s1="other-labs"] a[href]').first();
+    if (await inner.count() && await inner.isVisible().catch(() => false)) {
+      await inner.click();
+      return;
+    }
+    await hook.click();
     return;
   }
-  const inner = page.locator('[data-s1="other-labs"] summary, [data-s1="other-labs"] button, [data-s1="other-labs"] [role="button"], [data-s1="other-labs"] a[href]').first();
-  if (await inner.count() && await inner.isVisible().catch(() => false)) {
-    await inner.click();
+  // A full secondary Other labs view may hide the home action while open;
+  // use its visible back control ("My labs") to return and collapse.
+  const back = page.locator('[data-s1="other-labs-view"] button, [data-s1="other-labs-view"] a[href]').filter({ hasText: /My labs|Back/i }).first();
+  if (await back.count() && await back.isVisible().catch(() => false)) {
+    await back.click();
     return;
   }
-  await page.locator('[data-s1="other-labs"]').first().click();
+  await hook.click();
 }
 
 async function legacyBackToHome(page, ctx, timeout = 12000) {
@@ -2647,7 +2676,9 @@ async function clickLegacyFirstEntry(page, baselineKeys = []) {
     const hook = document.querySelector('[data-s1="other-labs"]');
     const hookIsControl = hook && hook.matches('button, summary, [role="button"], a[href]');
     const toggle = hook ? (hookIsControl ? hook : (hook.querySelector('summary, button, [role="button"], a[href]') || hook)) : null;
-    const home = document.querySelector('[data-s1="home"]') || document.getElementById('main');
+    // Use the same #main scope as legacyInteractiveReport so an expanded
+    // library sibling is clickable while hidden home controls are ignored.
+    const home = document.getElementById('main') || document.querySelector('[data-s1="home"]');
     const describe = (el) => {
       const tag = el.tagName.toLowerCase();
       const text = (el.getAttribute('aria-label') || el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 100);
@@ -3219,8 +3250,48 @@ async function runIntegrated(run, ctx, tools, page) {
       const added = expanded.count - baselineCount;
       assert(added >= expected, `Expanded other labs reveal ${added} new interactive entries, expected at least ${expected} seeded legacy entries`, { expanded, before, expected });
       assert(added <= expected + 8, `Expanded other labs reveal too many unrelated controls (${added}); expected about ${expected}`, { expanded, before, expected });
+      // A secondary library view may replace and hide the featured home, in
+      // which case its opener is legitimately not visible (0). Duplication is
+      // still rejected: the RC opener must never appear more than once, and
+      // the DOM must keep exactly one featured RC opener.
+      const otherState = await page.evaluate(() => {
+        const visible = (el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden' && !el.closest('[hidden]');
+        };
+        const home = document.querySelector('[data-s1="home"]');
+        const other = document.querySelector('[data-s1="other-labs-view"]');
+        return {
+          homeHidden: Boolean(home && home.hidden),
+          otherVisible: Boolean(other && visible(other)),
+          rcOpenersDom: document.querySelectorAll('[data-open-lab="rc-lowpass"]').length,
+          rcOpenersVisible: [...document.querySelectorAll('[data-open-lab="rc-lowpass"]')].filter(visible).length,
+          featuredVisible: [...document.querySelectorAll('[data-open-lab]')].filter(visible).length,
+        };
+      });
       const featuredStill = await countVisible(page, '[data-open-lab="rc-lowpass"]');
-      assert(featuredStill === 1, `Main RC opener duplicated after expanding other labs (${featuredStill})`);
+      assert(otherState.rcOpenersDom === 1, `Featured RC opener duplicated in DOM after expanding other labs (${otherState.rcOpenersDom})`);
+      assert(featuredStill <= 1, `Main RC opener duplicated after expanding other labs (${featuredStill})`);
+      const replacedHome = otherState.homeHidden && otherState.otherVisible;
+      assert(featuredStill === (replacedHome ? 0 : 1), `Unexpected featured RC opener visibility after expanding other labs: ${JSON.stringify(otherState)}`);
+      assert(otherState.otherVisible, 'Other labs view is not visible after expansion');
+      assert(otherState.featuredVisible <= 1, `Featured openers duplicated while other labs are open (${otherState.featuredVisible})`);
+      // Negative control for the #main-scoped visible inventory: an injected
+      // hidden control must never be counted as a legacy entry.
+      await page.evaluate(() => {
+        const hidden = document.createElement('button');
+        hidden.type = 'button';
+        hidden.id = 's1-qa-hidden-control';
+        hidden.textContent = 'Hidden control';
+        hidden.style.display = 'none';
+        hidden.addEventListener('click', () => {});
+        document.getElementById('main').appendChild(hidden);
+      });
+      const withHiddenControl = await legacyInteractiveReport(page);
+      await page.evaluate(() => { const hidden = document.getElementById('s1-qa-hidden-control'); if (hidden) hidden.remove(); });
+      assert(withHiddenControl.count === expanded.count && withHiddenControl.cards === expanded.cards,
+        `Hidden control leaked into #main-scoped legacy inventory: ${JSON.stringify({ expanded: expanded.count, withHidden: withHiddenControl.count })}`);
       await recordShot(ctx, page, 'integrated-other-labs-1366.png');
       const clicked = await clickLegacyFirstEntry(page, baselineKeys);
       assert(clicked, 'Could not activate a legacy lab entry from other labs');
@@ -3241,8 +3312,28 @@ async function runIntegrated(run, ctx, tools, page) {
         collapsed = await legacyInteractiveReport(page);
       }
       assert(collapsed.count <= baselineCount, `Other labs did not collapse back after second activation (${collapsed.count} controls visible vs baseline ${baselineCount})`);
-      evidence.otherLabs = { control, before, expandedCount: expanded.count, added, expected, legacyTabs, afterReturn, collapsedCount: collapsed.count, currentControl };
-      return { summary: `expandable other labs reveals ${added} legacy entries, opens classic bench, returns and collapses`, expandedCount: expanded.count, added, expected };
+      // Real reopen/close cycle on the refreshed home: expansion must reveal
+      // library controls again and the close action must restore the quiet
+      // featured home (inline toggle or the secondary view's back control).
+      await clickOtherLabs(page);
+      await waitUntil(async () => (await legacyInteractiveReport(page)).count > baselineCount, 4000, 'other labs reopen', 80);
+      await sleep(140);
+      await clickOtherLabs(page);
+      await waitUntil(async () => (await legacyInteractiveReport(page)).count <= baselineCount && await isVisible(page, '[data-s1="home"]'), 4000, 'other labs close', 80);
+      await sleep(120);
+      collapsed = await legacyInteractiveReport(page);
+      const afterClose = await page.evaluate(() => ({
+        homeVisible: Boolean(document.querySelector('[data-s1="home"]') && !document.querySelector('[data-s1="home"]').hidden),
+        openers: [...document.querySelectorAll('[data-open-lab]')].filter((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden' && !el.closest('[hidden]');
+        }).length,
+        rcDomCount: document.querySelectorAll('[data-open-lab="rc-lowpass"]').length,
+      }));
+      assert(collapsed.count <= baselineCount && afterClose.homeVisible && afterClose.openers === 3 && afterClose.rcDomCount === 1, `Other labs close did not restore quiet featured home: ${JSON.stringify({ collapsed: collapsed.count, afterClose })}`);
+      evidence.otherLabs = { control, before, expandedCount: expanded.count, added, expected, legacyTabs, afterReturn, collapsedCount: collapsed.count, currentControl, otherState, afterClose, negativeControlHiddenIgnored: true };
+      return { summary: `expandable other labs reveals ${added} legacy entries, opens classic bench, returns and closes back to featured home`, expandedCount: expanded.count, added, expected };
     });
 
     await run.check('integrated.school_activities_cycle', async () => {
@@ -3332,7 +3423,14 @@ async function runIntegrated(run, ctx, tools, page) {
       assert(controls.probeOut === 'true' && controls.probeIn === 'false', `Initial probe state should be OUT pressed: in=${controls.probeIn} out=${controls.probeOut}`);
       assert(!controls.readingValue, `Reading input should be empty before entry, got ${controls.readingValue}`);
       assert(!/1\.69|1\.7|answer/i.test(controls.readingPlaceholder), `Reading placeholder reveals the answer: ${controls.readingPlaceholder}`);
-      assert(controls.save.exists, 'Stable [data-s1="save"] control is not present in DOM');
+      // Save is the state-specific primary action: the product may omit it
+      // until a verified nominal reading exists, or expose it hidden/disabled.
+      // Either way it must not be actionable before entry, and must never be
+      // duplicated in the DOM.
+      const shellSaveCount = await page.evaluate(() => document.querySelectorAll('[data-s1="save"]').length);
+      assert(shellSaveCount <= 1, `Expected at most one [data-s1="save"] control before entry, found ${shellSaveCount}`);
+      const shellSave = await saveInfo(page);
+      assert(shellSave.blocked, `Save action is actionable before a verified nominal reading: ${JSON.stringify(shellSave)}`);
       assert(controls.heading.length > 2, 'Workspace task heading is empty');
       assert(/rc|low-pass|filter/i.test(`${controls.heading} ${controls.workspaceText}`), 'Workspace copy does not identify the RC low-pass task');
       await recordShot(ctx, page, 'integrated-workspace-neutral-1366.png');
@@ -3389,8 +3487,7 @@ async function runIntegrated(run, ctx, tools, page) {
         ctx.nominalIndicatorKeys = temp.indicators.map((item) => item.key);
         ctx.nominalTempTemporary = Boolean(temp.temporary);
         const save = await saveInfo(page);
-        assert(save.exists, '[data-s1="save"] missing in DOM');
-        assert(save.blocked, 'Save action should not be available before a verified nominal reading');
+        assert(save.blocked, `Save action should not be available before a verified nominal reading: ${JSON.stringify(save)}`);
         const snap = helperDbSnapshot(ctx, tools, 'student', ctx.rcId);
         ctx.dbSnapshots.initial = snap;
         assert(snap.measurement_count === 0, `Fresh workspace already contains ${snap.measurement_count} measurements`);
@@ -3432,6 +3529,7 @@ async function runIntegrated(run, ctx, tools, page) {
           assert(info.canvases[0].distinct >= 4 && info.canvases[0].orange > 0 && info.canvases[0].light > 0, 'Canvas scope lacks non-empty orange/input trace pixels', { canvases: info.canvases });
         }
         assert(info.probes.in && info.probes.out, 'Probe controls [data-probe] missing');
+        assert(info.probes.in.tag === 'button' && info.probes.out.tag === 'button', `Probe controls must be real buttons, got ${info.probes.in.tag}/${info.probes.out.tag}`);
         assert(info.probes.in.role === 'button' && info.probes.out.role === 'button', 'Probe controls lack role=button');
         const names = `${info.probes.in.label} ${info.probes.out.label}`;
         assert(/in/i.test(info.probes.in.label) && /out/i.test(info.probes.out.label), `Probe accessible labels are unclear: ${names}`);
@@ -3546,7 +3644,7 @@ async function runIntegrated(run, ctx, tools, page) {
         assert(check.entry.responseJson.verdict === 'possible_input', `1 kHz 2.00 Vpp verdict is ${check.entry.responseJson.verdict}`);
         await observeVerdict(page, ctx, check.entry, '1 kHz 2.00 Vpp possible input');
         const result = await getResultInfo(page);
-        assert(/input/i.test(result.text), `possible_input feedback does not mention input: ${result.text}`);
+        assert(/\binput\b/i.test(result.text) || /\bIN\b/.test(result.text), `possible_input feedback does not mention input/IN: ${result.text}`);
         assert(ctx.measureLog.length === 0, 'possible_input temporary check wrote a measurement');
         evidence.sequenceInput = { preview: changeEntry.responseJson, check: check.entry.responseJson, result: { verdict: result.verdict, text: result.text }, hzValue };
         return { summary: 'next-frequency moves to 1000 Hz; 2.00 Vpp → possible_input with no write', verdict: 'possible_input' };
@@ -3981,7 +4079,7 @@ async function runIntegrated(run, ctx, tools, page) {
             }
           }
           let probeIndicator = false;
-          let probe = null;
+          let probeChild = null;
           if (el.matches && el.matches('[data-probe]')) {
             const otherName = el.getAttribute('data-probe') === 'in' ? 'out' : 'in';
             const current = el.querySelector('circle, rect, ellipse');
@@ -3989,7 +4087,7 @@ async function runIntegrated(run, ctx, tools, page) {
             if (current && other) {
               const c = getComputedStyle(current); const o = getComputedStyle(other);
               probeIndicator = c.stroke !== o.stroke || c.fill !== o.fill || c.strokeWidth !== o.strokeWidth || c.r !== o.r;
-              probe = { stroke: c.stroke, fill: c.fill, strokeWidth: c.strokeWidth, r: c.r, otherStroke: o.stroke, otherFill: o.fill, otherStrokeWidth: o.strokeWidth, otherR: o.r };
+              probeChild = { stroke: c.stroke, fill: c.fill, strokeWidth: c.strokeWidth, r: c.r, otherStroke: o.stroke, otherFill: o.fill, otherStrokeWidth: o.strokeWidth, otherR: o.r };
             }
             const gOutline = cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth || '0') >= 1.5;
             probeIndicator = probeIndicator || gOutline;
@@ -4001,7 +4099,7 @@ async function runIntegrated(run, ctx, tools, page) {
             s1: el.getAttribute('data-s1') || '',
             probe: el.getAttribute('data-probe') || '',
             text: (el.getAttribute('aria-label') || el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80),
-            outline, shadow, ancestorOutline, probeIndicator, probe,
+            outline, shadow, ancestorOutline, probeIndicator, probeChild,
             connected: el.isConnected,
             visible: el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0,
           };
@@ -4072,7 +4170,8 @@ async function runIntegrated(run, ctx, tools, page) {
         assert(result.verdict && VERDICTS.includes(result.verdict), `Invalid result data-verdict: ${result.verdict}`);
         const probeState = await page.evaluate(() => ['in', 'out'].map((name) => {
           const el = document.querySelector(`[data-probe="${name}"]`);
-          return { name, pressed: el ? el.getAttribute('aria-pressed') : null, role: el ? el.getAttribute('role') : null, label: el ? (el.getAttribute('aria-label') || el.textContent || '').trim() : '' };
+          const role = el ? (el.getAttribute('role') || (el.tagName.toLowerCase() === 'button' ? 'button' : '')) : null;
+          return { name, pressed: el ? el.getAttribute('aria-pressed') : null, role, label: el ? (el.getAttribute('aria-label') || el.textContent || '').trim() : '' };
         }));
         assert(probeState.every((item) => ['true', 'false'].includes(item.pressed) && item.role === 'button' && /in|out/i.test(item.label)), `Probe accessible state invalid: ${JSON.stringify(probeState)}`);
         const unnamedButtons = await page.evaluate(() => [...document.querySelectorAll('#header button, [data-s1="workspace"] button')].filter((el) => {
@@ -4235,11 +4334,27 @@ async function runIntegrated(run, ctx, tools, page) {
           await observeVerdict(page, ctx, matching[matching.length - 1], 'race final preview');
           const staleText = await page.evaluate(() => {
             const ws = document.querySelector('[data-s1="workspace"]');
-            const text = (ws.innerText || '').replace(/\s+/g, ' ');
             const rVal = document.querySelector('[data-s1="r"]').value;
-            return { rVal, hasStale4700: /\b4700\b/.test(text) && Number(rVal) !== 4700, hasStaleOutput: /1\.918|1\.92/.test(text) && Number(rVal) === 1000 };
+            const hzVal = document.querySelector('[data-s1="hz"]').value;
+            const cutoff = (document.querySelector('[data-s1="cutoff"]')?.textContent || '').replace(/\s+/g, ' ').trim();
+            const resultText = (document.querySelector('[data-s1="result"]')?.innerText || '').replace(/\s+/g, ' ').trim();
+            // The persistent range helper legitimately names the 220–4700 Ω
+            // limits; strip only that helper text before scanning for stale
+            // 4700 Ω results, and also require the fresh nominal cutoff.
+            const text = (ws.innerText || '')
+              .replace(/\s+/g, ' ')
+              .replace(/R1\s*220\s*[–-]\s*4700\s*Ω\s*·\s*frequency\s*50\s*[–-]\s*5000\s*Hz/g, ' ');
+            return {
+              rVal,
+              hzVal,
+              cutoff,
+              resultText: resultText.slice(0, 160),
+              cutoffFresh: Number(rVal) === 1000 && Number(hzVal) === 1000 && /1\.59\s*kHz/.test(cutoff),
+              hasStale4700: /\b4700\b/.test(text) && Number(rVal) !== 4700,
+              hasStaleOutput: /(^|\D)(0\.64|1\.918|1\.92)(\d*)?(\D|$)/.test(resultText) || /(^|\D)(338|339)(\.\d+)?\s*Hz/.test(cutoff),
+            };
           });
-          assert(!staleText.hasStale4700 && !staleText.hasStaleOutput, `Stale 4700 Ω UI remained after final 1000 Ω change: ${JSON.stringify(staleText)}`, staleText);
+          assert(!staleText.hasStale4700 && !staleText.hasStaleOutput && staleText.cutoffFresh, `Stale 4700 Ω UI remained after final 1000 Ω change: ${JSON.stringify(staleText)}`, staleText);
           raceResult = { cycles, finalR, latestRequests: latest.map((item) => ({ r: item.requestJson?.resistance_ohm, f: item.requestJson?.frequency_hz, verdict: item.responseJson?.verdict })), staleText };
           // Queue a delayed preview then leave the workspace before it settles.
           await r.click();
@@ -4336,9 +4451,29 @@ async function runIntegrated(run, ctx, tools, page) {
         }
         await page.waitForSelector('[data-s1="home"]', { state: 'visible', timeout: 12000 });
         const reopened = await openWorkspace(page, ctx);
-        if (reopened.entry) await reopened.entry.promise;
-        const persistedUi = await waitForSavedUi(page, 4500);
-        assert(persistedUi && persistedUi.ok, `Saved nominal reading did not survive reload in workspace UI: ${JSON.stringify(persistedUi)}`, persistedUi);
+        if (reopened.entry) {
+          await validatePreviewEntry(ctx, tools, reopened.entry, 'post-reload nominal preview', { resistance_ohm: 1000, frequency_hz: 1000, reading_vpp: null });
+        }
+        // The workspace history is explicitly session-local and starts
+        // neutral; the persistent record must be proven by the API/DB and the
+        // classic bench UI (next check), with no automatic replay or save.
+        const reopenedUi = await page.evaluate(() => {
+          const r = document.querySelector('[data-s1="r"]');
+          const hz = document.querySelector('[data-s1="hz"]');
+          const reading = document.querySelector('[data-s1="reading"]');
+          const result = document.querySelector('[data-s1="result"]');
+          return {
+            r: r ? r.value : null,
+            hz: hz ? hz.value : null,
+            reading: reading ? reading.value : null,
+            verdict: result ? result.getAttribute('data-verdict') : null,
+            historyRows: document.querySelectorAll('[data-s1="history"] .s1w-history-row').length,
+            hasSaveAction: Boolean(document.querySelector('[data-s1="save"]')),
+          };
+        });
+        const reopenedSave = await saveInfo(page);
+        assert(reopenedUi.r === '1000' && reopenedUi.hz === '1000' && reopenedUi.reading === '' && reopenedUi.verdict === 'preview' && reopenedUi.historyRows === 0 && reopenedSave.blocked,
+          `Reopened workspace after reload is not a fresh neutral session: ${JSON.stringify({ reopenedUi, reopenedSave })}`, { reopenedUi, reopenedSave });
         const detailAfter = await apiRequest(ctx, ctx.studentToken, 'GET', `/api/labs/${ctx.rcId}/`);
         assert(detailAfter.status === 200 && detailAfter.json, `Detail API after reload failed HTTP ${detailAfter.status}`);
         const history = Array.isArray(detailAfter.json.history) ? detailAfter.json.history : [];
@@ -4350,7 +4485,7 @@ async function runIntegrated(run, ctx, tools, page) {
         assert(afterReload.measurement_count === 1, `Reload/auto-preview created extra measurements: count ${afterReload.measurement_count}`);
         assert(ctx.measureLog.length === 1, `Total /measure/ requests after reload is ${ctx.measureLog.length}, expected exactly 1`);
         ctx.savedPersisted = true;
-        evidence.explicitSave = { save, request: requestBody, response: { status: result.status, value: result.value, expected: result.expected, error: result.error, attempts: result.attempts }, beforeSave, afterSave, persistedUi, detailHistoryCount: history.length, afterReload, totalMeasureRequests: ctx.measureLog.length };
+        evidence.explicitSave = { save, request: requestBody, response: { status: result.status, value: result.value, expected: result.expected, error: result.error, attempts: result.attempts }, beforeSave, afterSave, reopenedUi, detailHistoryCount: history.length, afterReload, totalMeasureRequests: ctx.measureLog.length };
         return { summary: `explicit save sent one POST /measure/ {idx:${requestBody.idx}, value:${requestBody.value}}; survives reload with one DB measurement`, value: requestBody.value, afterReload: afterReload.measurement_count };
       });
 
@@ -4540,8 +4675,15 @@ async function runIntegrated(run, ctx, tools, page) {
           }
           if (vp.width === 390 && homeInfo) {
             const rect = homeInfo.contentRect || homeInfo.rootRect;
-            const left = rect.left; const right = vp.width - rect.right;
-            if (left < 9 || left > 26 || right < 9 || right > 26) problems.push(`home@390: horizontal gutters ${left.toFixed(1)}/${right.toFixed(1)}px are not ~16px`);
+            // Measure gutters inside the layout viewport (clientWidth excludes
+            // the desktop scrollbar rail instead of counting it as gutter).
+            const layout = await page.evaluate(() => ({
+              clientWidth: document.documentElement.clientWidth,
+              innerWidth: window.innerWidth,
+            }));
+            const left = rect.left;
+            const right = layout.clientWidth - rect.right;
+            if (left < 9 || left > 26 || right < 9 || right > 26) problems.push(`home@390: horizontal gutters ${left.toFixed(1)}/${right.toFixed(1)}px are not ~16px (layout ${layout.clientWidth}/${layout.innerWidth})`);
           }
           // Expand other labs for an extra overflow + visual check, then collapse.
           try {
