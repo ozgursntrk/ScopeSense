@@ -15,6 +15,8 @@ import numpy as np
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import brentq
 
+from . import bode_engineering
+
 CUTOFF_DB = -3.01029995664  # -3 dB half-power point
 _ALIASES = {
     "auto": "auto",
@@ -30,6 +32,11 @@ _ALIASES = {
     "band-pass": "bandpass",
     "band_pass": "bandpass",
     "bp": "bandpass",
+    "bandstop": "bandstop",
+    "band-stop": "bandstop",
+    "band_stop": "bandstop",
+    "notch": "bandstop",
+    "bs": "bandstop",
 }
 
 
@@ -37,7 +44,7 @@ def _normalize_circuit_type(value):
     key = str(value or "auto").strip().casefold()
     if key not in _ALIASES:
         raise ValueError(
-            "circuit_type must be auto, lowpass, highpass or bandpass "
+            "circuit_type must be auto, lowpass, highpass, bandpass or bandstop "
             f"(received {value!r})."
         )
     return _ALIASES[key]
@@ -177,8 +184,12 @@ def _infer_circuit_type(frequencies, gains):
         return "unknown"
     peak_index = int(np.argmax(gains))
     peak = float(gains[peak_index])
+    trough_index = int(np.argmin(gains))
+    trough = float(gains[trough_index])
     low = float(gains[0])
     high = float(gains[-1])
+    if 0 < trough_index < count - 1 and low - trough >= 1.0 and high - trough >= 1.0:
+        return "bandstop"
     if 0 < peak_index < count - 1 and peak - low >= 1.0 and peak - high >= 1.0:
         return "bandpass"
     x = np.log10(frequencies)
@@ -198,8 +209,12 @@ def _infer_circuit_type(frequencies, gains):
         )
         if left_slope > 0.2 and right_slope < -0.2:
             return "bandpass"
+        if left_slope < -0.2 and right_slope > 0.2:
+            return "bandstop"
         if 0 < peak_index < count - 1 and peak - low >= 0.5 and peak - high >= 0.5:
             return "bandpass"
+        if 0 < trough_index < count - 1 and low - trough >= 0.5 and high - trough >= 0.5:
+            return "bandstop"
     return "unknown"
 
 
@@ -215,6 +230,14 @@ def _passband_gain(frequencies, gains, circuit_type, window_db):
     if circuit_type == "bandpass":
         peak = int(np.argmax(gains))
         anchor = float(gains[peak])
+        mask = np.abs(gains - anchor) <= window_db
+        return anchor, int(mask.sum()), anchor
+    if circuit_type == "bandstop":
+        anchors = [
+            float(np.median(gains[: min(3, count)])),
+            float(np.median(gains[-min(3, count) :])),
+        ]
+        anchor = float(np.median(anchors))
         mask = np.abs(gains - anchor) <= window_db
         return anchor, int(mask.sum()), anchor
     return None, 0, None
@@ -295,6 +318,7 @@ def analyze_bode(
     min_confidence=0.35,
     cutoff_db=CUTOFF_DB,
     passband_window_db=1.0,
+    validated_loop_gain=False,
 ):
     """Build a JSON-ready experimental Bode result from multiple measurements.
 
@@ -335,6 +359,10 @@ def analyze_bode(
         point["reliable"] = bool(
             point.get("reliable", True) and point["confidence"] >= min_confidence
         )
+        point["anomalous"] = False
+        point["anomaly_gain_residual_db"] = None
+        point["anomaly_phase_residual_deg"] = None
+        point["anomaly_score"] = None
         point["warnings"] = list(point.get("warnings", []))
         if point["confidence"] < min_confidence:
             point["warnings"].append(
@@ -342,20 +370,69 @@ def analyze_bode(
                 "excluded from feature fits."
             )
 
-    fit_points = [point for point in merged if point["reliable"]]
+    reliable_points = [point for point in merged if point["reliable"]]
     warnings = []
     required = []
-    if len(fit_points) < len(merged):
+    if len(reliable_points) < len(merged):
         warnings.append(
-            f"{len(merged) - len(fit_points)} low-confidence/unreliable point(s) excluded from fits."
+            f"{len(merged) - len(reliable_points)} low-confidence/unreliable point(s) excluded from fits."
         )
+
+    anomaly_result = bode_engineering.detect_anomalies(
+        np.array([point["frequency_hz"] for point in reliable_points], dtype=float),
+        np.array([point["gain_db"] for point in reliable_points], dtype=float),
+        np.array([point["phase_unwrapped_deg"] for point in reliable_points], dtype=float),
+        np.array([point["confidence"] for point in reliable_points], dtype=float),
+    )
+    for index, point in enumerate(reliable_points):
+        anomaly_point = anomaly_result["points"][index] if anomaly_result["available"] else {
+            "anomalous": False,
+            "gain_residual_db": None,
+            "phase_residual_deg": None,
+            "score": None,
+        }
+        point["anomalous"] = bool(anomaly_point["anomalous"])
+        point["anomaly_gain_residual_db"] = anomaly_point["gain_residual_db"]
+        point["anomaly_phase_residual_deg"] = anomaly_point["phase_residual_deg"]
+        point["anomaly_score"] = anomaly_point["score"]
+        if point["anomalous"]:
+            point["warnings"].append(
+                "Anomalous measurement detected by local consistency check; excluded from feature fits."
+            )
+    anomalies = [
+        {
+            "frequency_hz": float(point["frequency_hz"]),
+            "gain_db": float(point["gain_db"]),
+            "phase_unwrapped_deg": float(point["phase_unwrapped_deg"]),
+            "gain_residual_db": point["anomaly_gain_residual_db"],
+            "phase_residual_deg": point["anomaly_phase_residual_deg"],
+            "score": point["anomaly_score"],
+            "reason": "Gain or phase disagrees with neighbouring local trend.",
+        }
+        for point in reliable_points
+        if point["anomalous"]
+    ]
+    if anomalies:
+        frequencies_text = ", ".join(f"{item['frequency_hz']:.6g} Hz" for item in anomalies[:4])
+        warnings.append(
+            f"{len(anomalies)} anomalous measurement point(s) detected and excluded from feature fits: "
+            f"{frequencies_text}."
+        )
+        required.append(
+            f"Recheck the anomalous measurement(s) at {frequencies_text} before relying on the fitted features."
+        )
+    fit_points = [point for point in reliable_points if not point["anomalous"]]
 
     if fit_points:
         fit_freq = np.array([point["frequency_hz"] for point in fit_points], dtype=float)
         fit_gain = np.array([point["gain_db"] for point in fit_points], dtype=float)
+        fit_phase = np.array([point["phase_unwrapped_deg"] for point in fit_points], dtype=float)
+        fit_conf = np.array([point["confidence"] for point in fit_points], dtype=float)
     else:
         fit_freq = np.array([], dtype=float)
         fit_gain = np.array([], dtype=float)
+        fit_phase = np.array([], dtype=float)
+        fit_conf = np.array([], dtype=float)
         warnings.append("No reliable measurements; cutoff/bandwidth/roll-off were not estimated.")
         required.append("Provide reliable measurements with confidence above the threshold.")
 
@@ -379,6 +456,8 @@ def analyze_bode(
     bandwidth_hz = None
     center_frequency_hz = None
     cutoff_bracket = None
+    lower_bracket = None
+    upper_bracket = None
     low_side_rolloff = None
     high_side_rolloff = None
     rolloff = None
@@ -409,6 +488,7 @@ def analyze_bode(
             )
             if cutoff_hz is not None:
                 upper_cutoff_hz = cutoff_hz
+                upper_bracket = cutoff_bracket
                 bandwidth_hz = cutoff_hz
             else:
                 if fit_gain[-1] > target:
@@ -428,6 +508,7 @@ def analyze_bode(
             )
             if cutoff_hz is not None:
                 lower_cutoff_hz = cutoff_hz
+                lower_bracket = cutoff_bracket
             else:
                 if fit_gain[0] > target:
                     required.append(
@@ -440,6 +521,50 @@ def analyze_bode(
                         "high-pass plateau and bracket the -3 dB cutoff."
                     )
                 warnings.append("High-pass -3 dB cutoff could not be bracketed; no cutoff was fitted.")
+        elif resolved_type == "bandstop":
+            trough_index = int(np.argmin(fit_gain))
+            lower_cutoff_hz, lower_bracket = _crossing(
+                range(trough_index), fit_freq, fit_gain, interpolator, target, rising=False
+            )
+            upper_cutoff_hz, upper_bracket = _crossing(
+                range(trough_index, len(fit_freq) - 1),
+                fit_freq,
+                fit_gain,
+                interpolator,
+                target,
+                rising=True,
+            )
+            if lower_cutoff_hz is None:
+                if fit_gain[0] < target:
+                    required.append(
+                        f"Add measurements below {fit_freq[0]:.6g} Hz to establish the lower "
+                        "band-stop passband and bracket the -3 dB cutoff."
+                    )
+                else:
+                    required.append(
+                        "Add measurements between the low-frequency passband and the notch to "
+                        "bracket the lower band-stop -3 dB cutoff."
+                    )
+                warnings.append("Lower band-stop cutoff could not be bracketed.")
+            if upper_cutoff_hz is None:
+                if fit_gain[-1] < target:
+                    required.append(
+                        f"Add measurements above {fit_freq[-1]:.6g} Hz to establish the upper "
+                        "band-stop passband and bracket the -3 dB cutoff."
+                    )
+                else:
+                    required.append(
+                        "Add measurements between the notch and the high-frequency passband to "
+                        "bracket the upper band-stop -3 dB cutoff."
+                    )
+                warnings.append("Upper band-stop cutoff could not be bracketed.")
+            if lower_cutoff_hz is not None and upper_cutoff_hz is not None:
+                bandwidth_hz = float(upper_cutoff_hz - lower_cutoff_hz)
+                center_frequency_hz = float(math.sqrt(lower_cutoff_hz * upper_cutoff_hz))
+                cutoff_hz = center_frequency_hz
+                cutoff_bracket = (lower_bracket[0], upper_bracket[1])
+            else:
+                warnings.append("Band-stop bandwidth requires both cutoff crossings; no bandwidth was fitted.")
         elif resolved_type == "bandpass":
             peak_index = int(np.argmax(fit_gain))
             lower_cutoff_hz, lower_bracket = _crossing(
@@ -488,7 +613,7 @@ def analyze_bode(
         if cutoff_hz is not None:
             cutoff_bracket = cutoff_bracket
         if resolved_type == "lowpass" and cutoff_hz is not None:
-            mask = fit_freq >= cutoff_hz * 1.5
+            mask = fit_freq >= cutoff_hz * 2.0
             high_side_rolloff = _fit_rolloff(fit_freq, fit_gain, mask)
             if high_side_rolloff is None:
                 required.append(
@@ -497,7 +622,7 @@ def analyze_bode(
                 warnings.append("Low-pass high-frequency roll-off could not be fitted.")
             rolloff = high_side_rolloff
         elif resolved_type == "highpass" and cutoff_hz is not None:
-            mask = fit_freq <= cutoff_hz / 1.5
+            mask = fit_freq <= cutoff_hz / 2.0
             low_side_rolloff = _fit_rolloff(fit_freq, fit_gain, mask)
             if low_side_rolloff is None:
                 required.append(
@@ -508,11 +633,11 @@ def analyze_bode(
         elif resolved_type == "bandpass":
             if lower_cutoff_hz is not None:
                 low_side_rolloff = _fit_rolloff(
-                    fit_freq, fit_gain, fit_freq <= lower_cutoff_hz / 1.5
+                    fit_freq, fit_gain, fit_freq <= lower_cutoff_hz / 2.0
                 )
             if upper_cutoff_hz is not None:
                 high_side_rolloff = _fit_rolloff(
-                    fit_freq, fit_gain, fit_freq >= upper_cutoff_hz * 1.5
+                    fit_freq, fit_gain, fit_freq >= upper_cutoff_hz * 2.0
                 )
             rolloff = high_side_rolloff if high_side_rolloff is not None else low_side_rolloff
             if low_side_rolloff is None and lower_cutoff_hz is not None:
@@ -540,6 +665,57 @@ def analyze_bode(
             "High-pass bandwidth extends to infinite frequency; no finite bandwidth was fitted."
         )
 
+    resonance = bode_engineering.estimate_resonance(
+        fit_freq,
+        fit_gain,
+        resolved_type,
+        bandwidth_hz,
+        lower_bracket_hz=lower_bracket,
+        upper_bracket_hz=upper_bracket,
+    )
+    passband_ripple = bode_engineering.estimate_passband_ripple(
+        fit_freq, fit_gain, resolved_type, passband_gain_db, float(passband_window_db)
+    )
+    stopband_attenuation = bode_engineering.estimate_stopband_attenuation(
+        fit_freq,
+        fit_gain,
+        resolved_type,
+        passband_gain_db,
+        lower_cutoff_hz,
+        upper_cutoff_hz,
+    )
+    group_delay = bode_engineering.analyze_group_delay(fit_freq, fit_phase, fit_conf)
+    gain_slope = bode_engineering.analyze_gain_slope(fit_freq, fit_gain)
+    filter_order = bode_engineering.estimate_filter_order(
+        resolved_type, low_side_rolloff, high_side_rolloff
+    )
+    measurement_uncertainty = bode_engineering.analyze_uncertainty(
+        fit_freq,
+        fit_phase,
+        anomaly_result,
+        cutoff_frequency_hz=cutoff_hz,
+        lower_cutoff_hz=lower_cutoff_hz,
+        upper_cutoff_hz=upper_cutoff_hz,
+        cutoff_bracket_hz=cutoff_bracket,
+        lower_bracket_hz=lower_bracket,
+        upper_bracket_hz=upper_bracket,
+        bandwidth_hz=bandwidth_hz,
+    )
+    loop_margins = bode_engineering.analyze_loop_margins(
+        fit_freq,
+        fit_gain,
+        fit_phase,
+        validated_loop_gain=bool(validated_loop_gain),
+    )
+    if resolved_type in ("bandpass", "bandstop") and not resonance["available"] and resonance["reason"]:
+        warnings.append(resonance["reason"])
+        required.append(
+            "Add reliable measurements on both sides of the resonant peak/notch to estimate its frequency and Q."
+        )
+    if validated_loop_gain and not (loop_margins["phase_margin_deg"] is not None and loop_margins["gain_margin_db"] is not None):
+        if loop_margins["reason"]:
+            warnings.append(loop_margins["reason"])
+
     final_points = []
     for point in merged:
         clean = dict(point)
@@ -564,14 +740,16 @@ def analyze_bode(
             "phase_wrapped_deg": point["phase_wrapped_deg"],
             "confidence": point["confidence"],
             "reliable": point["reliable"],
+            "anomalous": point.get("anomalous", False),
         }
         for point in final_points
     ]
-    return {
+    result = {
         "circuit_type": resolved_type,
         "requested_circuit_type": requested_type,
         "point_count": len(final_points),
         "reliable_point_count": len(fit_points),
+        "anomalous_point_count": len(anomalies),
         "confidence": overall_confidence,
         "points": final_points,
         "curve": curve,
@@ -626,9 +804,48 @@ def analyze_bode(
             "passband_window_db": float(passband_window_db),
             "confidence": overall_confidence,
         },
+        "resonant_frequency_hz": resonance["resonant_frequency_hz"],
+        "peak_frequency_hz": resonance["peak_frequency_hz"],
+        "peak_gain_db": resonance["peak_gain_db"],
+        "notch_frequency_hz": resonance["notch_frequency_hz"],
+        "notch_gain_db": resonance["notch_gain_db"],
+        "quality_factor_q": resonance["quality_factor_q"],
+        "resonance": resonance,
+        "passband_ripple_db": passband_ripple["passband_ripple_db"],
+        "passband_ripple": passband_ripple,
+        "stopband_attenuation_db": stopband_attenuation["stopband_attenuation_db"],
+        "stopband_max_attenuation_db": stopband_attenuation["stopband_max_attenuation_db"],
+        "stopband_attenuation": stopband_attenuation,
+        "group_delay_s": group_delay["group_delay_s"],
+        "group_delay": group_delay,
+        "gain_slope_db_per_decade": gain_slope["gain_slope_db_per_decade"],
+        "gain_slope_db_per_octave": gain_slope["gain_slope_db_per_octave"],
+        "gain_slope": gain_slope,
+        "filter_order_estimate": filter_order["filter_order_estimate"],
+        "filter_order": filter_order,
+        "validated_loop_gain": bool(validated_loop_gain),
+        "phase_margin_deg": loop_margins["phase_margin_deg"],
+        "gain_margin_db": loop_margins["gain_margin_db"],
+        "loop_margins": loop_margins,
+        "measurement_uncertainty": measurement_uncertainty,
+        "anomalies": anomalies,
+        "anomaly_detection": {
+            "available": anomaly_result["available"],
+            "reason": anomaly_result["reason"],
+            "point_count": anomaly_result["point_count"],
+            "gain_threshold_db": anomaly_result["gain_threshold_db"],
+            "phase_threshold_deg": anomaly_result["phase_threshold_deg"],
+            "gain_noise_estimate_db": anomaly_result["gain_noise_estimate_db"],
+            "phase_noise_estimate_deg": anomaly_result["phase_noise_estimate_deg"],
+            "anomalous_indices": anomaly_result["anomalous_indices"],
+        },
         "warnings": warnings,
         "required_measurements": list(dict.fromkeys(required)),
     }
+    result["next_measurement_suggestions"] = bode_engineering.suggest_measurements(
+        final_points, result
+    )
+    return result
 
 
 def _load_csv_payload(payload):
@@ -758,6 +975,7 @@ def compare_theory(
     min_confidence=0.35,
     cutoff_tolerance_percent=None,
     bandwidth_tolerance_percent=None,
+    theory_features=None,
 ):
     """Compare measured Bode data with an ngspice-style AC sweep.
 
@@ -780,6 +998,25 @@ def compare_theory(
     sim_gain_interp = PchipInterpolator(sim_log_f, sim_gain, extrapolate=False)
     sim_phase_interp = PchipInterpolator(sim_log_f, sim_phase_unwrapped, extrapolate=False)
     sim_low, sim_high = _simulation_band_edges(sim_freq, sim_gain)
+    if theory_features is None:
+        try:
+            sim_points = [
+                {
+                    "frequency_hz": float(sim_freq[index]),
+                    "gain_db": float(sim_gain[index]),
+                    "phase_deg": float(sim[index, 2]),
+                    "confidence": 1.0,
+                }
+                for index in range(len(sim_freq))
+            ]
+            theory_features = analyze_bode(
+                sim_points,
+                circuit_type="auto",
+                duplicate_tolerance=0.0,
+                min_confidence=0.0,
+            )
+        except (ValueError, TypeError):
+            theory_features = {}
 
     warnings = []
     comparison_points = []
@@ -793,10 +1030,17 @@ def compare_theory(
             point.get("phase_unwrapped_deg", point.get("phase_deg", 0.0))
         )
         confidence = float(point.get("confidence", 1.0))
-        measurement_reliable = bool(point.get("reliable", True)) and confidence >= min_confidence
+        anomalous = bool(point.get("anomalous", False))
+        measurement_reliable = (
+            bool(point.get("reliable", True))
+            and confidence >= min_confidence
+            and not anomalous
+        )
         inside = float(sim_freq[0]) <= frequency <= float(sim_freq[-1])
         reasons = []
-        if not measurement_reliable:
+        if anomalous:
+            reasons.append("anomalous measurement flagged by local consistency check")
+        if not measurement_reliable and not anomalous:
             reasons.append(
                 f"measurement confidence {confidence:.2f} below {min_confidence:.2f}"
             )
@@ -1026,6 +1270,45 @@ def compare_theory(
                 <= bandwidth_tolerance_percent
             )
 
+    engineering_deviations = {}
+    for key in (
+        "passband_gain_db",
+        "rolloff_db_per_decade",
+        "resonant_frequency_hz",
+        "notch_frequency_hz",
+        "quality_factor_q",
+        "passband_ripple_db",
+        "stopband_attenuation_db",
+        "stopband_max_attenuation_db",
+        "group_delay_s",
+        "gain_slope_db_per_decade",
+        "gain_slope_db_per_octave",
+        "filter_order_estimate",
+    ):
+        measured_value = bode.get(key)
+        theoretical_value = theory_features.get(key) if isinstance(theory_features, dict) else None
+        if (
+            measured_value is None
+            or theoretical_value is None
+            or not isinstance(measured_value, (int, float))
+            or not isinstance(theoretical_value, (int, float))
+            or not math.isfinite(float(measured_value))
+            or not math.isfinite(float(theoretical_value))
+        ):
+            continue
+        deviation = float(measured_value) - float(theoretical_value)
+        percent = (
+            100.0 * deviation / abs(float(theoretical_value))
+            if abs(float(theoretical_value)) > 1e-12
+            else None
+        )
+        engineering_deviations[key] = {
+            "measured": float(measured_value),
+            "theoretical": float(theoretical_value),
+            "deviation": deviation,
+            "deviation_percent": percent,
+        }
+
     return {
         "point_count": len(comparison_points),
         "usable_point_count": len(usable),
@@ -1049,6 +1332,7 @@ def compare_theory(
         "bandwidth_deviation_percent": cutoff_comparison["bandwidth"]["deviation_percent"]
         if cutoff_comparison["bandwidth"]
         else None,
+        "engineering_deviations": engineering_deviations,
         "measurement_tolerance": tolerance_evaluation,
         "within_tolerance": within_tolerance,
         "overall_status": overall_status,

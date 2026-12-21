@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import csv_transfer, experimental_bode, scope_csv
+from . import bode_engineering, csv_transfer, experimental_bode, scope_csv
 
 MAX_FILES = 40
 MAX_SINGLE_BYTES = 12 * 1024 * 1024
@@ -111,10 +111,10 @@ def analyze_csv_transfer(raw, input_channel, output_channel):
     return _json_safe(result)
 
 
-def _clean_points(points):
+def _clean_points(points, *, allow_empty=False):
     if not isinstance(points, list):
         raise ValueError("Measurements must be supplied as a JSON list.")
-    if not points:
+    if not points and not allow_empty:
         raise ValueError("Add at least one measurement point.")
     if len(points) > MAX_POINTS:
         raise ValueError(f"Use at most {MAX_POINTS} measurement points.")
@@ -156,6 +156,8 @@ def _clean_points(points):
         source = point.get("source")
         if source is not None:
             item["source"] = str(source)[:160]
+        if point.get("manual") is True or (source is not None and str(source).strip().casefold() == "manual entry"):
+            item["manual"] = True
         for key in ("input_channel", "output_channel"):
             if point.get(key) is not None:
                 item[key] = str(point[key])[:80]
@@ -200,6 +202,12 @@ def _analysis_options(payload):
         )
     else:
         bandwidth_tolerance = None
+    validated_raw = payload.get("validated_loop_gain", False)
+    validated_loop_gain = (
+        validated_raw.strip().lower() in ("1", "true", "yes", "on")
+        if isinstance(validated_raw, str)
+        else bool(validated_raw)
+    )
     return {
         "circuit_type": circuit_type,
         "duplicate_tolerance": duplicate_tolerance,
@@ -208,6 +216,7 @@ def _analysis_options(payload):
         "phase_tolerance_deg": phase_tolerance,
         "cutoff_tolerance_percent": cutoff_tolerance,
         "bandwidth_tolerance_percent": bandwidth_tolerance,
+        "validated_loop_gain": validated_loop_gain,
     }
 
 
@@ -222,6 +231,7 @@ def tolerance_options(payload):
             "min_confidence",
             "cutoff_tolerance_percent",
             "bandwidth_tolerance_percent",
+            "validated_loop_gain",
         )
     }
 
@@ -258,6 +268,21 @@ def _theory_payload(sim):
                 "rolloff_db_per_decade",
                 "low_frequency_rolloff_db_per_decade",
                 "high_frequency_rolloff_db_per_decade",
+                "resonant_frequency_hz",
+                "peak_frequency_hz",
+                "peak_gain_db",
+                "notch_frequency_hz",
+                "notch_gain_db",
+                "quality_factor_q",
+                "passband_ripple_db",
+                "stopband_attenuation_db",
+                "stopband_max_attenuation_db",
+                "group_delay_s",
+                "gain_slope_db_per_decade",
+                "gain_slope_db_per_octave",
+                "filter_order_estimate",
+                "phase_margin_deg",
+                "gain_margin_db",
                 "confidence",
             )
         }
@@ -274,6 +299,21 @@ def _theory_payload(sim):
             "rolloff_db_per_decade": None,
             "low_frequency_rolloff_db_per_decade": None,
             "high_frequency_rolloff_db_per_decade": None,
+            "resonant_frequency_hz": None,
+            "peak_frequency_hz": None,
+            "peak_gain_db": None,
+            "notch_frequency_hz": None,
+            "notch_gain_db": None,
+            "quality_factor_q": None,
+            "passband_ripple_db": None,
+            "stopband_attenuation_db": None,
+            "stopband_max_attenuation_db": None,
+            "group_delay_s": None,
+            "gain_slope_db_per_decade": None,
+            "gain_slope_db_per_octave": None,
+            "filter_order_estimate": None,
+            "phase_margin_deg": None,
+            "gain_margin_db": None,
             "confidence": 0.0,
         }
     return {
@@ -325,6 +365,7 @@ def _attach_theory(
             min_confidence=min_confidence,
             cutoff_tolerance_percent=cutoff_tolerance_percent,
             bandwidth_tolerance_percent=bandwidth_tolerance_percent,
+            theory_features=theory,
         )
     except (ValueError, TypeError) as exc:
         result["theory"] = None
@@ -334,6 +375,15 @@ def _attach_theory(
     result["theory"] = _json_safe(theory)
     result["comparison"] = _json_safe(comparison)
     result["theory_message"] = ""
+    experimental = result.get("experimental")
+    if isinstance(experimental, dict) and isinstance(result["theory"], dict):
+        enhanced = bode_engineering.suggest_measurements(
+            experimental.get("points", []),
+            experimental,
+            theory=result["theory"],
+            max_suggestions=6,
+        )
+        experimental["next_measurement_suggestions"] = _json_safe(enhanced)
     return result
 
 
@@ -346,6 +396,7 @@ def analyze_measurements(payload, *, theory_ac=None, hide_theory=False, compare=
         circuit_type=options["circuit_type"],
         duplicate_tolerance=options["duplicate_tolerance"],
         min_confidence=options["min_confidence"],
+        validated_loop_gain=options["validated_loop_gain"],
     )
     result = {"experimental": _json_safe(bode_result), "analysis_only": not compare}
     if compare:
@@ -437,6 +488,7 @@ def sweep_csv_measurements(
     min_confidence=0.35,
     cutoff_tolerance_percent=None,
     bandwidth_tolerance_percent=None,
+    validated_loop_gain=False,
 ):
     """Analyze one or more uploaded CSVs as a multi-frequency Bode sweep."""
     input_name = _selector(input_channel, "input")
@@ -472,6 +524,7 @@ def sweep_csv_measurements(
         circuit_type=circuit_type,
         duplicate_tolerance=1e-3,
         min_confidence=min_confidence,
+        validated_loop_gain=validated_loop_gain,
     )
     response = {
         "points": _json_safe(points),
