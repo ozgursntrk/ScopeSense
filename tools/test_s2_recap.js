@@ -762,9 +762,253 @@ async function main() {
   }
 
   /* ============================================================ */
-  section('4. placeholder for later phases');
+  section('4. compare two chosen attempts, snapshot isolation, changed entries');
   {
-    check(true, 'Phase 1 baseline reached');
+    await mountWithBridge(page);
+    await setState(page, { history: MULTI_HISTORY, snapshot: makeSnapshot(1000, 1000, 1.693331) });
+    let r = await readRecap(page);
+    check(r.selectAOptions.length === 5 && r.selectBOptions.length === 5 &&
+      r.selectAOptions[0] === 'Choose an attempt for A' && r.selectBOptions[0] === 'Choose an attempt for B',
+      'Compare selectors list a placeholder plus every recorded attempt', r.selectAOptions);
+    check(r.selectAOptions[1].includes('Attempt 1 of 4 (oldest)') && r.selectAOptions[4].includes('Attempt 4 of 4 (newest)') &&
+      r.selectAOptions[3].includes('Temporary \u00b7 not saved') && r.selectAOptions[4].includes('Nominal \u00b7 saved'),
+      'Compare options are chronological and carry settings, reading, verdict and record status', r.selectAOptions);
+    check(r.compareMessage.includes('Choose two attempts') && r.replayADisabled === true && r.replayBDisabled === true,
+      'Compare starts quiet with a prompt and disabled replay buttons', r.compareMessage);
+    check(r.replayHidden === false && has(r.replayNote, 'Replay changes only R1 and f') &&
+      has(r.replayNote, 'does not enter a reading, run a check, or save anything'),
+      'Replay note states explicitly that only R1 and f change', r.replayNote);
+
+    await page.locator('[data-s2-recap="select-a"]').selectOption('2');
+    r = await readRecap(page);
+    check(r.compareMessage.includes('Attempt A is Attempt 2 of 4') && r.compareTableRows.length === 0,
+      'Choosing only Attempt A asks for a second attempt', r.compareMessage);
+    await page.locator('[data-s2-recap="select-b"]').selectOption('4');
+    r = await readRecap(page);
+    check(r.compareTableRows.length === 6, 'Selecting two distinct attempts renders the comparison table', r.compareTableRows.length);
+    const rowByLabel = label => r.compareTableRows.find(cells => cells[0].toLowerCase() === label.toLowerCase()) || [];
+    check(JSON.stringify(rowByLabel('Settings (R1 and f)').slice(1)) === JSON.stringify(['1 k\u03a9 \u00b7 100 Hz', '1 k\u03a9 \u00b7 1 kHz', 'f +900 Hz']),
+      'Compare settings row shows recorded R/f and signed change', rowByLabel('Settings (R1 and f)'));
+    check(JSON.stringify(rowByLabel('Your reading').slice(1)) === JSON.stringify(['2.00 Vpp', '1.69 Vpp', '-0.31 Vpp']),
+      'Compare reading row shows learner readings and signed difference', rowByLabel('Your reading'));
+    check(JSON.stringify(rowByLabel('Simulated comparison').slice(1)) === JSON.stringify(['Fits both bands', 'Agrees with OUT', 'Changed']) &&
+      JSON.stringify(rowByLabel('Record status').slice(1)) === JSON.stringify(['Nominal \u00b7 not saved to the lab log', 'Nominal \u00b7 saved to the lab log', 'Changed']),
+      'Compare keeps simulated verdict and saved/temporary status distinct', rowByLabel('Record status'));
+    check(rowByLabel('Suggested next frequency')[1] === '1 kHz' && rowByLabel('Suggested next frequency')[2] === 'None reported',
+      'Compare shows recorded simulation suggestions only');
+    check(r.timelineRows.find(x => x.id === '2').selectedA === 'true' && r.timelineRows.find(x => x.id === '2').hasA === true &&
+      r.timelineRows.find(x => x.id === '4').selectedB === 'true' && r.timelineRows.find(x => x.id === '4').hasB === true &&
+      r.timelineRows.find(x => x.id === '3').selectedA === 'false',
+      'Timeline marks chosen A and B attempts', r.timelineRows.map(x => [x.id, x.selectedA, x.selectedB, x.hasA, x.hasB]));
+    check(r.replayADisabled === false && r.replayBDisabled === false &&
+      r.replayALabel === 'Load R and f for Attempt A (2)' && r.replayBLabel === 'Load R and f for Attempt B (4)',
+      'Replay buttons become enabled and name the chosen attempts', [r.replayALabel, r.replayBLabel]);
+
+    // Snapshot isolation: the live preview never feeds an old trial or compare.
+    await hostUpdate(page, { snapshot: makeSnapshot(1000, 1000, 9.99) });
+    r = await readRecap(page);
+    check(r.liveText.includes('9.99 Vpp') && r.contextText.includes('not a recorded trial') &&
+      !r.compareBody.includes('9.99') && !r.storyText.includes('9.99') &&
+      r.timelineRows.every(row => !row.text.includes('9.99')),
+      'New simulated snapshot appears only in the live context strip, never in recorded evidence', { live: r.liveText, compare: r.compareBody });
+    await hostUpdate(page, { r: 2200, f: 1000, snapshot: makeSnapshot(1000, 1000, 9.99) });
+    r = await readRecap(page);
+    check(r.liveText.includes('updating') && !r.liveText.includes('9.99'),
+      'Stale simulated snapshot is not shown as current preview', r.liveText);
+    await hostUpdate(page, { snapshot: null });
+    r = await readRecap(page);
+    check(r.liveText.includes('updating') && r.contextText.includes('R1 2.2 k\u03a9'),
+      'Null snapshot shows updating state and current R/f controls', r.liveText + ' | ' + r.contextText);
+
+    // Same attempt for both sides.
+    await setState(page, { history: MULTI_HISTORY });
+    await page.locator('[data-s2-recap="select-a"]').selectOption('2');
+    await page.locator('[data-s2-recap="select-b"]').selectOption('2');
+    r = await readRecap(page);
+    check(r.compareMessage.includes('Both choices point to Attempt 2') && r.compareTableRows.length === 0,
+      'Choosing the same attempt for both sides asks for a different attempt', r.compareMessage);
+
+    // Saved update while pair is selected keeps selection and updates status.
+    await page.locator('[data-s2-recap="select-b"]').selectOption('4');
+    const savedId2 = MULTI_HISTORY.map(e => e.id === 2 ? Object.assign({}, e, { saved: true }) : e);
+    await setState(page, { history: savedId2 });
+    r = await readRecap(page);
+    check(r.selectAValue === '2' && r.selectBValue === '4', 'Selection survives a broadcast that updates saved status', [r.selectAValue, r.selectBValue]);
+    const savedRow = r.compareTableRows.find(cells => cells[0].toLowerCase() === 'record status');
+    check(savedRow && savedRow[1] === 'Nominal \u00b7 saved to the lab log' && savedRow[3] === 'Same status',
+      'Compare reflects saved status update for the same id', savedRow);
+    check(r.timelineRows.find(x => x.id === '2').record === 'saved' && r.timelineRows.find(x => x.id === '2').selectedA === 'true',
+      'Timeline and selection badges update together after saved status changes');
+
+    // Changed R/f/reading/verdict for same id: comparison follows new values, not stale ones.
+    const changedId2 = savedId2.map(e => e.id === 2 ? entry(2, 2200, 1000, 1.17, 'consistent', true, null, false) : e);
+    await setState(page, { history: changedId2 });
+    r = await readRecap(page);
+    const changedSettings = r.compareTableRows.find(cells => cells[0].toLowerCase() === 'settings (r1 and f)');
+    const changedReading = r.compareTableRows.find(cells => cells[0].toLowerCase() === 'your reading');
+    // labels in the metric column are styled uppercase; values are asserted directly
+    check(r.selectAValue === '2' && r.selectBValue === '4' &&
+      changedSettings && changedSettings[1] === '2.2 k\u03a9 \u00b7 1 kHz' && !r.compareBody.includes('100 Hz') &&
+      changedReading && changedReading[1] === '1.17 Vpp' && changedReading[3] === '+0.52 Vpp',
+      'Changed R and f for the same id update the comparison without stale values', { settings: changedSettings, reading: changedReading });
+
+    // Missing selected entry clears that side without crashing.
+    const withoutId2 = changedId2.filter(e => e.id !== 2);
+    await setState(page, { history: withoutId2 });
+    r = await readRecap(page);
+    check(r.selectAValue === '' && r.selectBValue === '4' &&
+      r.compareMessage.includes('Attempt B is Attempt 3 of 3') && r.timelineRows.length === 3,
+      'Removing the selected attempt clears that selector gracefully', { a: r.selectAValue, b: r.selectBValue, msg: r.compareMessage });
+    await snapLocator(page, '[data-s2="recap"]', 's2-recap-compare-1366.png');
+  }
+
+  /* ============================================================ */
+  section('5. replay via bridge is explicit, narrow and honest');
+  {
+    await mountWithBridge(page);
+    await setState(page, { history: MULTI_HISTORY, r: 1000, f: 1000, snapshot: makeSnapshot(1000, 1000, 1.693331) });
+    let calls = await page.evaluate(() => window.__bridgeCalls.slice());
+    check(calls.length === 0, 'Mounting and updating never calls the bridge', calls);
+    await page.locator('[data-s2-recap="select-a"]').selectOption('3');
+    await page.locator('[data-s2-recap="select-b"]').selectOption('2');
+    await page.locator('[data-s2-recap="note"]').fill('A note before replay');
+    calls = await page.evaluate(() => window.__bridgeCalls.slice());
+    check(calls.length === 0, 'Selecting attempts and typing notes never calls the bridge', calls);
+
+    await page.locator('[data-s2-recap="replay-a"]').click();
+    let r = await readRecap(page);
+    calls = await page.evaluate(() => window.__bridgeCalls.slice());
+    check(calls.length === 1 && calls[0].method === 'setCircuit' && JSON.stringify(calls[0].arg) === JSON.stringify({ r: 1000, f: 1000 }),
+      'Replay A calls bridge.setCircuit once with exactly the recorded {r, f}', calls);
+    check(r.replayStatusState === 'applied' &&
+      r.replayStatus.includes('Practice reports R1 = 1 k\u03a9 and f = 1 kHz') &&
+      r.replayStatus.includes('no reading, check, or save was triggered'),
+      'Replay status reports matching settings without promising simulation success', r.replayStatus);
+    check(!calls.some(c => c.method === 'setProbe' || c.method === 'open' || c.method === 'close'),
+      'Replay never touches probe, open or close bridge methods', calls);
+
+    await page.locator('[data-s2-recap="replay-b"]').click();
+    r = await readRecap(page);
+    calls = await page.evaluate(() => window.__bridgeCalls.slice());
+    check(calls.length === 2 && calls[1].method === 'setCircuit' && JSON.stringify(calls[1].arg) === JSON.stringify({ r: 1000, f: 100 }),
+      'Replay B sends Attempt B recorded settings only', calls[1]);
+    check(r.replayStatusState === 'requested' && r.replayStatus.includes('Asked Practice to set R1 = 1 k\u03a9 and f = 100 Hz') &&
+      r.replayStatus.includes('Waiting for Practice to report those settings') && !/preview (is )?ready|simulation succeeded/i.test(r.replayStatus),
+      'Replay waits for matching state before claiming the settings were applied', r.replayStatus);
+
+    await hostUpdate(page, { r: 1000, f: 100, snapshot: makeSnapshot(1000, 100, 1.9958279263) });
+    r = await readRecap(page);
+    calls = await page.evaluate(() => window.__bridgeCalls.slice());
+    check(r.replayStatusState === 'applied' && r.replayStatus.includes('Practice reports R1 = 1 k\u03a9 and f = 100 Hz') &&
+      calls.length === 2, 'Matching state broadcast updates replay status without another bridge call', { status: r.replayStatus, calls: calls.length });
+
+    // Refused bridge.
+    await mountWithBridge(page, false);
+    await setState(page, { history: MULTI_HISTORY });
+    await page.locator('[data-s2-recap="select-a"]').selectOption('2');
+    await page.locator('[data-s2-recap="replay-a"]').click();
+    r = await readRecap(page);
+    check(r.replayStatusState === 'refused' && r.replayStatus === 'Practice did not accept those settings right now. Nothing changed.',
+      'Refused bridge.setCircuit is reported without claiming any change', r.replayStatus);
+
+    // Throwing bridge.
+    await mountWithBridge(page, true, true);
+    await setState(page, { history: MULTI_HISTORY });
+    await page.locator('[data-s2-recap="select-a"]').selectOption('2');
+    await page.locator('[data-s2-recap="replay-a"]').click();
+    r = await readRecap(page);
+    check(r.replayStatusState === 'refused' && r.replayStatus.includes('Nothing changed'),
+      'Throwing bridge.setCircuit is caught and reported safely', r.replayStatus);
+
+    // Invalid current settings turn replay off (notice stays consistent).
+    await mountWithBridge(page);
+    await setState(page, { history: MULTI_HISTORY, status: 'invalid' });
+    await page.locator('[data-s2-recap="select-a"]').selectOption('2');
+    r = await readRecap(page);
+    check(r.replayADisabled === true && r.noticeHidden === false && r.noticeText.includes('replay stays off'),
+      'Replay is disabled while current Practice settings are invalid', { disabled: r.replayADisabled, notice: r.noticeText });
+    check(r.timelineRows.length === 4 && r.storyText.length > 0, 'Recorded recap stays visible during invalid current state');
+
+    // Missing bridge hides replay actions entirely.
+    await mountWithoutBridge(page);
+    await setState(page, { history: MULTI_HISTORY });
+    await page.locator('[data-s2-recap="select-a"]').selectOption('2');
+    await page.locator('[data-s2-recap="select-b"]').selectOption('4');
+    r = await readRecap(page);
+    check(r.replayHidden === true && r.compareTableRows.length === 6,
+      'Without bridge, replay actions are hidden while comparison still works', { hidden: r.replayHidden, rows: r.compareTableRows.length });
+
+    // Loading and error notices with history retained.
+    await mountWithBridge(page);
+    await setState(page, { history: MULTI_HISTORY, status: 'loading' });
+    r = await readRecap(page);
+    check(r.noticeHidden === false && r.noticeText.includes('Practice is loading') && r.timelineRows.length === 4,
+      'Loading status shows a calm notice and keeps recorded history');
+    await setState(page, { history: MULTI_HISTORY, status: 'error' });
+    r = await readRecap(page);
+    check(r.noticeHidden === false && r.noticeText.includes('Practice reported an error') && r.timelineRows.length === 4,
+      'Error status shows a calm notice and keeps recorded history');
+    check(r.liveText === 'Simulated preview unavailable', 'Error status does not show a simulated preview value', r.liveText);
+  }
+
+  /* ============================================================ */
+  section('6. memory-only note, length bound, reset state');
+  {
+    await mountWithBridge(page);
+    await setState(page, { history: MULTI_HISTORY });
+    const hostile = 'I noticed 100 Hz fit both; 1 kHz separated them. <b>bold</b> & "quotes" <img src=x onerror=window.__pwned=1>';
+    await page.locator('[data-s2-recap="note"]').fill(hostile);
+    let r = await readRecap(page);
+    check(r.noteValue === hostile && r.noteCount === hostile.length + ' / 280',
+      'Memory note stores the literal text and updates the character counter', { count: r.noteCount, value: r.noteValue });
+    check(await page.locator('[data-s2="recap"] b, [data-s2="recap"] img').count() === 0,
+      'Hostile note text does not create markup elements in the recap');
+    await hostUpdate(page, { revision: 2 });
+    r = await readRecap(page);
+    check(r.noteValue === hostile && r.noteCount === hostile.length + ' / 280',
+      'Note survives state broadcasts without being overwritten', r.noteCount);
+    const stored = await page.evaluate(() => ({
+      local: window.localStorage.length,
+      session: window.sessionStorage.length,
+      storageWrites: window.__probe.storage
+    }));
+    check(stored.local === 0 && stored.session === 0 && stored.storageWrites.local === 0 && stored.storageWrites.session === 0,
+      'Note is kept in memory only; no localStorage or sessionStorage writes', stored);
+
+    await page.locator('[data-s2-recap="note"]').fill('x'.repeat(320));
+    r = await readRecap(page);
+    check(r.noteValue.length === 280 && r.noteCount === '280 / 280',
+      'Note is bounded to 280 characters', { len: r.noteValue.length, count: r.noteCount });
+
+    // Choose pair and request replay, then reset the circuit.
+    await page.locator('[data-s2-recap="select-a"]').selectOption('2');
+    await page.locator('[data-s2-recap="select-b"]').selectOption('4');
+    await page.locator('[data-s2-recap="replay-a"]').click();
+    const beforeResetCalls = await page.evaluate(() => window.__bridgeCalls.length);
+    await setState(page, { resetId: 2, revision: 3, history: [] });
+    r = await readRecap(page);
+    check(r.dataset.count === '0' && r.emptyHidden === false && r.dataset.resetid === undefined && r.dataset.state === 'ready',
+      'Reset circuit returns to the empty state', r.dataset);
+    check(r.noteValue === '' && r.noteCount === '0 / 280' && r.selectAValue === '' && r.selectBValue === '' && r.replayStatus === '',
+      'Reset clears in-memory note, selections and replay status', { note: r.noteValue, a: r.selectAValue, b: r.selectBValue, status: r.replayStatus });
+    const afterResetCalls = await page.evaluate(() => window.__bridgeCalls.length);
+    check(afterResetCalls === beforeResetCalls, 'Reset update performs no bridge call', { beforeResetCalls, afterResetCalls });
+
+    // New session after reset restarts attempt numbering.
+    await setState(page, { resetId: 2, revision: 4, history: [entry(20, 1000, 1000, 1.69, 'consistent', true, null, true)] });
+    r = await readRecap(page);
+    check(r.dataset.count === '1' && r.observation.includes('At 1 k\u03a9 and 1 kHz') && r.noteValue === '',
+      'New checks after reset restart from Attempt 1 with clean memory', r.observation);
+    await setState(page, { resetId: 3, revision: 5, history: [entry(21, 2200, 1000, 1.17, 'consistent', true, null, false)] });
+    r = await readRecap(page);
+    check(r.dataset.count === '1' && r.observation.includes('2.2 k\u03a9') && r.noteValue === '',
+      'A later resetId change is handled even with new history');
+  }
+
+  /* ============================================================ */
+  section('7. placeholder for later phases');
+  {
+    check(true, 'Phase 2 baseline reached');
   }
 
   /* ============================================================ */

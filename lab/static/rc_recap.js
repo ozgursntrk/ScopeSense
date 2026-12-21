@@ -1342,8 +1342,9 @@
       }
       var a = findEntry(model, selectedA);
       var b = findEntry(model, selectedB);
-      els.replayA.disabled = !a;
-      els.replayB.disabled = !b;
+      var blocked = state.status === 'invalid' || state.status === 'error';
+      els.replayA.disabled = !a || blocked;
+      els.replayB.disabled = !b || blocked;
       setButtonLabel(els.replayA, a ? 'Load R and f for Attempt A (' + a.seq + ')' : 'Load R and f for Attempt A');
       setButtonLabel(els.replayB, b ? 'Load R and f for Attempt B (' + b.seq + ')' : 'Load R and f for Attempt B');
       updateReplayStatus();
@@ -1394,9 +1395,18 @@
       renderActions();
 
       var has = currentModel.n > 0;
+      updateNoteCount();
       empty.hidden = has;
       content.hidden = !has;
       if (!has) {
+        if (dialogState) closeDialog(false);
+        replayRequest = null;
+        els.selectA.replaceChildren();
+        els.selectB.replaceChildren();
+        els.selectA.value = '';
+        els.selectB.value = '';
+        els.replayStatus.textContent = '';
+        els.replayStatus.removeAttribute('data-state');
         story.replaceChildren();
         els.timelineSection.hidden = true;
         els.compareSection.hidden = true;
@@ -2071,11 +2081,9 @@
         if (dialogState) closeDialog(false);
       }
       state = norm;
-      if (selectedA != null && !findEntry({ analysis: analyze(state.entries) }, selectedA)) selectedA = null;
-      if (selectedB != null && !findEntry({ analysis: analyze(state.entries) }, selectedB)) selectedB = null;
-      if (replayRequest && state.status === 'invalid' && replayRequest.accepted) {
-        /* Keep the request text honest: updateReplayStatus reports waiting rather than success. */
-      }
+      var presentEntries = analyze(state.entries);
+      if (selectedA != null && !findEntry({ analysis: presentEntries }, selectedA)) selectedA = null;
+      if (selectedB != null && !findEntry({ analysis: presentEntries }, selectedB)) selectedB = null;
       rootEl.setAttribute('data-s2-active', isActive() ? 'true' : 'false');
       if (!isActive() && dialogState) closeDialog(false);
       renderAll();
