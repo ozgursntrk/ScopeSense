@@ -93,8 +93,12 @@ function header(lab) {
     ? `<a class="brand" href="#/" aria-label="All labs">${LOGO}<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></a><h1>${esc(lab.title)}</h1>
        <nav class="modes" aria-label="Lab mode">${MODES.map(([id, n]) => `<a href="#/${lab.key}/${id}" data-mode="${id}">${n}</a>`).join('')}<i></i></nav><div class="right"></div>`
     : `<a class="brand" href="#/">${LOGO}ScopeSense</a><div class="right"></div>`;
-  const menu = el(`<details class="menu"><summary aria-label="Account">${esc((data.name || 'S')[0].toUpperCase())}</summary><div><p>${esc(data.name)}</p><a href="/classic/">All 17 labs, classic view</a><button type="button">Sign out</button></div></details>`);
-  menu.querySelector('button').onclick = () => { signOut(); location.hash = ''; login(); };
+  const menu = el(`<details class="menu"><summary aria-label="Account">${esc((data.name || 'S')[0].toUpperCase())}</summary><div><p>${esc(data.name)}</p><a href="/classic/">All labs, classic view</a><button type="button" data-forget>Forget my progress</button><button type="button">Sign out</button></div></details>`);
+  menu.querySelector('[data-forget]').onclick = () => {
+    try { Object.keys(localStorage).filter((k) => k.startsWith('bench:')).forEach((k) => localStorage.removeItem(k)); } catch { /* private window */ }
+    menu.open = false; notify('Forgotten. We start fresh.');
+  };
+  menu.querySelector('button:last-child').onclick = () => { signOut(); location.hash = ''; login(); };
   bar.querySelector('.right').append(soundToggle(), menu);
 }
 

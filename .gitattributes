@@ -1,0 +1,12 @@
+* text=auto
+*.pdf binary
+*.png binary
+*.mp3 binary
+*.woff2 binary
+*.wasm binary
+*.tflite binary
+*.data binary
+*.binarypb binary
+*.pt binary
+*.docx binary
+*.cmd text eol=crlf

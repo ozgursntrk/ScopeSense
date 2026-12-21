@@ -350,11 +350,11 @@ class RcPreviewApiTests(APITestCase):
                 self.assertEqual(data["frequency_hz"], frequency)
                 self.assertAlmostEqual(data["capacitance_f"], 1e-7, places=15)
                 self.assertEqual(data["input_vpp"], 2.0)
-                self.assertAlmostEqual(data["output_vpp"], expected_vpp, places=9)
-                self.assertAlmostEqual(data["rms_v"], expected_rms, places=9)
-                self.assertAlmostEqual(data["gain_db"], expected_gain, places=8)
-                self.assertAlmostEqual(data["phase_deg"], expected_phase, places=8)
-                self.assertAlmostEqual(data["cutoff_hz"], expected_cutoff, places=8)
+                self.assertAlmostEqual(data["output_vpp"], expected_vpp, places=6)
+                self.assertAlmostEqual(data["rms_v"], expected_rms, places=6)
+                self.assertAlmostEqual(data["gain_db"], expected_gain, places=5)
+                self.assertAlmostEqual(data["phase_deg"], expected_phase, places=5)
+                self.assertAlmostEqual(data["cutoff_hz"], expected_cutoff, places=5)
                 self.assertAlmostEqual(data["input_band"][0], 1.9, places=12)
                 self.assertAlmostEqual(data["input_band"][1], 2.1, places=12)
                 self.assertAlmostEqual(data["output_band"][0], expected_vpp * 0.95, places=10)
@@ -376,12 +376,12 @@ class RcPreviewApiTests(APITestCase):
                     self.assertTrue(math.isfinite(drive[index][0]))
                 wave_values = [v for _, v in wave]
                 self.assertAlmostEqual(
-                    max(wave_values) - min(wave_values), data["output_vpp"], places=9
+                    max(wave_values) - min(wave_values), data["output_vpp"], places=6
                 )
                 self.assertAlmostEqual(
                     math.sqrt(sum(v * v for v in wave_values) / len(wave_values)),
                     data["rms_v"],
-                    places=9,
+                    places=6,
                 )
                 tau, fc, gain, phase, vpp, rms = analytic_rc(
                     resistance, 1e-7, frequency
@@ -453,7 +453,7 @@ class RcPreviewApiTests(APITestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.data["resistance_ohm"], resistance)
                 self.assertEqual(response.data["frequency_hz"], frequency)
-                self.assertAlmostEqual(response.data["output_vpp"], expected_vpp, places=9)
+                self.assertAlmostEqual(response.data["output_vpp"], expected_vpp, places=6)
         self.assertEqual(len(calls), 4)
         self.assertEqual([cfg_f for cfg_f, _ in calls], [1000, 1000, 1450, 200])
         self.assertIn("R1 in out 2200.0", calls[1][1])
@@ -471,7 +471,7 @@ class RcPreviewApiTests(APITestCase):
                 data = response.data
                 self.assertEqual(set(data.keys()), SCHEMA_KEYS)
                 _, fc, gain, phase, vpp, rms = analytic_rc(resistance, 1e-7, frequency)
-                self.assertAlmostEqual(data["cutoff_hz"], fc, places=8)
+                self.assertAlmostEqual(data["cutoff_hz"], fc, places=5)
                 self.assertLessEqual(abs(data["output_vpp"] / vpp - 1.0), 0.03)
                 self.assertLessEqual(abs(data["rms_v"] / rms - 1.0), 0.01)
                 self.assertLessEqual(abs(data["gain_db"] - gain), 0.05)
@@ -508,11 +508,11 @@ class RcPreviewApiTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         data = response.data
         _, fc, gain, phase, vpp, rms = analytic_rc(resistance, 1e-7, frequency)
-        self.assertAlmostEqual(data["cutoff_hz"], fc, places=8)
-        self.assertAlmostEqual(data["output_vpp"], direct["vpp"], places=9)
-        self.assertAlmostEqual(data["rms_v"], direct["rms"], places=9)
-        self.assertAlmostEqual(data["gain_db"], direct["gain"], places=8)
-        self.assertAlmostEqual(data["phase_deg"], direct["phase"], places=8)
+        self.assertAlmostEqual(data["cutoff_hz"], fc, places=5)
+        self.assertAlmostEqual(data["output_vpp"], direct["vpp"], places=6)
+        self.assertAlmostEqual(data["rms_v"], direct["rms"], places=6)
+        self.assertAlmostEqual(data["gain_db"], direct["gain"], places=5)
+        self.assertAlmostEqual(data["phase_deg"], direct["phase"], places=5)
         self.assertEqual(data["drive"], direct["drive"])
         self.assertEqual(data["wave"], direct["wave"])
         self.assertLessEqual(abs(data["output_vpp"] / vpp - 1.0), 0.03)

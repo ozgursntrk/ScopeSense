@@ -2,7 +2,6 @@
 
 from django.core import signing
 
-
 ROUNDS = 5
 NAMES = {
     "Normal": "Nothing wrong",

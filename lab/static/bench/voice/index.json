@@ -87,6 +87,50 @@
 "seconds": 5.1,
 "text": "2d50e7c49c"
 },
+"bjt-bias-talk0": {
+"seconds": 3.03,
+"text": "54a0bb06ab"
+},
+"bjt-bias-talk1": {
+"seconds": 4.35,
+"text": "2b064f3a55"
+},
+"bjt-bias-talk10": {
+"seconds": 2.13,
+"text": "07d8faf07b"
+},
+"bjt-bias-talk2": {
+"seconds": 1.66,
+"text": "505c172a2d"
+},
+"bjt-bias-talk3": {
+"seconds": 5.31,
+"text": "b6eeb2cf8e"
+},
+"bjt-bias-talk4": {
+"seconds": 2.18,
+"text": "9d620c35d4"
+},
+"bjt-bias-talk5": {
+"seconds": 4.22,
+"text": "b84dfdc9f6"
+},
+"bjt-bias-talk6": {
+"seconds": 3.35,
+"text": "f8e9395654"
+},
+"bjt-bias-talk7": {
+"seconds": 5.97,
+"text": "ada3b4aab4"
+},
+"bjt-bias-talk8": {
+"seconds": 1.45,
+"text": "92135cd1db"
+},
+"bjt-bias-talk9": {
+"seconds": 4.95,
+"text": "c6dc47db13"
+},
 "bjt-bias-voice": {
 "seconds": 4.01,
 "text": "f83e49f9d2"
@@ -166,6 +210,46 @@
 "diode-halfwave-shut-simple": {
 "seconds": 5.35,
 "text": "64824e0272"
+},
+"diode-halfwave-talk0": {
+"seconds": 4.65,
+"text": "7dddd6c87a"
+},
+"diode-halfwave-talk1": {
+"seconds": 4.54,
+"text": "a5b75f350b"
+},
+"diode-halfwave-talk2": {
+"seconds": 1.98,
+"text": "9064eedf15"
+},
+"diode-halfwave-talk3": {
+"seconds": 4.86,
+"text": "9c362939f9"
+},
+"diode-halfwave-talk4": {
+"seconds": 3.95,
+"text": "643995ba3c"
+},
+"diode-halfwave-talk5": {
+"seconds": 5.46,
+"text": "4fbd4ea53b"
+},
+"diode-halfwave-talk6": {
+"seconds": 2.11,
+"text": "a98e36cbe7"
+},
+"diode-halfwave-talk7": {
+"seconds": 4.2,
+"text": "11cd5211b7"
+},
+"diode-halfwave-talk8": {
+"seconds": 3.97,
+"text": "ada485a29d"
+},
+"diode-halfwave-talk9": {
+"seconds": 3.61,
+"text": "38fa0f5963"
 },
 "diode-halfwave-valve-engineer": {
 "seconds": 4.78,
@@ -266,6 +350,50 @@
 "rc-lowpass-slow-simple": {
 "seconds": 4.63,
 "text": "9e536aa606"
+},
+"rc-lowpass-talk0": {
+"seconds": 4.48,
+"text": "b32ea7807b"
+},
+"rc-lowpass-talk1": {
+"seconds": 4.89,
+"text": "a3547851a0"
+},
+"rc-lowpass-talk10": {
+"seconds": 3.46,
+"text": "96d102d9c1"
+},
+"rc-lowpass-talk2": {
+"seconds": 2.79,
+"text": "92d3ff9b66"
+},
+"rc-lowpass-talk3": {
+"seconds": 5.23,
+"text": "a73d2ecc57"
+},
+"rc-lowpass-talk4": {
+"seconds": 2.86,
+"text": "a836f1c15f"
+},
+"rc-lowpass-talk5": {
+"seconds": 4.71,
+"text": "024a1e7b21"
+},
+"rc-lowpass-talk6": {
+"seconds": 2.22,
+"text": "d5bb70e1f6"
+},
+"rc-lowpass-talk7": {
+"seconds": 4.84,
+"text": "85eb31f8c3"
+},
+"rc-lowpass-talk8": {
+"seconds": 5.48,
+"text": "41fb72ac62"
+},
+"rc-lowpass-talk9": {
+"seconds": 4.74,
+"text": "774e8bdbca"
 },
 "rc-lowpass-voice": {
 "seconds": 3.31,

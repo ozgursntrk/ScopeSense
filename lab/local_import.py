@@ -5,7 +5,7 @@ from hashlib import sha256
 
 from . import assistant
 from .bjt_layout import from_page
-from .catalog import EDITIONS, RC_HANDOUT, REPORT, match_digest
+from .catalog import EDITIONS, RC_HANDOUT, RC_HANDOUT_CRLF, REPORT, match_digest
 from .handout import MAX_BYTES, MAX_CIRCUITS
 from .spice import MODELS, NUMBER, parse
 
@@ -143,6 +143,8 @@ def local_handout(raw, *, vision=False, progress=None, reviewed_only=False):
     if len(raw) > MAX_BYTES or not raw.startswith(b"%PDF"):
         raise ValueError("Choose a PDF of 12 MB or less. Use the single-page reader for images.")
     digest = sha256(raw).hexdigest()
+    if digest == RC_HANDOUT_CRLF:
+        digest = RC_HANDOUT
     if digest == REPORT:
         raise ValueError("Choose a circuit handout instead of a solution report.")
     if reviewed_only:

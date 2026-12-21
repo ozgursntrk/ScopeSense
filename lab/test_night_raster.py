@@ -9,6 +9,7 @@ import io
 import json
 import os
 import tempfile
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -573,6 +574,7 @@ class RasterGraphAndPipelineTests(SimpleTestCase):
         self.assertEqual(result["segments"], [])
         self.assertTrue(result["warnings"])
 
+    @unittest.skipUnless(SINA_MODEL.exists(), "The local raster model is not in the repository")
     def test_multiple_pictures_on_one_page_are_each_processed(self):
         page = Image.new("RGB", (800, 600), "white")
         draw = ImageDraw.Draw(page)

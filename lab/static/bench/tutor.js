@@ -35,7 +35,7 @@ export class Tutor {
 
   // ---- speaking
 
-  async say(text, { clip, more = '', steps = [], chips = null, quiet = false, source = '' } = {}) {
+  async say(text, { clip, more = '', steps = [], chips = null, quiet = false, source = '', who = '' } = {}) {
     const turn = (this.turn = {});
     hush();
     this.extra.hidden = true;
@@ -46,6 +46,7 @@ export class Tutor {
       this.did.append(el(`<li>${esc(s)}</li>`));
       await wait(260);
     }
+    if (who) this.did.append(el(`<li class="by who">${esc(who)}</li>`));
     if (source && steps.length) this.did.append(el(`<li class="by">${esc(source)}</li>`));
     if (this.turn !== turn) return false;
     this.line.innerHTML = text.split(/(\s+)/).map((w) => (w.trim() ? `<span>${esc(w)}</span>` : ' ')).join('');
@@ -129,7 +130,7 @@ export class Tutor {
     const turn = this.turn, lab = this.scene?.key;
     try {
       const r = await call(lab ? `tutor/${lab}/ask` : 'tutor/ask', {
-        text, level: this.level, turns: this.turns.slice(-4), ...(lab ? { settings: this.scene.settings() } : {}),
+        text, level: this.level === 'engineer' ? 'engineer' : 'simple', turns: this.turns.slice(-4), ...(lab ? { settings: this.scene.settings() } : {}),
       });
       if (this.turn !== turn) return;
       this.turns.push(`Student: ${text}`, `Tutor: ${r.say}`);

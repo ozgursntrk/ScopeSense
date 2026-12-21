@@ -32,7 +32,7 @@ export class HandCamera {
     await video.play();
     await script();
     this.model = new window.Hands({ locateFile: (f) => ROOT + f });
-    this.model.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+    this.model.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.4, minTrackingConfidence: 0.5 });
     this.model.onResults((r) => this.found(r));
     await this.model.initialize();
     this.ctx = this.view.getContext('2d');

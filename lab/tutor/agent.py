@@ -68,11 +68,11 @@ def _spoken(text):
     """Numbers in a sentence as (SI value, has a unit)."""
     pattern = (
         r"(?<![A-Za-z\d.])(\d+(?:[.,]\d+)?)\s*"
-        r"(kilo|milli|micro|mega|[kKMmuµ](?=\s?(?:Ω|ohm|[VAHs]))|k\b)?\s*-?\s*"
-        r"(ohms?|Ω|hertz|Hz|volts?|V(?:pp)?|amps?|A|seconds?|s|percent|%|degrees?|°|dB)?(?![A-Za-z\d])"
+        r"(kilo|milli|micro|mega|nano|[kKMmuµn](?=\s?(?:Ω|ohm|[VAHsF]))|k\b)?\s*-?\s*"
+        r"(ohms?|Ω|hertz|Hz|volts?|V(?:pp)?|amps?|A|seconds?|s|farads?|F|percent|%|degrees?|°|dB)?(?![A-Za-z\d])"
     )
     scale = {"kilo": 1e3, "k": 1e3, "K": 1e3, "mega": 1e6, "M": 1e6, "milli": 1e-3, "m": 1e-3,
-             "micro": 1e-6, "u": 1e-6, "µ": 1e-6}  # fmt: skip
+             "micro": 1e-6, "nano": 1e-9, "n": 1e-9, "u": 1e-6, "µ": 1e-6}  # fmt: skip
     for m in re.finditer(pattern, text):
         yield float(m[1].replace(",", ".")) * scale.get(m[2] or "", 1), bool(m[2] or m[3])
 

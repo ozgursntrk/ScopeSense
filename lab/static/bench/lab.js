@@ -108,7 +108,11 @@ export class LabView {
     };
     if (document.startViewTransition && !first) document.startViewTransition(swap); else swap();
     if (mode === 'learn') {
-      this.tutor.say(this.lab.question, { quiet: true, chips: [{ label: this.lessonAt ? 'Continue the lesson' : 'Start the lesson', run: () => this.play() }, ...this.chips().slice(0, 2)] });
+      const past = this.recall(), go = { label: this.lessonAt ? 'Continue the lesson' : 'Start the lesson', run: () => this.play() };
+      if (past.missing && !this.told.has('past')) {
+        this.told.add('past');
+        this.tutor.say(`Last time one idea was missing: ${past.missing.idea}. Want to try that question again?`, { quiet: true, chips: [{ label: 'Ask me again', run: () => this.startOral(past.missing.question) }, go] });
+      } else this.tutor.say(this.lab.question, { quiet: true, chips: [go, ...this.chips().slice(0, 2)] });
     } else if (mode === 'try') this.tutor.say('Drag a slider, or tell me what to change.', { quiet: true, chips: this.chips() });
     else this.tutor.say("Type what your scope shows. I'll tell you what it proves.", { clip: `${this.told.has('check') ? '' : 'check'}`, quiet: this.told.has('check'), chips: this.chips() }), this.told.add('check');
   }
@@ -116,7 +120,7 @@ export class LabView {
   chips() {
     return {
       'rc-lowpass': ['Why is the output late?', 'Double the resistor', 'Find a cutoff of 500 Hz'],
-      'diode-halfwave': ['Why is there a gap at the top?', 'Set the input to 2 volts', 'What would smooth this out?'],
+      'diode-halfwave': ['Why the gap at the top?', 'Set the input to 2 volts', 'How do I smooth it?'],
       'bjt-bias': ['Why does the output fall?', 'Make the output 6 volts', 'What is saturation?'],
     }[this.key];
   }
@@ -129,7 +133,7 @@ export class LabView {
         <button type="button" class="icon big" data-play aria-label="Play the lesson">${ICON.play}</button>
         <button type="button" class="icon" data-go="1" aria-label="Next step">${ICON.next}</button></div>
       <div class="dots"></div>
-      <div class="level" role="group" aria-label="How to explain it"><button type="button" data-level="simple">Plain words</button><button type="button" data-level="engineer">Engineer</button></div>
+      <div class="level" role="group" aria-label="How to explain it"><button type="button" data-level="simple">Plain words</button><button type="button" data-level="engineer">Engineer</button><button type="button" data-level="podcast">Two voices</button></div>
       <button type="button" data-math>Show the math</button></div>`);
     t.querySelector('[data-play]').onclick = () => (this.playing ? this.pause() : this.play());
     t.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => this.jump(Number(b.dataset.go)); });
@@ -163,7 +167,10 @@ export class LabView {
     const was = this.playing;
     this.stopLesson();
     await this.script();
-    if (was) this.play();
+    this.lessonAt = Math.min(this.lessonAt, this.steps.length - 1);
+    if (level === 'podcast') this.lessonAt = 0;
+    this.drawDots();
+    if (was || level === 'podcast') this.play();
   }
 
   jump(by) {
@@ -192,7 +199,7 @@ export class LabView {
       this.paper.setMode('generator');
       await this.perform(s.do, { lesson: true });
       if (!live()) return;
-      const told = await this.tutor.say(s.say, { clip: s.voice, chips: s.ask ? [] : [{ label: 'Wait, why?', ask: `Why? You just said: ${s.say}` }] });
+      const told = await this.tutor.say(s.say, { who: s.who, clip: s.voice, chips: s.ask ? [] : [{ label: 'Wait, why?', ask: `Why? You just said: ${s.say}` }] });
       if (!live() || !told) return;
       if (s.ask) {
         const pick = await new Promise((r) => {
@@ -204,12 +211,13 @@ export class LabView {
         const right = pick === s.ask.right;
         if (!(await this.tutor.say(right ? s.ask.yes : s.ask.no, { clip: `${this.key}-${s.id}-${right ? 'yes' : 'no'}`, chips: [] })) || !live()) return;
       }
-      await wait(450);
+      await wait(s.who ? 120 : 450);
       if (!live()) return;
     }
     this.lessonAt = 0;
     this.playIcon(false);
     this.log.push({ kind: 'lesson' });
+    this.remember({ lesson: true });
     this.tutor.offer([{ label: 'Be the signal', run: () => { this.go('try'); this.source('hand'); } }, { label: 'Quiz me', run: () => this.startOral() }]);
   }
 
@@ -318,13 +326,18 @@ export class LabView {
     if (this.eye) { this.eye.stop(); this.eye = null; this.paper.camera = false; this.cam.hidden = true; b.textContent = 'Use my camera'; return; }
     b.disabled = true; b.textContent = 'Starting the camera';
     const eye = new HandCamera(this.cam, (y) => {
+      this.cam.classList.toggle('lost', y === null);
       if (y === null) return;
+      if (!eye.found1) {
+        eye.found1 = true;
+        this.tutor.say({ 'rc-lowpass': 'I can see your hand. Slow first, then fast.', 'diode-halfwave': 'I can see your hand. Now pull it down, below zero.', 'bjt-bias': 'I can see your hand. Raise it slowly until the output sticks.' }[this.key], { chips: this.chips() });
+      }
       this.paper.setHand(y);
     });
     try {
       await eye.start();
       this.eye = eye; this.paper.camera = true; this.cam.hidden = false; b.textContent = 'Back to the mouse';
-      this.tutor.say('I can see your hand. Raise it and lower it. The picture never leaves this computer.', { chips: this.chips() });
+      this.tutor.say('Hold one open hand up to the camera. The picture stays on this computer.', { quiet: true, chips: this.chips() });
     } catch (e) { eye.stop(); this.tutor.say(e.message, { quiet: true }); b.textContent = 'Use my camera'; }
     b.disabled = false;
   }
@@ -380,11 +393,16 @@ export class LabView {
     return t;
   }
 
-  startOral() {
+  // What this student did here before. Kept in this browser only, and easy to forget.
+  recall() { try { return JSON.parse(localStorage.getItem(`bench:${this.name}:${this.key}`)) || {}; } catch { return {}; } }
+
+  remember(more) { try { localStorage.setItem(`bench:${this.name}:${this.key}`, JSON.stringify({ ...this.recall(), ...more })); } catch { /* private window */ } }
+
+  startOral(from) {
     if (this.mode !== 'check') { this.told.add('check'); this.go('check', true); }
     const box = this.tray.querySelector('.check');
     this.oral = new Oral(this, box, () => { this.oral = null; this.tray.innerHTML = ''; this.tray.append(this.checkTray()); });
-    this.oral.start().catch((e) => notify(e.message));
+    this.oral.start(typeof from === 'string' ? from : null).catch((e) => notify(e.message));
   }
 
   startGame() { this.tutor.stop(); new Game(this).start().catch((e) => notify(e.message)); }

@@ -1338,7 +1338,7 @@ async function evaluate(page, fn, arg) {
 }
 
 async function waitForAppReady(page, ctx, timeoutMs = 12000) {
-  await page.goto(`${ctx.baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.goto(`${ctx.baseUrl}/classic/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForSelector('#signin', { state: 'visible', timeout: timeoutMs });
 }
 
@@ -2023,7 +2023,7 @@ async function ensureHome(page, ctx, timeout = 12000) {
     await page.waitForSelector('[data-s1="home"]', { state: 'visible', timeout });
     return;
   }
-  await page.goto(`${ctx.baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${ctx.baseUrl}/classic/`, { waitUntil: 'domcontentloaded' });
   if (await page.locator('#signin').isVisible().catch(() => false)) {
     await signIn(page, ctx, 'student', ctx.secrets[0]);
   }

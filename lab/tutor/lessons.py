@@ -96,6 +96,48 @@ LESSONS = {
     ],
 }  # fmt: skip
 
+# The same circuits as a conversation, for listening on the way to the lab.
+PODCAST = {
+    "rc-lowpass": [
+        ("Mia", "Okay, quick question. Why would anyone want a circuit that loses part of the signal?", [{"build": True}]),
+        ("Leo", "Because the part it loses is usually the part you hate. Hiss. Buzz. Noise.", []),
+        ("Mia", "And it does that with one resistor and one capacitor?", [{"point": "R1"}]),
+        ("Leo", "That's all. The capacitor is the lazy one. It hates changing its voltage quickly.", [{"point": "C1", "note": "lazy"}]),
+        ("Mia", "So if the input moves slowly, it has time to follow.", [{"set": {"f": 150}}]),
+        ("Leo", "Right. And if the input moves fast, it gives up halfway. Every single time.", [{"set": {"f": 3000}}]),
+        ("Mia", "Poor thing. What if I want it even lazier?", [{"reset": True}]),
+        ("Leo", "Bigger resistor. It gets less charge every second, so it moves even less.", [{"ghost": True}, {"set": {"r": 4700}}, {"point": "R1"}]),
+        ("Mia", "Here is what gets people in the lab, though. At a low frequency, the input and the output look the same.", [{"set": {"r": 1000, "f": 100}}]),
+        ("Leo", "Yes! So you can measure the wrong wire, write down the right number, and never know.", [{"point": "in"}]),
+        ("Mia", "So before you unplug anything, turn the frequency up and look again.", [{"set": {"f": 1000}}, {"point": "out"}]),
+    ],
+    "diode-halfwave": [
+        ("Mia", "Your wall socket swings back and forth. Your phone wants a steady push. Who fixes that?", [{"build": True}]),
+        ("Leo", "The first person on the job is a diode. A one-way street for current.", [{"point": "D1", "note": "one way"}]),
+        ("Mia", "So on the way up, current goes through.", [{"hold": "up"}, {"point": "D1"}]),
+        ("Leo", "And on the way down, road closed. The output just sits at zero and waits.", [{"hold": "down"}, {"point": "D1"}]),
+        ("Mia", "Wait. The input reaches five volts. The output doesn't. Did we lose some?", [{"play": True}, {"point": "out"}]),
+        ("Leo", "Think of it as a toll. The diode keeps about six tenths of a volt every time you pass.", [{"hold": "up"}, {"point": "D1", "note": "toll"}]),
+        ("Mia", "And if my signal is smaller than the toll?", [{"play": True}, {"set": {"a": 0.5}}]),
+        ("Leo", "Then almost nothing gets through. Watch what a half volt signal does.", []),
+        ("Mia", "Ouch. So in the lab, if I read exactly five volts, I should be suspicious.", [{"reset": True}]),
+        ("Leo", "Very. That's the input. You're on the wrong side of the diode.", [{"point": "in"}]),
+    ],
+    "bjt-bias": [
+        ("Mia", "A transistor. Three legs, and everybody is scared of it.", [{"build": True}]),
+        ("Leo", "Then don't call it a transistor. Call it a tap. The base is the handle.", [{"point": "in", "note": "handle"}]),
+        ("Mia", "And the water runs down here?", [{"point": "Q1"}]),
+        ("Leo", "Right. A few microamps on the handle, about a milliamp in the pipe. That's the whole trick.", []),
+        ("Mia", "So why do we need four resistors around it?", []),
+        ("Leo", "Two of them hold the handle in place. If you let go, the tap drifts.", [{"point": "R2"}]),
+        ("Mia", "Okay, I push the handle. More flow. So the output goes up?", [{"point": "out"}]),
+        ("Leo", "Everybody says that. It goes down! More flow, more voltage lost in the top resistor.", [{"ghost": True}, {"set": {"r2": 68000}}, {"point": "RC"}]),
+        ("Mia", "And if I keep pushing?", [{"set": {"r2": 110000}}]),
+        ("Leo", "Fully open. Saturated. The output is stuck, and your music sounds terrible.", [{"point": "Q1", "note": "stuck"}]),
+        ("Mia", "So park it in the middle, and let it swing.", [{"reset": True}, {"wiggle": True}]),
+    ],
+}  # fmt: skip
+
 # Each idea: what the examiner listens for, and the words that count when no language model is on.
 ORAL = {
     "rc-lowpass": [
@@ -169,6 +211,11 @@ SAMPLE_LINE = "She sells sea shells by the sea shore. Can you still hear every S
 
 def lesson(key, level="simple"):
     """Steps for one level. The same drawings, different words."""
+    if level == "podcast":
+        return [
+            {"id": f"talk{n}", "who": who, "say": text, "do": do, "ask": None, "voice": f"{key}-talk{n}"}
+            for n, (who, text, do) in enumerate(PODCAST[key])
+        ]
     level = level if level in ("simple", "engineer") else "simple"
     return [
         {"id": s["id"], "say": s[level], "do": s["do"], "ask": s.get("ask"),
@@ -187,7 +234,17 @@ def spoken_lines():
             if s.get("ask"):
                 lines[f"{key}-{s['id']}-yes"] = s["ask"]["yes"]
                 lines[f"{key}-{s['id']}-no"] = s["ask"]["no"]
+    for key, talk in PODCAST.items():
+        for n, (_, text, _) in enumerate(talk):
+            lines[f"{key}-talk{n}"] = text
     for key, questions in ORAL.items():
         for q in questions:
             lines[f"{key}-oral-{q['id']}"] = q["q"]
     return lines
+
+
+def speakers():
+    """Who reads each line. Everything not listed is the tutor."""
+    return {
+        f"{key}-talk{n}": who for key, talk in PODCAST.items() for n, (who, _, _) in enumerate(talk)
+    }

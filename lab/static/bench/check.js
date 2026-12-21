@@ -9,9 +9,8 @@ export function readingPanel(lab) {
       <span class="field"><input id="reading" inputmode="decimal" autocomplete="off" required><b>${unit}</b></span>
       <button class="main" type="submit">Check it</button></form>
     <div class="scale" aria-hidden="true"></div>
-    <div class="after"></div>
   </div>`);
-  const form = box.querySelector('form'), input = box.querySelector('input'), after = box.querySelector('.after');
+  const form = box.querySelector('form'), input = box.querySelector('input');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const v = Number(input.value.replace(',', '.').trim());
@@ -21,22 +20,24 @@ export function readingPanel(lab) {
       lab.log.push({ kind: 'reading', ...r });
       scale(box.querySelector('.scale'), r);
       box.dataset.verdict = r.verdict;
-      after.innerHTML = '';
+      const chips = [];
       if (r.next) {
-        const b = el(`<button type="button" class="main">${esc(r.next.label)}</button>`);
-        b.onclick = async () => { await lab.set({ [r.next.param]: r.next.value }, { keepOld: true }); input.value = ''; input.focus(); after.innerHTML = ''; lab.tutor.say('Now measure again. What does it show this time?'); };
-        after.append(b);
+        chips.push({ label: r.next.label, run: async () => {
+          await lab.set({ [r.next.param]: r.next.value }, { keepOld: true });
+          input.value = ''; input.focus();
+          box.querySelector('.scale').innerHTML = '';
+          lab.tutor.say('Now measure again. What does it show this time?', { chips: [] });
+        } });
       }
       if (r.saveable) {
-        const b = el('<button type="button">Save to my lab record</button>');
-        b.onclick = async () => {
-          b.disabled = true;
-          try { await call(`labs/${lab.lab.id}/measure`, { idx: 0, value: String(v) }); b.textContent = 'Saved'; lab.saved = v; } catch (x) { b.disabled = false; notify(x.message); }
-        };
-        after.append(b);
+        chips.push({ label: 'Save to my lab record', run: async () => {
+          await call(`labs/${lab.lab.id}/measure`, { idx: 0, value: String(v) });
+          lab.saved = v;
+          lab.tutor.say(`Saved. ${v} ${unit} is in your lab record.`, { chips: lab.chips() });
+        } });
       }
       lab.paper.point(r.part);
-      lab.tutor.say(`${r.title} ${r.say}`);
+      lab.tutor.say(`${r.title} ${r.say}`, { chips: chips.length ? chips : lab.chips() });
     } catch (x) { notify(x.message); }
   });
   return box;
@@ -45,9 +46,10 @@ export function readingPanel(lab) {
 function scale(host, r) {
   const max = Math.max(...r.scale.map((s) => s.high), r.reading) * 1.06;
   const p = (v) => `${(100 * v) / max}%`;
-  const rows = r.scale.filter((s, k, a) => a.findIndex((q) => Math.abs(q.value - s.value) < 0.004 * max) === k);
-  host.innerHTML = rows.map((s, k) => `<span class="band ${s.target ? 'target' : ''}" style="left:${p(s.low)};width:${p(s.high - s.low)}"></span>
-    <span class="tag" style="left:${p(s.value)};--row:${k % 3}">${esc(s.name.replace(/^the /, ''))}</span>`).join('')
+  const near = r.scale.filter((q) => !q.target).sort((a, b) => Math.abs(a.value - r.reading) - Math.abs(b.value - r.reading))[0];
+  const target = r.scale.find((q) => q.target), low = near.value < target.value ? near : target;
+  host.innerHTML = r.scale.map((q) => `<span class="band ${q.target ? 'target' : ''}" style="left:${p(q.low)};width:${p(q.high - q.low)}"></span>`).join('')
+    + [target, near].map((q) => `<span class="tag ${q === low ? 'left' : ''}" style="left:${p(q.value)}">${esc(q.name.replace(/^the /, ''))}</span>`).join('')
     + `<span class="you" style="left:0"><b>${nice(r.reading)}</b></span>`;
   requestAnimationFrame(() => requestAnimationFrame(() => { host.querySelector('.you').style.left = p(r.reading); }));
 }
@@ -57,8 +59,9 @@ function scale(host, r) {
 export class Oral {
   constructor(lab, host, done) { this.lab = lab; this.host = host; this.done = done; this.at = 0; this.score = []; }
 
-  async start() {
+  async start(from) {
     this.questions = (await call(`tutor/${this.lab.key}/oral`, {})).questions;
+    this.at = Math.max(0, this.questions.findIndex((q) => q.id === from));
     this.ask();
   }
 
@@ -103,6 +106,10 @@ export class Oral {
 
   leave(finished) {
     const ideas = this.score.filter(Boolean).flatMap((s) => s.ideas), heard = ideas.filter((i) => i.heard).length;
+    if (ideas.length) {
+      const k = this.score.findIndex((q) => q && !q.done);
+      this.lab.remember({ missing: k < 0 ? null : { question: this.questions[k].id, idea: this.score[k].ideas.find((i) => !i.heard).label.toLowerCase() } });
+    }
     if (ideas.length) this.lab.log.push({ kind: 'oral', heard, of: ideas.length, missing: ideas.filter((i) => !i.heard).map((i) => i.label) });
     this.done();
     if (finished) this.lab.tutor.say(heard === ideas.length ? 'You explained every idea. You own this circuit.' : `You explained ${heard} of ${ideas.length} ideas. The rest are on your lab card.`);
@@ -132,7 +139,7 @@ export class Game {
 
   round() {
     const { box, g } = this;
-    box.querySelector('.verdict').innerHTML = `<p>Wave ${this.at + 1} of ${g.rounds.length}. The gray line is what it should look like.</p>`;
+    box.querySelector('.verdict').innerHTML = `<p>Wave ${this.at + 1} of ${g.rounds.length}. The gray line is the clean signal.</p>`;
     box.querySelectorAll('[data-id]').forEach((b) => { b.disabled = false; b.className = ''; });
     const r = g.rounds[this.at], c = box.querySelector('canvas'), t0 = performance.now(), at = this.at;
     const draw = (now) => {
@@ -141,7 +148,7 @@ export class Game {
       if (c.width !== w * d) { c.width = w * d; c.height = h * d; }
       const x = c.getContext('2d'), upto = Math.min(1, (now - t0) / 900);
       x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, w, h);
-      x.strokeStyle = '#d3dfcf';
+      x.strokeStyle = '#d3dfcf'; x.lineWidth = 1;
       for (let k = 0; k < w; k += 26) { x.beginPath(); x.moveTo(k, 0); x.lineTo(k, h); x.stroke(); }
       for (let k = h / 2 % 26; k < h; k += 26) { x.beginPath(); x.moveTo(0, k); x.lineTo(w, k); x.stroke(); }
       const line = (a, n) => { x.beginPath(); for (let k = 0; k < n; k++) x.lineTo((k / (a.length - 1)) * w, h / 2 - a[k] * h * 0.23); x.stroke(); };
@@ -185,7 +192,7 @@ export function labCard(lab, name) {
   const box = el(`<dialog class="card" aria-label="Lab card"><article>
     <header><h2>${esc(lab.lab.title)}</h2><p>${esc(name)}, ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</p></header>
     <section><h3>What I measured</h3>${reads.length ? `<table><tr><th>Reading</th><th>Circuit</th><th>What it showed</th></tr>${reads.map((r) => `<tr><td>${nice(r.reading)} ${r.unit}</td><td>${esc(set(r.settings))}</td><td>${words[r.verdict]}. ${esc(r.title)}</td></tr>`).join('')}</table>` : '<p>No readings yet. Open Check and type what your scope shows.</p>'}</section>
-    <section><h3>What I can explain</h3>${oral ? `<p>${oral.heard} of ${oral.of} ideas, in my own words.${oral.missing.length ? ` Still to learn: ${esc(oral.missing.join('. '))}.` : ''}</p>` : '<p>Not tried yet.</p>'}${game ? `<p>Waveform faults: I found ${game.you} of ${game.of}, the neural network ${game.net}.</p>` : ''}</section>
+    <section><h3>What I can explain</h3>${oral ? `<p>${oral.heard} of ${oral.of} ideas, in my own words.${oral.missing.length ? ` Still to learn: ${esc(oral.missing.join('. '))}.` : ''}</p>` : '<p>Spoken exam not tried yet.</p>'}${game ? `<p>Waveform faults: I found ${game.you} of ${game.of}, the neural network ${game.net}.</p>` : ''}</section>
     <section><h3>In my own words</h3><textarea rows="3" maxlength="600" placeholder="I thought… I measured… I changed my mind because…"></textarea></section>
     <footer><p>Circuit now: ${esc(set(lab.settings()))}. ${esc(lab.sim.headline.label)} ${nice(lab.sim.headline.value)} ${lab.sim.headline.unit}, from ngspice.</p>
     <div><button type="button" data-close>Close</button><button type="button" class="main" data-print>Print or save as PDF</button></div></footer></article></dialog>`);

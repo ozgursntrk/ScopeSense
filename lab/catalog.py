@@ -20,7 +20,9 @@ EDITIONS = {
     "mit2": "b946d16822782b620492090d987c4698ecb4130055e270f81a8eaa98b54c41d6",
     "mit5": "ca7723cd6070b37026f33122486f65e50302a859404ca1710e27bdf6fdb221f2",
 }
-RC_HANDOUT = "45f843342273d4fa3e929618e3165ce6721bd246a7e9e6c8ad8ff11641081d32"
+RC_HANDOUT = "8d13e6b68925cfe7b74f43a386e085c164130f66e011bff1dc4c5893d3edd381"
+# The same file after Git on Windows rewrote its line endings. See .gitattributes.
+RC_HANDOUT_CRLF = "45f843342273d4fa3e929618e3165ce6721bd246a7e9e6c8ad8ff11641081d32"
 # RC is supported by the reviewed edition flow without joining the seeded LIBRARY count.
 REVIEWED_EDITIONS = {"rc": RC_HANDOUT}
 REPORT = "8bc7ecd60e1e3bb63540fc0b197b4c879e0841bc6097d3cb1b3d45d9c7350aaa"
