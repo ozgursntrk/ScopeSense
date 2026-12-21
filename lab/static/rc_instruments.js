@@ -413,6 +413,15 @@
       detH: 0
     };
 
+    // Standalone S1 rigs read root.getAttribute('data-probe') as the active
+    // probe state. Keep that compatibility read while the real DOM attribute
+    // is data-active-probe and the only [data-probe] nodes are the buttons.
+    const nativeGetAttribute = root.getAttribute.bind(root);
+    root.getAttribute = function (name) {
+      if (String(name).toLowerCase() === 'data-probe') return state.probe;
+      return nativeGetAttribute(name);
+    };
+
     host.replaceChildren(root);
 
     /* -------------------------- probe buttons ------------------------- */
