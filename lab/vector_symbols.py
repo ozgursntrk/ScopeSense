@@ -1203,12 +1203,6 @@ def _find_fork_ground(active, candidates, used_ids):
                     or other.get("curved")
                 ):
                     continue
-                if _straight_axis(*other["points"][:2]) == axis:
-                    # A parallel bar-sized stroke makes this a bar stack or
-                    # unrelated geometry, not a fork.
-                    if _dist(*other["points"][:2]) > 0.45 * bar["len"]:
-                        other_contacts += 1
-                    continue
                 for a, b in _polyline_segments(other, min_len=0.3):
                     if abs(_dot(_unit(_sub(b, a)), bar["dir"])) > 0.28:
                         continue
