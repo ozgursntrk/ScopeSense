@@ -12,10 +12,11 @@ from __future__ import annotations
 import base64
 import json
 import os
-import shutil
+import secrets
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -26,7 +27,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 HELPER = ROOT / "tools" / "bode_phase4_ui_test.js"
 NET = (ROOT / "examples" / "RC.net").read_text(encoding="utf-8")
-PROFILE = ROOT / "tmp" / "chrome-profile-phase4"
 SERVER_LOG = ROOT / "tmp" / "phase4-browser-server.log"
 
 
@@ -309,7 +309,7 @@ def setup_data(base):
     }
 
 
-def main():
+def run(profile):
     checks = []
     results = {}
 
@@ -355,8 +355,6 @@ def main():
     base = f"http://127.0.0.1:{port}"
     server = Server(port)
     server.start()
-    if PROFILE.exists():
-        shutil.rmtree(PROFILE, ignore_errors=True)
     chrome_port = free_port()
     chrome = subprocess.Popen(
         [
@@ -367,7 +365,7 @@ def main():
             "--no-default-browser-check",
             f"--remote-debugging-port={chrome_port}",
             "--remote-debugging-address=127.0.0.1",
-            f"--user-data-dir={PROFILE}",
+            f"--user-data-dir={profile}",
             "--window-size=1365,950",
             "about:blank",
         ],
@@ -673,4 +671,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    (ROOT / "tmp").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "tmp", ignore_cleanup_errors=True) as temp:
+        os.environ["SCOPE_HOME"] = temp
+        os.environ["POSTGRES_HOST"] = ""
+        os.environ["DJANGO_SECRET_KEY"] = secrets.token_hex(48)
+        run(Path(temp) / "chrome")
