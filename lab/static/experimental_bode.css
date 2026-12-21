@@ -1,0 +1,341 @@
+/* Experimental Bode Studio — local styles, no external assets. */
+.bode-studio {
+  margin-top: 20px;
+  overflow: hidden;
+}
+.bode-studio .card + .card { margin-top: 18px; }
+.bode-studio-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.bode-studio-head h2 { margin-bottom: 4px; }
+.bode-studio-head p { margin: 0; }
+.bode-panel {
+  border: 1px solid #dce5ea;
+  border-radius: 12px;
+  padding: 18px;
+  background: #f9fbfc;
+  min-width: 0;
+}
+.bode-panel + .bode-panel { margin-top: 16px; }
+.bode-panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.bode-panel-title h3 {
+  font-size: 15px;
+  letter-spacing: -0.2px;
+  margin: 0;
+}
+.bode-file-input {
+  border: 1px dashed #9bb7c3;
+  border-radius: 10px;
+  padding: 12px;
+  background: #ffffff;
+  margin: 8px 0;
+}
+.bode-file-input input { margin-top: 6px; }
+.bode-file-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  max-height: 168px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.bode-file-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #edf4f6;
+  font-size: 13px;
+}
+.bode-file-item span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bode-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.bode-channel-grid label { margin: 0; }
+.bode-channel-meta {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.bode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #244459;
+  background: #e8f1f4;
+  border-radius: 99px;
+  padding: 4px 9px;
+  font-weight: 600;
+}
+.bode-chip strong { font-weight: 700; }
+.bode-manual-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.bode-manual-grid label { margin: 0; }
+.bode-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.bode-action-row button { flex: 0 0 auto; }
+.bode-table-wrap {
+  overflow-x: auto;
+  margin-top: 12px;
+  border: 1px solid #dce5ea;
+  border-radius: 10px;
+  background: white;
+}
+.bode-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.bode-table th, .bode-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid #e8eef1;
+  text-align: left;
+  vertical-align: top;
+}
+.bode-table th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: #536b7b;
+  white-space: nowrap;
+  background: #f3f8f9;
+}
+.bode-table tr:last-child td { border-bottom: 0; }
+.bode-table .num { font-family: Consolas, monospace; white-space: nowrap; }
+.bode-table td.bode-actions-cell { white-space: nowrap; }
+.bode-table small { display: block; margin-top: 3px; color: #7a5a13; max-width: 260px; overflow-wrap: anywhere; }
+.bode-badge {
+  display: inline-block;
+  border-radius: 99px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.bode-badge.ok { background: #dff6ec; color: #06624d; }
+.bode-badge.warn { background: #fff1cb; color: #805512; }
+.bode-badge.bad { background: #ffe6e5; color: #ab302c; }
+.bode-badge.neutral { background: #e9eff3; color: #39566c; }
+.bode-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.bode-metric {
+  border: 1px solid #dce5ea;
+  border-radius: 10px;
+  background: white;
+  padding: 12px;
+  min-width: 0;
+}
+.bode-metric small {
+  display: block;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #536b7b;
+}
+.bode-metric b {
+  display: block;
+  font-size: 19px;
+  letter-spacing: -0.4px;
+  margin: 4px 0 2px;
+  overflow-wrap: anywhere;
+}
+.bode-metric span {
+  display: block;
+  font-size: 12px;
+  color: #536b7b;
+  overflow-wrap: anywhere;
+}
+.bode-metric.muted b { color: #6b7f8c; font-size: 15px; }
+.bode-notice {
+  border-radius: 10px;
+  padding: 11px 13px;
+  margin-top: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.bode-notice.info { background: #e9f7f4; color: #16594f; }
+.bode-notice.warn { background: #fff5de; color: #784407; }
+.bode-notice.error { background: #ffe6e5; color: #8f2723; }
+.bode-notice ul { margin: 6px 0 0; }
+.bode-plot-shell {
+  margin-top: 14px;
+  border-radius: 14px;
+  background: #0d293c;
+  border: 1px solid #1f4a60;
+  padding: 14px;
+  color: #e7f4f8;
+}
+.bode-plot-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.bode-plot-toolbar h3 {
+  color: #ffffff;
+  font-size: 16px;
+  margin: 0;
+}
+.bode-plot-toolbar .bode-toolbar-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bode-plot-btn {
+  background: #164259;
+  color: #e7f4f8;
+  border: 1px solid #2b6179;
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 12px;
+  min-height: 30px;
+}
+.bode-plot-btn:hover { background: #1e526d; }
+.bode-plot-btn:focus-visible { outline: 2px solid #68c6ba; outline-offset: 2px; }
+.bode-plot-legend {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #b5cbd7;
+  margin-bottom: 8px;
+}
+.bode-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.bode-legend-line {
+  display: inline-block;
+  width: 24px;
+  height: 0;
+  border-top: 2.5px solid #4fe0c4;
+}
+.bode-legend-line.theory { border-top: 2.5px dashed #ffb45c; }
+.bode-legend-line.ref { border-top: 2px dashed #ffd166; }
+.bode-legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #4fe0c4;
+}
+.bode-legend-dot.bad {
+  border-radius: 2px;
+  background: transparent;
+  border: 2px solid #ff6b6b;
+  width: 8px;
+  height: 8px;
+}
+.bode-plot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.bode-plot-card {
+  background: #0a2132;
+  border: 1px solid #20475d;
+  border-radius: 12px;
+  padding: 8px 8px 4px;
+  min-width: 0;
+}
+.bode-plot-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 0;
+}
+.bode-plot-card-head b { color: #ffffff; font-size: 14px; }
+.bode-plot-card-head span { color: #9fbccb; font-size: 11px; }
+.bode-plot-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+canvas.bode-canvas {
+  display: block;
+  width: 100%;
+  height: 280px;
+  margin: 0;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+.bode-tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 4;
+  background: rgba(5, 21, 32, 0.97);
+  border: 1px solid #3e7189;
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: #e7f4f8;
+  font-size: 11.5px;
+  line-height: 1.5;
+  min-width: 160px;
+  max-width: min(270px, 82vw);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  display: none;
+}
+.bode-tooltip b { color: #7cebd9; }
+.bode-tooltip .theory { color: #ffb45c; }
+.bode-tooltip .bad { color: #ff8d8d; }
+.bode-launcher {
+  margin-top: 18px;
+}
+.bode-launcher .bode-file-input { margin-top: 10px; }
+@media (max-width: 1050px) {
+  .bode-plot-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 880px) {
+  .bode-channel-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bode-manual-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bode-panel { padding: 14px; }
+  .bode-plot-shell { padding: 10px; }
+  canvas.bode-canvas { height: 250px; }
+}
+@media (max-width: 520px) {
+  .bode-channel-grid, .bode-manual-grid { grid-template-columns: 1fr; }
+  .bode-studio-head { gap: 6px; }
+  .bode-panel { padding: 11px; }
+  .bode-plot-shell { padding: 8px; }
+  .bode-plot-card { padding: 5px 4px 2px; }
+  canvas.bode-canvas { height: 225px; }
+  .bode-action-row button { flex: 1 1 auto; }
+  .bode-metric b { font-size: 17px; }
+}
