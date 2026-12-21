@@ -320,3 +320,63 @@ class WaveformAnalysisTests(SimpleTestCase):
         self.assertFalse(pwm["reliability"]["rise_time"]["reliable"])
         self.assertFalse(pwm["reliability"]["thd_percent"]["auto_usable"])
         self.assertIsNotNone(pwm["resolution"]["sample_rate_note"])
+
+    def test_phase3_impulse_example_and_multi_tone_example(self):
+        t = np.arange(1600) / 16000.0
+        glitch = np.sin(2.0 * np.pi * 100.0 * t)
+        glitch[400] = 4.0
+        impulse = analyze_waveform(t, glitch, known_zero=True)
+        self.assertEqual(impulse["type"], "sine")
+        self.assertAlmostEqual(impulse["vpp"], 5.0, delta=0.05)
+        self.assertAlmostEqual(impulse["raw_vpp"], 5.0, delta=0.05)
+        self.assertTrue(impulse["impulse_detected"])
+        self.assertEqual(impulse["transient_evidence"]["support_samples"], 1)
+        self.assertEqual(impulse["artifact_vs_physical"], "ambiguous")
+        self.assertLess(impulse["robust_vpp"], 2.3)
+        self.assertGreater(impulse["robust_vpp"], 1.7)
+        self.assertFalse(impulse["auto_evaluation_eligible"])
+        self.assertTrue(impulse["reliability"]["frequency"]["reliable"])
+        self.assertFalse(impulse["reliability"]["vpp"]["auto_usable"])
+
+        multi = analyze_waveform(
+            t,
+            np.sin(2.0 * np.pi * 100.0 * t)
+            + 0.15 * np.sin(2.0 * np.pi * 310.0 * t),
+            known_zero=True,
+        )
+        self.assertEqual(multi["type"], "multi_tone")
+        self.assertEqual(multi["dominant_waveform"], "sine")
+        self.assertAlmostEqual(multi["frequency"], 100.0, delta=1.0)
+        self.assertAlmostEqual(multi["non_harmonic_amplitude_ratio"], 0.15, delta=0.02)
+        self.assertAlmostEqual(multi["thd_plus_n_percent"], 15.0, delta=2.0)
+        self.assertLess(multi["spectral_purity"], 0.92)
+        self.assertFalse(multi["auto_evaluation_eligible"])
+        self.assertIn("multi_tone_spectral_impurity", multi["auto_evaluation_blockers"])
+        self.assertFalse(multi["reliability"]["frequency"]["auto_usable"])
+
+    def test_phase3_per_measurement_auto_policy_paths(self):
+        t = np.arange(160) / 8000.0
+        aliased = analyze_waveform(
+            t, np.sin(2.0 * np.pi * 3360.0 * t), known_zero=True
+        )
+        self.assertTrue(aliased["aliasing_risk"])
+        self.assertFalse(aliased["auto_evaluation_eligible"])
+        self.assertFalse(aliased["reliability"]["frequency"]["auto_usable"])
+
+        clipped_t = np.arange(1001) / 200000.0
+        clipped_u = TWO_PI * 1000.0 * clipped_t
+        clipped = analyze_waveform(
+            clipped_t,
+            np.clip(1.2 * np.sin(clipped_u + 0.2), -0.72, 0.72),
+            known_zero=True,
+        )
+        self.assertEqual(clipped["type"], "clipped_sine")
+        self.assertTrue(clipped["reliability"]["frequency"]["auto_usable"])
+        self.assertFalse(clipped["reliability"]["vpp"]["auto_usable"])
+        self.assertFalse(clipped["auto_evaluation_eligible"])
+        self.assertIn(
+            "clipping_limits_source_measurement",
+            clipped["auto_evaluation_blockers"],
+        )
+        self.assertIn("auto_evaluation_policy", clipped)
+        self.assertIn("per_measurement", clipped["auto_evaluation_policy"])
