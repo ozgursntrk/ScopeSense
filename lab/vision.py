@@ -136,10 +136,27 @@ def locate(raw):
         )
     )
     if border_dark > 0.85:
-        rect = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
-        return Screen(img, img, rect, "grid", (0, 0, 1, 1), (10, 8))
+        strips = [
+            sm[:edge, :].reshape(-1, 3),
+            sm[-edge:, :].reshape(-1, 3),
+            sm[:, :edge].reshape(-1, 3),
+            sm[:, -edge:].reshape(-1, 3),
+        ]
+        border_median = np.median(np.concatenate(strips), axis=0)
+        centre = sm[height // 4 : 3 * height // 4, width // 4 : 3 * width // 4]
+        centre_median = np.median(centre.reshape(-1, 3), axis=0)
+        # A dark room background can also make every edge dark. Only skip contour
+        # search when the frame really shares the graticule's background colour.
+        if np.linalg.norm(border_median - centre_median) < 20:
+            rect = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
+            return Screen(img, img, rect, "grid", (0, 0, 1, 1), (10, 8))
     hh, ss, v = cv2.split(hsv)
     cool = (hh > 63) & (hh < 145) & (ss > 65)
+    # Boundary gradient strength separates the real screen edge from JPEG chroma
+    # halos or faint masks that otherwise win by enclosing a slightly larger area.
+    grad_x = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    grad_y = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    grad_mag = cv2.magnitude(grad_x, grad_y)
     best = 0
     rect = None
     masks = [((gray < k) | cool).astype("uint8") * 255 for k in (60, 90, 120)]
@@ -178,16 +195,34 @@ def locate(raw):
                 )
                 hue, sat, light = cv2.split(sample)
                 background = np.mean((light < 125) | ((hue > 65) & (hue < 143) & (sat > 65)))
-                signal = (hue > 14) & (hue < 110) & (sat > 60) & (light > 120)
+                coloured = ((hue > 14) & (hue < 115)) | ((hue > 128) & (hue < 172))
+                signal = coloured & (
+                    ((sat > 60) & (light > 120)) | ((sat > 105) & (light > 70))
+                )
                 spread = signal[12:90, 10:120].any(0).mean()
                 if background < 0.72 or spread < 0.08:
                     continue
+                edge_strength = []
+                p_int = np.round(p).astype(int)
+                for edge_i in range(4):
+                    a_pt = p_int[edge_i]
+                    b_pt = p_int[(edge_i + 1) % 4]
+                    steps = max(2, int(np.linalg.norm(b_pt - a_pt) / 6.0))
+                    for fraction in np.linspace(0.0, 1.0, steps, endpoint=False):
+                        x_pt = int(round(a_pt[0] * (1.0 - fraction) + b_pt[0] * fraction))
+                        y_pt = int(round(a_pt[1] * (1.0 - fraction) + b_pt[1] * fraction))
+                        x_pt = max(0, min(width - 1, x_pt))
+                        y_pt = max(0, min(height - 1, y_pt))
+                        edge_strength.append(float(grad_mag[y_pt, x_pt]))
+                mean_edge = float(np.mean(edge_strength)) if edge_strength else 0.0
+                edge_factor = 0.25 + min(1.0, mean_edge / 30.0)
                 score = (
                     min(lens[1] / lens[3], lens[3] / lens[1], lens[2] / lens[0], lens[0] / lens[2])
                     ** 0.55
                     * area**0.5
                     * (background + 0.7 * spread)
                     * min(area / cv2.contourArea(p), 1)
+                    * edge_factor
                 )
                 if score > best:
                     best, rect = score, p / scale
@@ -198,7 +233,12 @@ def locate(raw):
     small = cv2.resize(panel, (200, 120))
     a, b, c = cv2.split(cv2.cvtColor(small, cv2.COLOR_RGB2HSV))
     blue = (a > 62) & (a < 135) & (b > 68) & (c > 90)
-    band = blue[13:103, 169:195].mean()
+    # Thin grid lines and trace strokes in low-resolution photos must not look like a
+    # solid side-menu colour band; opening keeps only a real thick UI region.
+    blue_solid = cv2.morphologyEx(
+        blue.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)
+    ).astype(bool)
+    band = blue_solid[13:103, 169:195].mean()
     aspect = panel.shape[1] / panel.shape[0]
     dark_blue = np.mean(
         (a[60:106, 20:165] > 109)
