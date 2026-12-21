@@ -683,3 +683,58 @@ class TransientMetricsTests(SimpleTestCase):
         self.assertFalse(invalid["applicable"])
         missing_output = compute_transient_metrics(result, output="not_a_node")
         self.assertEqual(missing_output["status"], "invalid")
+
+
+class TransientBenchmarkSmokeTests(SimpleTestCase):
+    def test_benchmark_deterministic_and_ngspice_smoke(self):
+        from tools import transient_validation_bench as bench
+
+        first = bench.generate_variations(count=1000, seed=5)
+        second = bench.generate_variations(count=1000, seed=5)
+        self.assertGreaterEqual(len(first), 1000)
+        self.assertEqual(
+            [(v["id"], v["netlist"], v["time_points"]) for v in first],
+            [(v["id"], v["netlist"], v["time_points"]) for v in second],
+        )
+        self.assertEqual(set(v["family"] for v in first), set(bench.FAMILIES))
+        subset = []
+        for family in bench.FAMILIES:
+            subset.extend([v for v in first if v["family"] == family][:2])
+        report = bench.evaluate(
+            subset,
+            seed=5,
+            count=len(subset),
+            ngspice_samples=3,
+            chunk_size=8,
+        )
+        analytic = report["analytic_comparison"]
+        self.assertEqual(analytic["failed_variations"], 0)
+        self.assertGreater(analytic["solved_variations"], 0)
+        self.assertLess(analytic["voltage_error"]["normalized_pooled"]["max"], 0.1)
+        self.assertLess(analytic["current_error"]["normalized_pooled"]["max"], 0.2)
+        self.assertLess(analytic["kcl_max_residual"]["max"], 1e-8)
+        self.assertLess(analytic["kvl_max_residual"]["max"], 1e-7)
+        self.assertGreater(
+            analytic["time_constant_relative_error"]["all"]["count"], 0
+        )
+        self.assertLess(
+            analytic["time_constant_relative_error"]["all"]["max"], 0.05
+        )
+        self.assertLess(
+            analytic["overshoot"]["underdamped_absolute_percent_error"]["max"],
+            2.0,
+        )
+        self.assertGreater(analytic["sine"]["magnitude_abs_error"]["count"], 0)
+        self.assertLess(analytic["sine"]["magnitude_abs_error"]["max"], 0.01)
+        self.assertLess(analytic["sine"]["phase_deg_error"]["max"], 0.5)
+        ng = report["ngspice_comparison"]
+        self.assertGreaterEqual(ng["representative_successful"], 3)
+        self.assertEqual(ng["representative_failed"], 0)
+        self.assertGreater(ng["metrics"]["solver_voltage_mae"]["count"], 0)
+        self.assertLess(ng["metrics"]["solver_voltage_normalized_max"]["max"], 0.05)
+        self.assertLess(ng["metrics"]["solver_current_normalized_max"]["max"], 0.15)
+        text = bench.format_report(report)
+        self.assertIn("Independent transient validation benchmark", text)
+        self.assertIn("stiff single-pole ringing probe", text)
+        self.assertIn("RLC numerical damping probe", text)
+        json.dumps(report, allow_nan=False)
