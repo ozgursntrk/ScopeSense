@@ -1,19 +1,21 @@
-"""Coordinate normalization, exact inverse mapping, and adaptive multi-scale verification.
+"""Reversible affine normalization (orientation, shear, scale) and adaptive verification.
 
-Wraps the core vector tracer so every figure is analyzed inside a canonical 1.0x
-coordinate space determined by :mod:`lab.vector_scale`, then mapped back to
-exact original PDF coordinates (for overlays, SVG views, and review evidence).
+Wraps the core vector tracer so every figure is analyzed inside a canonical
+axis-aligned 1.0x coordinate space determined by :mod:`lab.vector_orientation`
+and :mod:`lab.vector_scale` via :class:`lab.vector_transform.AffineFrame`, then
+mapped back to exact original PDF coordinates (for overlays, SVG views, and
+review evidence).
 
 Efficiency & confidence discipline:
-- High-confidence primary scale estimates with electrically clean graphs execute
-  in a SINGLE pass (zero brute-force overhead).
-- Only when primary scale confidence is low or structural red flags appear
-  (abstention, shorted component pins, unresolved junction conflicts, or low
-  connectivity) are at most 2 alternative scale hypotheses evaluated and scored
-  for electrical/geometric consistency.
-- If competing scale hypotheses yield conflicting topologies with close scores,
-  graph confidence is lowered and a ``scale_ambiguity`` review unknown is added
-  so ambiguous extractions are never reported as confident.
+- High-confidence primary orientation & scale estimates with electrically clean
+  graphs execute in a SINGLE pass (zero brute-force overhead).
+- Only when primary orientation/scale confidence is low or structural red flags
+  appear (abstention, shorted pins, unresolved junction conflicts, or low
+  connectivity) are at most 2 alternative hypotheses evaluated and scored for
+  electrical/geometric consistency.
+- If competing hypotheses yield conflicting topologies with close scores, graph
+  confidence is lowered (<= 0.58) and an explicit review unknown is recorded so
+  ambiguous extractions are never reported as confident.
 """
 
 from __future__ import annotations
@@ -21,71 +23,42 @@ from __future__ import annotations
 import math
 from collections import Counter
 
-from . import vector_scale
+from . import vector_orientation, vector_scale, vector_transform
 
 
-def normalize_figure(figure, sx, sy=None):
-    """Return a scale-normalized shallow copy of ``figure`` and its transform dict."""
-    sx = max(0.05, float(sx))
-    sy = sx if sy is None else max(0.05, float(sy))
-    s_geom = math.sqrt(sx * sy)
-
-    def _norm_stroke(stroke):
-        pts = tuple((float(p[0]) / sx, float(p[1]) / sy) for p in stroke["points"])
-        b = stroke["bbox"]
-        w_raw = float(stroke.get("width", 1.0))
-        norm_w = round(w_raw / s_geom, 4) if w_raw > 0 else 0.0
-        return {
-            **stroke,
-            "points": pts,
-            "bbox": (float(b[0]) / sx, float(b[1]) / sy, float(b[2]) / sx, float(b[3]) / sy),
-            "width": norm_w,
-        }
-
-    def _norm_label(label):
-        b = label["bbox"]
-        out = {
-            **label,
-            "bbox": (float(b[0]) / sx, float(b[1]) / sy, float(b[2]) / sx, float(b[3]) / sy),
-        }
-        if "size" in out and out["size"] is not None:
-            out["size"] = float(out["size"]) / sy
-        if "x" in out and out["x"] is not None:
-            out["x"] = float(out["x"]) / sx
-        if "y" in out and out["y"] is not None:
-            out["y"] = float(out["y"]) / sy
-        return out
-
-    fb = figure["bbox"]
-    norm = {
-        **figure,
-        "drawable": [_norm_stroke(s) for s in figure["drawable"]],
-        "fills": [_norm_stroke(s) for s in figure["fills"]],
-        "labels": [_norm_label(lb) for lb in figure.get("labels", ())],
-        "bbox": (float(fb[0]) / sx, float(fb[1]) / sy, float(fb[2]) / sx, float(fb[3]) / sy),
+def normalize_figure(figure, sx, sy=None, *, theta_deg=0.0, shear_deg=0.0):
+    """Return a normalized shallow copy of ``figure`` and its reversible transform dict."""
+    frame = vector_transform.AffineFrame.for_figure(
+        figure,
+        theta_deg=theta_deg,
+        shear_deg=shear_deg,
+        sx=sx,
+        sy=sy,
+    )
+    norm, norm_page = frame.transform_figure(figure)
+    transform = {
+        "sx": frame.sx,
+        "sy": frame.sy,
+        "s_geom": frame.s_geom,
+        "theta_deg": frame.theta_deg,
+        "shear_deg": frame.shear_deg,
+        "frame": frame,
+        "norm_page_size": norm_page,
     }
-    transform = {"sx": sx, "sy": sy, "s_geom": s_geom}
     return norm, transform
-
-
-def _inv_pt(pt, sx, sy):
-    return [round(float(pt[0]) * sx, 2), round(float(pt[1]) * sy, 2)]
-
-
-def _inv_box(box, sx, sy):
-    return [
-        round(float(box[0]) * sx, 2),
-        round(float(box[1]) * sy, 2),
-        round(float(box[2]) * sx, 2),
-        round(float(box[3]) * sy, 2),
-    ]
 
 
 def denormalize_result(result, transform, orig_figure, page_size, *, scale_meta=None):
     """Map every spatial coordinate in a traced result back to original PDF space."""
-    sx = float(transform["sx"])
-    sy = float(transform["sy"])
-    s_geom = float(transform["s_geom"])
+    frame = transform.get("frame")
+    if frame is None:
+        frame = vector_transform.AffineFrame.for_figure(
+            orig_figure,
+            theta_deg=float(transform.get("theta_deg", 0.0)),
+            shear_deg=float(transform.get("shear_deg", 0.0)),
+            sx=float(transform["sx"]),
+            sy=float(transform["sy"]),
+        )
     graph = result["graph"]
 
     if isinstance(graph.get("source"), dict):
@@ -95,46 +68,69 @@ def denormalize_result(result, transform, orig_figure, page_size, *, scale_meta=
 
     for comp in graph.get("components", ()):
         if comp.get("bbox") and len(comp["bbox"]) == 4:
-            comp["bbox"] = _inv_box(comp["bbox"], sx, sy)
-        if abs(sx - sy) > 1e-4 and comp.get("orientation") is not None:
-            rad = math.radians(float(comp["orientation"]))
-            comp["orientation"] = round(
-                math.degrees(math.atan2(math.sin(rad) * sy, math.cos(rad) * sx)), 2
-            )
+            comp["bbox"] = frame.inv_bbox_rounded(comp["bbox"])
+        if comp.get("orientation") is not None and (
+            not frame.is_axis_aligned or abs(frame.sx - frame.sy) > 1e-4
+        ):
+            comp["orientation"] = frame.inv_orientation_deg(comp["orientation"])
         for pin in comp.get("pins", ()):
             if pin.get("point") is not None:
-                pin["point"] = _inv_pt(pin["point"], sx, sy)
+                pin["point"] = frame.inv_pt_rounded(pin["point"])
         for ev in comp.get("evidence", ()):
             if isinstance(ev, dict) and isinstance(ev.get("point"), (list, tuple)) and len(ev["point"]) == 2:
-                ev["point"] = _inv_pt(ev["point"], sx, sy)
+                ev["point"] = frame.inv_pt_rounded(ev["point"])
 
     for wire in graph.get("wires", ()):
-        wire["points"] = [_inv_pt(p, sx, sy) for p in wire.get("points", ())]
+        wire["points"] = [frame.inv_pt_rounded(p) for p in wire.get("points", ())]
         for ev in wire.get("evidence", ()):
             if isinstance(ev, dict) and isinstance(ev.get("gap"), (int, float)):
-                ev["gap"] = round(float(ev["gap"]) * s_geom, 2)
+                ev["gap"] = frame.inv_scalar(ev["gap"])
 
     for junc in graph.get("junctions", ()):
         if junc.get("point") is not None:
-            junc["point"] = _inv_pt(junc["point"], sx, sy)
+            junc["point"] = frame.inv_pt_rounded(junc["point"])
         for ev in junc.get("evidence", ()):
             if isinstance(ev, dict):
                 if isinstance(ev.get("radius"), (int, float)):
-                    ev["radius"] = round(float(ev["radius"]) * s_geom, 2)
+                    ev["radius"] = frame.inv_scalar(ev["radius"])
                 if isinstance(ev.get("overshoot"), (int, float)):
-                    ev["overshoot"] = round(float(ev["overshoot"]) * s_geom, 2)
+                    ev["overshoot"] = frame.inv_scalar(ev["overshoot"])
+
+    # Restore exact original PDF label bboxes when available (zero rotated-AABB inflation).
+    orig_labels = orig_figure.get("labels") or ()
+    orig_by_id = {lb.get("id"): lb.get("bbox") for lb in orig_labels if lb.get("id") is not None}
+    orig_by_text: dict[str, list[tuple[float, float, tuple]]] = {}
+    for lb in orig_labels:
+        ob = lb.get("bbox")
+        if ob and len(ob) == 4:
+            txt = str(lb.get("text") or "").strip()
+            oc = ((float(ob[0]) + float(ob[2])) / 2.0, (float(ob[1]) + float(ob[3])) / 2.0)
+            orig_by_text.setdefault(txt, []).append((oc[0], oc[1], tuple(float(v) for v in ob)))
 
     for label in graph.get("labels", ()):
-        if label.get("bbox") and len(label["bbox"]) == 4:
-            label["bbox"] = _inv_box(label["bbox"], sx, sy)
+        lid = label.get("id")
+        if lid is not None and lid in orig_by_id and orig_by_id[lid]:
+            label["bbox"] = [round(float(v), 2) for v in orig_by_id[lid]]
+        elif label.get("bbox") and len(label["bbox"]) == 4:
+            inv_b = frame.inv_bbox_rounded(label["bbox"])
+            txt = str(label.get("text") or "").strip()
+            candidates = orig_by_text.get(txt)
+            if candidates and not frame.is_axis_aligned:
+                icx = (inv_b[0] + inv_b[2]) / 2.0
+                icy = (inv_b[1] + inv_b[3]) / 2.0
+                best_ob = min(candidates, key=lambda item: math.hypot(item[0] - icx, item[1] - icy))
+                if math.hypot(best_ob[0] - icx, best_ob[1] - icy) <= max(6.0, 2.5 * frame.linear_scale):
+                    label["bbox"] = [round(v, 2) for v in best_ob[2]]
+                    continue
+            label["bbox"] = inv_b
 
     for port in graph.get("ports", ()):
         if port.get("point") is not None:
-            port["point"] = _inv_pt(port["point"], sx, sy)
+            port["point"] = frame.inv_pt_rounded(port["point"])
 
     for unk in graph.get("unknowns", ()):
         if unk.get("points"):
-            unk["points"] = [_inv_pt(p, sx, sy) for p in unk["points"]]
+            unk["points"] = [frame.inv_pt_rounded(p) for p in unk["points"]]
 
     # Restore exact un-rounded original PDF strokes & fills for overlays/SVG.
     if "source" in graph:
@@ -191,7 +187,6 @@ def _graph_topology_signature(graph):
     model_counts = tuple(
         sorted(Counter((c.get("kind"), c.get("model") or "") for c in comps).items())
     )
-    # Degree multiset of nets (number of component pins per net, separating ground "0").
     net_degs = Counter()
     gnd_deg = 0
     for c in comps:
@@ -234,8 +229,6 @@ def score_traced_graph(result, info, figure):
     conflicts = sum(
         1 for u in graph.get("unknowns", ()) if u.get("kind") == "ambiguous_pin_junction"
     )
-    # An inferred drive source when a drawn signal voltage source ALREADY exists
-    # indicates a broken input wire (open op-amp pin) that split the source away.
     has_drawn_v = any(
         c.get("kind") == "V" and not c.get("inferred") and c.get("subtype") != "supply"
         for c in comps
@@ -247,7 +240,6 @@ def score_traced_graph(result, info, figure):
     broken_drive = 1 if (has_drawn_v and has_inferred_drive) else 0
     conn_ratio = connected_pins / max(total_pins, 1)
 
-    # Stroke coverage: fraction of drawable strokes accounted for by components + wires.
     total_strokes = max(len(figure.get("drawable", ())), 1)
     explained = set()
     for c in drawn_comps:
@@ -305,22 +297,43 @@ def trace_figure_normalized(
     trace_fn,
     local_tables=None,
 ):
-    """Run ``trace_fn`` in per-figure normalized coordinates with adaptive verification."""
-    scale_info = figure.get("scale_info") or vector_scale.estimate_figure_scale(
-        figure["drawable"],
-        figure["fills"],
-        figure.get("labels", ()),
-        figure["bbox"],
-    )
-    aniso = float(scale_info.get("anisotropy", 1.0))
-    is_aniso = bool(scale_info.get("anisotropic"))
-    ax = math.sqrt(aniso) if is_aniso else 1.0
-    ay = (1.0 / ax) if is_aniso else 1.0
+    """Run ``trace_fn`` in per-figure orientation- & scale-normalized coordinates."""
+    ori_info = figure.get("orientation_info")
+    if ori_info is None:
+        ori_info = vector_orientation.estimate_figure_orientation(
+            figure["drawable"],
+            figure["fills"],
+            figure.get("labels", ()),
+            figure["bbox"],
+        )
 
-    def _run_scale(s_val):
+    primary_theta = float(ori_info.get("theta_deg", 0.0))
+    primary_shear = float(ori_info.get("shear_deg", 0.0))
+    ori_conf = float(ori_info.get("confidence", 0.85))
+
+    primary_scale_info = figure.get("scale_info")
+    if primary_scale_info is None:
+        primary_scale_info, ori_info = vector_scale.estimate_figure_scale_oriented(
+            figure["drawable"],
+            figure["fills"],
+            figure.get("labels", ()),
+            figure["bbox"],
+            orientation_info=ori_info,
+        )
+
+    def _run_candidate(theta_val, shear_val, s_val, scale_info_for_ori):
+        aniso = float(scale_info_for_ori.get("anisotropy", 1.0))
+        is_aniso = bool(scale_info_for_ori.get("anisotropic"))
+        ax = math.sqrt(aniso) if is_aniso else 1.0
+        ay = (1.0 / ax) if is_aniso else 1.0
         sx, sy = s_val * ax, s_val * ay
-        norm_fig, transform = normalize_figure(figure, sx, sy)
-        norm_page_size = (float(page_size[0]) / sx, float(page_size[1]) / sy)
+        norm_fig, transform = normalize_figure(
+            figure, sx, sy, theta_deg=theta_val, shear_deg=shear_val
+        )
+        if transform["frame"].is_axis_aligned:
+            norm_page_size = (float(page_size[0]) / sx, float(page_size[1]) / sy)
+        else:
+            norm_page_size = transform["norm_page_size"]
         res, info = trace_fn(
             norm_fig,
             page,
@@ -330,42 +343,72 @@ def trace_figure_normalized(
         )
         metrics = score_traced_graph(res, info, norm_fig)
         return {
-            "scale": s_val,
+            "theta_deg": float(theta_val),
+            "shear_deg": float(shear_val),
+            "scale": float(s_val),
+            "scale_info": scale_info_for_ori,
             "transform": transform,
             "result": res,
             "info": info,
             "metrics": metrics,
         }
 
-    primary_scale = float(scale_info["scale"])
-    primary = _run_scale(primary_scale)
+    primary_scale = float(primary_scale_info["scale"])
+    primary = _run_candidate(primary_theta, primary_shear, primary_scale, primary_scale_info)
     evaluated = [primary]
 
-    # Fast path: high/moderate-confidence scale estimate with electrically clean
-    # graph executes in 1 pass (zero brute-force overhead).
-    need_fallback = (
+    # Fast single-pass path: high/moderate orientation & scale confidence with clean graph.
+    need_ori_fallback = (
         not primary["metrics"]["clean"]
-        or float(scale_info.get("confidence", 0.0)) < 0.62
+        or ori_conf < 0.62
     )
-    # Never trigger brute-force fallback on empty/negative non-circuit probes that
-    # produced zero symbols at primary scale AND had zero symbol cues!
+    need_scale_fallback = (
+        not primary["metrics"]["clean"]
+        or float(primary_scale_info.get("confidence", 0.0)) < 0.62
+    )
     has_symbol_evidence = any(
         c["kind"] not in ("text_height", "segment_q25")
-        for c in scale_info.get("cues", ())
+        for c in primary_scale_info.get("cues", ())
     )
     if primary["result"] is None and not has_symbol_evidence:
-        need_fallback = False
+        need_ori_fallback = False
+        need_scale_fallback = False
 
-    if need_fallback:
-        for alt_s in scale_info.get("hypotheses", ())[1:3]:
-            evaluated.append(_run_scale(float(alt_s)))
+    # 1. Try at most 1 alternative orientation hypothesis (e.g. 45 deg bimodal or rigid vs shear).
+    if need_ori_fallback:
+        for alt_theta, alt_shear in ori_info.get("hypotheses", ())[1:2]:
+            alt_ori_stub = {**ori_info, "theta_deg": alt_theta, "shear_deg": alt_shear}
+            alt_scale_info, _ = vector_scale.estimate_figure_scale_oriented(
+                figure["drawable"],
+                figure["fills"],
+                figure.get("labels", ()),
+                figure["bbox"],
+                orientation_info=alt_ori_stub,
+            )
+            evaluated.append(
+                _run_candidate(alt_theta, alt_shear, float(alt_scale_info["scale"]), alt_scale_info)
+            )
+
+    # 2. Try at most 2 alternative scale hypotheses (keeping total evaluations bounded <= 3).
+    if need_scale_fallback and len(evaluated) < 3:
+        budget = 3 - len(evaluated)
+        for alt_s in primary_scale_info.get("hypotheses", ())[1 : 1 + budget]:
+            evaluated.append(
+                _run_candidate(primary_theta, primary_shear, float(alt_s), primary_scale_info)
+            )
 
     valid = [ev for ev in evaluated if ev["result"] is not None]
     if not valid:
         return None, primary["info"]
 
-    # Prefer highest consistency score; on exact ties prefer the primary estimate.
-    valid.sort(key=lambda ev: (-ev["metrics"]["score"], abs(math.log(ev["scale"] / primary_scale))))
+    # Prefer highest electrical/geometric consistency; on exact ties prefer primary hypothesis.
+    valid.sort(
+        key=lambda ev: (
+            -ev["metrics"]["score"],
+            abs(ev["theta_deg"] - primary_theta) + abs(ev["shear_deg"] - primary_shear),
+            abs(math.log(max(ev["scale"], 1e-6) / max(primary_scale, 1e-6))),
+        )
+    )
     winner = valid[0]
 
     consensus = "single_pass" if len(evaluated) == 1 else "resolved"
@@ -381,6 +424,8 @@ def trace_figure_normalized(
             alternatives.append(
                 {
                     "scale": round(runner_up["scale"], 4),
+                    "theta_deg": round(runner_up["theta_deg"], 4),
+                    "shear_deg": round(runner_up["shear_deg"], 4),
                     "score": runner_up["metrics"]["score"],
                     "components": len(runner_up["result"]["graph"].get("components", ())),
                     "nets": len(runner_up["result"]["graph"].get("nets", ())),
@@ -390,27 +435,41 @@ def trace_figure_normalized(
                 consensus = "ambiguous"
                 graph = winner["result"]["graph"]
                 graph["confidence"] = min(float(graph.get("confidence", 0.6)), 0.58)
+                ori_differs = (
+                    abs(winner["theta_deg"] - runner_up["theta_deg"]) > 1.0
+                    or abs(winner["shear_deg"] - runner_up["shear_deg"]) > 1.0
+                )
+                unk_kind = "orientation_ambiguity" if ori_differs else "scale_ambiguity"
                 msg = (
-                    f"Scale normalization had competing topology interpretations "
-                    f"(primary scale {winner['scale']:.2f} vs alternative {runner_up['scale']:.2f}); "
+                    f"Coordinate normalization had competing topology interpretations "
+                    f"(primary scale {winner['scale']:.2f}, theta {winner['theta_deg']:+.2f} deg vs "
+                    f"alternative scale {runner_up['scale']:.2f}, theta {runner_up['theta_deg']:+.2f} deg); "
                     "verify component recognition and connections in review."
                 )
-                graph.setdefault("unknowns", []).append(
-                    {"kind": "scale_ambiguity", "message": msg}
-                )
+                graph.setdefault("unknowns", []).append({"kind": unk_kind, "message": msg})
                 winner["result"].setdefault("uncertainties", []).append(msg)
+
+    win_scale_info = winner["scale_info"]
+    frame = winner["transform"]["frame"]
+    sample_pts = [pt for s in figure["drawable"][:40] for pt in (s.get("points") or ())[:4]]
+    rt_err = frame.round_trip_error(sample_pts) if sample_pts else 0.0
 
     scale_meta = {
         "scale": round(winner["scale"], 4),
         "sx": round(winner["transform"]["sx"], 4),
         "sy": round(winner["transform"]["sy"], 4),
-        "anisotropy": round(aniso, 4),
-        "anisotropic": is_aniso,
-        "confidence": float(scale_info.get("confidence", 0.0)),
-        "method": scale_info.get("method", "unknown"),
+        "anisotropy": round(float(win_scale_info.get("anisotropy", 1.0)), 4),
+        "anisotropic": bool(win_scale_info.get("anisotropic")),
+        "theta_deg": round(winner["theta_deg"], 4),
+        "shear_deg": round(winner["shear_deg"], 4),
+        "orientation_confidence": round(ori_conf, 4),
+        "orientation_method": ori_info.get("method", "unknown"),
+        "round_trip_error_pt": round(rt_err, 9),
+        "confidence": float(win_scale_info.get("confidence", 0.0)),
+        "method": win_scale_info.get("method", "unknown"),
         "hypotheses_tested": len(evaluated),
         "consensus": consensus,
-        "cues": scale_info.get("cues", ()),
+        "cues": win_scale_info.get("cues", ()),
         "alternatives": alternatives,
     }
     denormalize_result(

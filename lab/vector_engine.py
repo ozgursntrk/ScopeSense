@@ -163,9 +163,17 @@ def prepare_geometry(geom):
 
     glyph_ids = set()
     fills = [s for s in strokes if s.get("filled") and not s.get("stroked")]
+    # Use only short labels when estimating glyph height so rotated multi-word
+    # prose paragraphs (whose PDF AABB height inflates to ~300 pt at 45 deg)
+    # never inflate glyph filtering or swallow circuit fills.
+    short_label_boxes = [
+        tuple(label["bbox"])
+        for label in labels
+        if len(str(label.get("text") or "").strip()) <= 8
+    ]
     label_boxes = [tuple(label["bbox"]) for label in labels]
     max_label_h = max(
-        ((lb[3] - lb[1]) for lb in label_boxes),
+        (min(lb[2] - lb[0], lb[3] - lb[1]) for lb in short_label_boxes),
         default=8.5,
     )
     glyph_max_diag = max(36.0, 4.5 * max_label_h)
@@ -180,11 +188,13 @@ def prepare_geometry(geom):
                 continue
             center = _bbox_center(fill["bbox"])
             # Only drop a filled outline when it lies inside a real text run.
-            # Scale match tolerances with the enclosing label's height so
-            # zoomed/shrunk PDFs behave identically.
+            # Scale match tolerances with the enclosing label's compact dimension
+            # so zoomed, shrunk, and rotated PDFs behave identically.
             matched_lh = None
-            for lb in label_boxes:
-                lh = max(lb[3] - lb[1], 4.0)
+            for lb in short_label_boxes or label_boxes:
+                lh = max(min(lb[2] - lb[0], lb[3] - lb[1]), 4.0)
+                if lh > 60.0 and _bbox_diag(fill["bbox"]) < 0.25 * lh:
+                    continue
                 margin = max(0.5, 0.18 * lh)
                 if lb[0] - margin <= center[0] <= lb[2] + margin and lb[1] - margin <= center[1] <= lb[3] + margin:
                     matched_lh = lh
@@ -2425,6 +2435,37 @@ def _trace_figure(figure, page, fig_index, page_size, *, local_tables=None):
         next_id += 1
     inductors, l_used = _find_inductors(active, labels, used)
     used.update(l_used)
+    # Recognise 3-segment broken-channel MOSFETs before diodes so a MOSFET's
+    # inward bulk arrowhead + center channel island cannot be misclassified as
+    # a tiny shorted diode under mild shear or tight scale variations.
+    from . import vector_mosfet
+
+    broken_mos_leftovers = []
+    broken_mosfets, bm_used, broken_mos_leftovers = vector_mosfet.find_broken_channel_mosfets(
+        active, fills, labels, used
+    )
+    used.update(bm_used)
+    next_id = max((s["id"] for s in active), default=-1) + 1
+    for points in broken_mos_leftovers:
+        pts = tuple((float(x), float(y)) for x, y in points)
+        if len(pts) < 2 or _dist(pts[0], pts[-1]) < 0.3:
+            continue
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        active.append({
+            "id": next_id,
+            "points": pts,
+            "closed": False,
+            "curved": False,
+            "filled": False,
+            "stroked": True,
+            "stroke": None,
+            "fill": None,
+            "width": 1.0,
+            "bbox": (min(xs), min(ys), max(xs), max(ys)),
+            "synthetic": "mosfet-lead",
+        })
+        next_id += 1
     diodes, d_used, diode_leftovers = _find_diodes(active, fills, labels, used)
     used.update(d_used)
     next_id = max((s["id"] for s in active), default=-1) + 1
@@ -2456,6 +2497,7 @@ def _trace_figure(figure, page, fig_index, page_size, *, local_tables=None):
     mosfets, m_used = _find_mosfets(
         active, fills, labels, used, leftovers=mos_leftovers
     )
+    mosfets = [*broken_mosfets, *mosfets]
     used.update(m_used)
     next_id = max((s["id"] for s in active), default=-1) + 1
     for points in mos_leftovers:
@@ -2997,10 +3039,11 @@ def trace_geometry(geom, page=1):
         label["bbox"] = tuple(float(v) for v in raw.get("bbox", (0, 0, 0, 0)))
         page_labels.append(label)
     if figures and page_labels:
-        # Give each nearby label to its uniquely nearest figure using
-        # scale-normalized distance so both 0.4x and 2.5x figures (and
-        # mixed-scale multi-figure pages) attach their labels cleanly.
-        figure_boxes = [figure["bbox"] for figure in figures]
+        # Give each nearby label to its uniquely nearest figure using rotation-safe
+        # stroke distance normalized by figure scale so 0.4x-2.5x figures and
+        # mixed-orientation multi-figure pages attach their labels cleanly.
+        from . import vector_scale
+
         figure_scales = [
             max(0.15, float((figure.get("scale_info") or {}).get("scale", 1.0)))
             for figure in figures
@@ -3009,8 +3052,8 @@ def trace_geometry(geom, page=1):
         for label in page_labels:
             center = _bbox_center(label["bbox"])
             distances = sorted(
-                (_point_bbox_dist(center, box) / figure_scales[fi], fi)
-                for fi, box in enumerate(figure_boxes)
+                (vector_scale.point_to_figure_dist(center, figure) / figure_scales[fi], fi)
+                for fi, figure in enumerate(figures)
             )
             if distances[0][0] > 24.0:
                 continue

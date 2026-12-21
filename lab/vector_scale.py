@@ -88,6 +88,178 @@ def _point_bbox_dist(p, b):
     return math.hypot(dx, dy)
 
 
+def _segments_intersect(a1, a2, b1, b2):
+    def _orient(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    o1 = _orient(a1, a2, b1)
+    o2 = _orient(a1, a2, b2)
+    o3 = _orient(b1, b2, a1)
+    o4 = _orient(b1, b2, a2)
+    if (o1 * o2 < 0.0) and (o3 * o4 < 0.0):
+        return True
+    return False
+
+
+def _segment_segment_dist(a1, a2, b1, b2):
+    if _segments_intersect(a1, a2, b1, b2):
+        return 0.0
+    return min(
+        point_segment_distance(a1, b1, b2),
+        point_segment_distance(a2, b1, b2),
+        point_segment_distance(b1, a1, a2),
+        point_segment_distance(b2, a1, a2),
+    )
+
+
+def _point_in_poly(pt, poly):
+    """Ray-casting point-in-polygon test (exact at any rotation)."""
+    if len(poly) < 3:
+        return False
+    x, y = pt[0], pt[1]
+    inside = False
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if ((yi > y) != (yj > y)) and (
+            x < (xj - xi) * (y - yi) / ((yj - yi) if abs(yj - yi) > 1e-12 else 1e-12) + xi
+        ):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _stroke_gap_within(s1, s2, limit):
+    """Return True iff the true geometric distance between strokes ``s1`` and ``s2`` is <= ``limit``."""
+    if _bbox_gap(s1["bbox"], s2["bbox"]) > limit:
+        return False
+    pts1 = s1.get("points") or ()
+    pts2 = s2.get("points") or ()
+    if not pts1 or not pts2:
+        return False
+    if len(pts1) == 1 and len(pts2) == 1:
+        return _dist(pts1[0], pts2[0]) <= limit
+    # A filled polygon (e.g. circuit panel fill, filled dot, or filled symbol body)
+    # contains any stroke whose vertex lies inside its interior (exact at any rotation).
+    if s1.get("filled") and not s1.get("stroked") and len(pts1) >= 3:
+        if any(_point_in_poly(p, pts1) for p in (pts2[0], pts2[-1])):
+            return True
+    if s2.get("filled") and not s2.get("stroked") and len(pts2) >= 3:
+        if any(_point_in_poly(p, pts2) for p in (pts1[0], pts1[-1])):
+            return True
+    # Downsample very dense curves slightly while keeping endpoints exact.
+    if len(pts1) > 20:
+        step1 = max(1, len(pts1) // 16)
+        pts1 = tuple(pts1[::step1]) + (pts1[-1],)
+    if len(pts2) > 20:
+        step2 = max(1, len(pts2) // 16)
+        pts2 = tuple(pts2[::step2]) + (pts2[-1],)
+    segs1 = list(zip(pts1, pts1[1:])) if len(pts1) >= 2 else [(pts1[0], pts1[0])]
+    segs2 = list(zip(pts2, pts2[1:])) if len(pts2) >= 2 else [(pts2[0], pts2[0])]
+    for a1, a2 in segs1:
+        ax0, ax1 = (a1[0], a2[0]) if a1[0] <= a2[0] else (a2[0], a1[0])
+        ay0, ay1 = (a1[1], a2[1]) if a1[1] <= a2[1] else (a2[1], a1[1])
+        for b1, b2 in segs2:
+            bx0, bx1 = (b1[0], b2[0]) if b1[0] <= b2[0] else (b2[0], b1[0])
+            by0, by1 = (b1[1], b2[1]) if b1[1] <= b2[1] else (b2[1], b1[1])
+            if max(ax0 - bx1, bx0 - ax1, 0.0) > limit or max(ay0 - by1, by0 - ay1, 0.0) > limit:
+                continue
+            if _segment_segment_dist(a1, a2, b1, b2) <= limit:
+                return True
+    return False
+
+
+def _core_gap_within(core_a, core_b, limit):
+    """Return True iff true stroke-to-stroke gap between two cores is <= ``limit``."""
+    if _bbox_gap(core_a["bbox"], core_b["bbox"]) > limit:
+        return False
+    sa = core_a["strokes"]
+    sb = core_b["strokes"]
+    if len(sa) > len(sb):
+        sa, sb = sb, sa
+    for s1 in sa:
+        if _bbox_gap(s1["bbox"], core_b["bbox"]) > limit and _bbox_gap(s1["bbox"], core_a["bbox"]) > limit:
+            continue
+        for s2 in sb:
+            if _stroke_gap_within(s1, s2, limit):
+                return True
+    return False
+
+
+def _figure_obb(figure):
+    """Return cached oriented bounding box ``(theta_rad, u0, v0, u1, v1)`` for ``figure``."""
+    cached = figure.get("_obb")
+    if cached is not None:
+        return cached
+    ori = figure.get("orientation_info") or {}
+    theta_deg = float(ori.get("theta_deg", 0.0))
+    if abs(theta_deg) < 0.08:
+        b = figure["bbox"]
+        obb = (0.0, float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+    else:
+        rad = math.radians(-theta_deg)
+        c, s = math.cos(rad), math.sin(rad)
+        us, vs = [], []
+        for st in figure.get("drawable") or figure.get("strokes") or ():
+            for px, py in st.get("points") or ():
+                us.append(c * px - s * py)
+                vs.append(s * px + c * py)
+        if us and vs:
+            obb = (rad, min(us), min(vs), max(us), max(vs))
+        else:
+            b = figure["bbox"]
+            obb = (0.0, float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+    figure["_obb"] = obb
+    return obb
+
+
+def point_to_figure_dist(point, figure):
+    """Return rotation-safe distance from ``point`` to ``figure``'s oriented bounding box."""
+    rad, u0, v0, u1, v1 = _figure_obb(figure)
+    px, py = float(point[0]), float(point[1])
+    if rad == 0.0:
+        return _point_bbox_dist((px, py), (u0, v0, u1, v1))
+    c, s = math.cos(rad), math.sin(rad)
+    u = c * px - s * py
+    v = s * px + c * py
+    return _point_bbox_dist((u, v), (u0, v0, u1, v1))
+
+
+def estimate_figure_scale_oriented(drawable, fills=(), labels=(), bbox=None, orientation_info=None):
+    """Estimate figure scale after aligning to the figure's local orthogonal frame.
+
+    Returns ``(scale_info, orientation_info)``.  On axis-aligned figures
+    (``|theta| < 0.08`` and ``|shear| < 0.08``), delegates directly to
+    :func:`estimate_figure_scale` with zero overhead.
+    """
+    from . import vector_orientation, vector_transform
+
+    all_boxes = [s["bbox"] for s in [*drawable, *fills] if s.get("bbox")]
+    if bbox is None:
+        bbox = _bbox_union(all_boxes)
+    if orientation_info is None:
+        orientation_info = vector_orientation.estimate_figure_orientation(
+            drawable, fills, labels, bbox
+        )
+    theta = float(orientation_info.get("theta_deg", 0.0))
+    shear = float(orientation_info.get("shear_deg", 0.0))
+    if abs(theta) < 0.08 and abs(shear) < 0.08:
+        return estimate_figure_scale(drawable, fills, labels, bbox), orientation_info
+
+    # Align figure at unit scale (1.0) so all parallel-bar, box, MOSFET, and
+    # text-height scale cues fire identically regardless of figure rotation.
+    fig_stub = {"drawable": drawable, "fills": fills, "labels": labels, "bbox": bbox}
+    frame = vector_transform.AffineFrame.for_figure(
+        fig_stub, theta_deg=theta, shear_deg=shear, sx=1.0, sy=1.0
+    )
+    aligned, _ = frame.transform_figure(fig_stub)
+    scale_info = estimate_figure_scale(
+        aligned["drawable"], aligned["fills"], aligned["labels"], aligned["bbox"]
+    )
+    return scale_info, orientation_info
+
+
 def _weighted_median(values, weights):
     if not values:
         return 0.0
@@ -976,10 +1148,14 @@ def segment_figures_scale_aware(active, fills, labels, geom, *, base_gap=12.0, g
     for stroke in all_strokes:
         b = stroke["bbox"]
         w, h = b[2] - b[0], b[3] - b[1]
-        # Ignore full-width/full-height page header/footer rules (scale-safe).
+        # Ignore full-width/full-height page header/footer rules (scale- and rotation-safe).
         rule_thick = max(4.0, 0.008 * min(page_w, page_h))
         if (w > 0.78 * page_w and h < rule_thick) or (h > 0.78 * page_h and w < rule_thick):
             continue
+        pts = stroke.get("points") or ()
+        if len(pts) == 2 and not stroke.get("closed") and not stroke.get("curved"):
+            if _dist(pts[0], pts[1]) > 0.84 * max(page_w, page_h):
+                continue
         # Only filter sub-pixel dust specs so 0.4x junction dots (e.g. 0.8x0.8) survive.
         if stroke["id"] in fill_ids and w * h < 0.08:
             continue
@@ -1001,19 +1177,19 @@ def segment_figures_scale_aware(active, fills, labels, geom, *, base_gap=12.0, g
         if ri != rj:
             parent[rj] = ri
 
-    # Pass 1: Touching topological cores (exact/sub-pt contact regardless of scale).
+    # Pass 1: Touching topological cores (exact/sub-pt polyline contact regardless of rotation/scale).
     touch_tol = 0.45
     for i in range(n):
-        bi = clusterable[i]["bbox"]
+        si = clusterable[i]
         for j in range(i):
-            if _bbox_gap(bi, clusterable[j]["bbox"]) <= touch_tol:
+            if _stroke_gap_within(si, clusterable[j], touch_tol):
                 union(i, j)
 
     core_groups = defaultdict(list)
     for i, s in enumerate(clusterable):
         core_groups[root(i)].append(i)
 
-    # Estimate local scale for each multi-stroke core.
+    # Estimate local orientation & scale for each multi-stroke core.
     cores = []
     for members in core_groups.values():
         strokes = [clusterable[i] for i in members]
@@ -1043,7 +1219,9 @@ def segment_figures_scale_aware(active, fills, labels, geom, *, base_gap=12.0, g
                 for lb in labels
                 if _point_bbox_dist(_bbox_center(lb["bbox"]), cbox) <= max(24.0, 0.12 * cdiag)
             ]
-            est = estimate_figure_scale(core["drawable"], core["fills"], near_lb, cbox)
+            est, _ = estimate_figure_scale_oriented(
+                core["drawable"], core["fills"], near_lb, cbox
+            )
             core["scale"] = est["scale"]
         # Assign tiny fragments (<= 3 strokes, e.g. ground bar / inline circle / arrow)
         # the scale of their nearest substantial core if reasonably close.
@@ -1056,7 +1234,7 @@ def segment_figures_scale_aware(active, fills, labels, geom, *, base_gap=12.0, g
                 norm_g = g / max(sub["scale"], 0.1)
                 if best is None or norm_g < best[0]:
                     best = (norm_g, sub["scale"])
-            if best is not None and best[0] <= base_gap * 1.4:
+            if best is not None and best[0] <= base_gap * 8.0:
                 core["scale"] = best[1]
             else:
                 b = core["bbox"]
@@ -1064,13 +1242,14 @@ def segment_figures_scale_aware(active, fills, labels, geom, *, base_gap=12.0, g
                 core["scale"] = max(0.25, min(4.0, sz / 15.0))
     else:
         # Ultra-fragmented page (every stroke is disconnected): estimate one page scale.
-        page_est = estimate_figure_scale(active, fills, labels)
+        page_est, _ = estimate_figure_scale_oriented(active, fills, labels)
         for core in cores:
             core["scale"] = page_est["scale"]
 
-    # Pass 2: Scale-adaptive core merging.
-    # Two substantial cores merge only within base_gap * min(s_a, s_b) so a small
-    # 0.5x circuit next to a 2.0x circuit stays cleanly isolated!
+    # Pass 2: Scale-adaptive & rotation-safe core merging.
+    # Uses true stroke-to-stroke proximity within base_gap * min(s_a, s_b) so
+    # rotated figures whose AABBs overlap (e.g. 30/45 deg stacked schematics)
+    # and mixed-scale neighbors stay cleanly isolated!
     m = len(cores)
     c_parent = list(range(m))
 
@@ -1094,7 +1273,7 @@ def segment_figures_scale_aware(active, fills, labels, geom, *, base_gap=12.0, g
                 eff_scale = cj["scale"]
             else:
                 eff_scale = min(ci["scale"], cj["scale"])
-            if _bbox_gap(ci["bbox"], cj["bbox"]) <= base_gap * eff_scale:
+            if _core_gap_within(ci, cj, base_gap * eff_scale):
                 ri, rj = croot(i), croot(j)
                 if ri != rj:
                     c_parent[rj] = ri
@@ -1115,7 +1294,7 @@ def segment_figures_scale_aware(active, fills, labels, geom, *, base_gap=12.0, g
             continue
         drawable = [s for s in strokes if s.get("stroked")]
         fig_fills = [s for s in strokes if not s.get("stroked")]
-        est = estimate_figure_scale(drawable, fig_fills, (), bbox)
+        est, ori = estimate_figure_scale_oriented(drawable, fig_fills, (), bbox)
         figures.append(
             {
                 "strokes": strokes,
@@ -1125,30 +1304,33 @@ def segment_figures_scale_aware(active, fills, labels, geom, *, base_gap=12.0, g
                 "bbox": bbox,
                 "glyph_ids": glyph_ids,
                 "scale_info": est,
+                "orientation_info": ori,
             }
         )
 
     figures.sort(key=lambda f: (-f["bbox"][3], f["bbox"][0]))
 
-    # Assign each printed label to its uniquely nearest figure using
-    # scale-normalized distance (dist / figure_scale <= 24.0).
+    # Assign each printed label to its uniquely nearest figure using rotation-safe
+    # stroke distance normalized by figure scale (dist / figure_scale <= 24.0).
     for label in labels:
         center = _bbox_center(label["bbox"])
         best = None
         for fig_index, figure in enumerate(figures):
             fig_scale = max(0.15, float(figure["scale_info"]["scale"]))
-            norm_dist = _point_bbox_dist(center, figure["bbox"]) / fig_scale
+            norm_dist = point_to_figure_dist(center, figure) / fig_scale
             if norm_dist <= 24.0 and (best is None or norm_dist < best[0] - 1e-6):
                 best = (norm_dist, fig_index)
         if best is not None:
             figures[best[1]]["labels"].append(label)
 
-    # Refresh each figure's scale estimate now that its own labels are attached.
+    # Refresh each figure's orientation and scale estimate with its own labels attached.
     for figure in figures:
-        figure["scale_info"] = estimate_figure_scale(
+        est, ori = estimate_figure_scale_oriented(
             figure["drawable"],
             figure["fills"],
             figure["labels"],
             figure["bbox"],
         )
+        figure["scale_info"] = est
+        figure["orientation_info"] = ori
     return figures

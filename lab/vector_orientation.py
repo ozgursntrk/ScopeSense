@@ -663,12 +663,12 @@ def _detect_oblique_two_axis_frame(votes_180: list[tuple[float, float]]) -> dict
     if p1["mad"] > 0.85 or p2["mad"] > 0.85:
         return None
 
-    # Compute directed separation from axis a -> axis b in [0, 180).
+    # Choose primary axis closer to horizontal (0 deg mod 180) and keep exact
+    # directed axis angle in (-90, +90] — NEVER wrap by 90 deg on an oblique pair
+    # because shifting only one axis by 90 deg rotates off both true sheared axes!
     a1, a2 = p1["angle"], p2["angle"]
-    # Choose primary axis closer to horizontal (0 deg mod 180) so canonical orientation stays intuitive.
     if _ang_diff_180(a2, 0.0) < _ang_diff_180(a1, 0.0):
         a1, a2 = a2, a1
-    # Wrap a1 into (-45, +45] if possible; otherwise (-90, +90].
     if a1 > 90.0:
         a1 -= 180.0
     sep = (a2 - a1) % 180.0
@@ -677,7 +677,7 @@ def _detect_oblique_two_axis_frame(votes_180: list[tuple[float, float]]) -> dict
     if not (1.0 <= abs(shear_deg) <= 32.0):
         return None
     return {
-        "theta_deg": _wrap_90(a1),
+        "theta_deg": a1,
         "raw_a1": a1,
         "raw_a2": a2,
         "shear_deg": shear_deg,
