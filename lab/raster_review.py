@@ -559,7 +559,7 @@ def graph_semantic_signature(graph):
                 "id": comp.get("id"),
                 "kind": comp.get("kind"),
                 "value": comp.get("value"),
-                "pins": [(pin.get("label"), pin.get("net")) for pin in comp.get("pins") or []],
+                "pins": [pin.get("net") for pin in comp.get("pins") or []],
                 "confirmations": {
                     k: bool((comp.get("confirmations") or {}).get(k))
                     for k in ("orientation", "pin_order", "polarity")
@@ -1020,7 +1020,13 @@ def build_diff(original_figure, edited_graph, validation=None):
         kind = issue.get("kind")
         resolved_flag = False
         reason = ""
-        if issue.get("component") and not comp:
+        if kind == "ground_contact":
+            resolved_flag = bool(confirmations.get("ground"))
+            reason = "Ground connections confirmed." if resolved_flag else "Ground connection confirmation is still required."
+        elif kind == "ambiguous_pin_junction":
+            resolved_flag = bool(confirmations.get("junction"))
+            reason = "Junction/pin ambiguity confirmed." if resolved_flag else "Junction/pin ambiguity confirmation is still required."
+        elif issue.get("component") and not comp:
             resolved_flag = True
             reason = "Component removed from the corrected graph."
         elif kind == "missing_value":
@@ -1033,12 +1039,6 @@ def build_diff(original_figure, edited_graph, validation=None):
                 and _all_pins_assigned(comp, len(expected_pin_labels(comp.get("kind"))))
             )
             reason = "All expected pins are connected." if resolved_flag else "A pin or net is still unassigned."
-        elif kind == "ground_contact":
-            resolved_flag = bool(confirmations.get("ground"))
-            reason = "Ground connections confirmed." if resolved_flag else "Ground connection confirmation is still required."
-        elif kind == "ambiguous_pin_junction":
-            resolved_flag = bool(confirmations.get("junction"))
-            reason = "Junction/pin ambiguity confirmed." if resolved_flag else "Junction/pin ambiguity confirmation is still required."
         elif kind in ("unsupported_active_symbol", "uncertain_orientation"):
             conf = (comp or {}).get("confirmations") or {}
             required = (comp_meta or {}).get("required") or {}
