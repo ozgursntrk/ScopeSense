@@ -108,7 +108,7 @@ function home() {
   current?.leave(); current = null;
   header();
   view.className = 'home';
-  view.innerHTML = `<h1>Three circuits, running right now.</h1><div class="strips">${data.labs.map((l) => `
+  view.innerHTML = `<div class="top"><h1>Three circuits, running right now.</h1><a href="/classic/">More labs and exams</a></div><div class="strips">${data.labs.map((l) => `
     <a class="strip" href="#/${l.key}/learn" data-key="${l.key}"><div><h2>${esc(l.title)}</h2><p>${esc(l.question)}</p></div><span><canvas aria-hidden="true"></canvas></span></a>`).join('')
     || '<p class="none">No practice labs are open. Ask your instructor to publish one, or use the classic view.</p>'}</div>`;
   strips = data.labs.map((l, k) => {

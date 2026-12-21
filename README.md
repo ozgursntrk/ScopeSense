@@ -1,8 +1,12 @@
 # ScopeSense
 
-**EE 471 · Özgür Şentürk · Local demonstration**
+**EE 471 · Özgür Şentürk and Berkay Avcı**
 
-ScopeSense compares analog lab measurements with a simulated reference. The instructor reviews the circuit and the form. The student records readings and writes the interpretation. The computer runs the API, simulation engines and local models. The Android client requires a connection to that computer.
+ScopeSense is a talking electronics lab. Pick a circuit and the tutor draws it, explains it out loud and runs it. Change a part by voice, become the signal with your own hand, send your voice through a filter, and find out whether your measurement proves what you think it proves.
+
+**Start here:** double-click **Start Bench.cmd**, sign in as **student** with **Scope471!**. See [how the bench works](docs/bench.md).
+
+The rest of this page describes the older app, now at `/classic/`: instructor tools, exams, handout import and the full lab library.
 
 ## Run on this PC
 

@@ -704,8 +704,9 @@ def speech_model():
     from django.conf import settings
     from vosk import Model
 
-    folder = settings.DATA / "vosk-model-small-en-us-0.15"
-    if not folder.exists():
+    name = "vosk-model-small-en-us-0.15"
+    folder = next((d / name for d in settings.ASSETS if (d / name).exists()), None)
+    if folder is None:
         raise ValueError("Install the English Vosk model first.")
     return Model(str(folder))
 

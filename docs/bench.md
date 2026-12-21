@@ -1,0 +1,53 @@
+# The bench
+
+The student app at `/`. Three circuits, each with **Learn**, **Try** and **Check**, and one tutor under every screen. The older app is at `/classic/` for instructors, exams and the other labs.
+
+## Run it
+
+Double-click **Start Bench.cmd** (port 8475, its own database). The window lists what is switched on. Everything works with no model and no network; a model makes the tutor better at open questions.
+
+| Optional | How |
+| --- | --- |
+| Gemini | `ENABLE_GEMINI=1` and `GEMINI_API_KEY` in `.env`. `GEMINI_DAILY_LIMIT` (200) caps calls per day. `GEMINI_TUTOR_MODEL` picks the model. |
+| Local Qwen | Starts by itself if Ollama is in the ScopeSense folder. `TUTOR_LOCAL_MODEL=0` turns it off. |
+| Natural voice for new sentences | **Install natural voice.cmd**, about 100 MB once. |
+| Azure Speech | `ENABLE_AZURE=1` with a key and region. Off by default. |
+
+**Test the tutor.cmd** asks the models 30 student sentences and counts the right actions.
+
+## How the tutor works
+
+```
+question -> rules.command     clear orders run at once, no model needed
+         -> agent loop        a brain picks a tool, the server runs it, up to 4 steps
+              brains.py       Gemini, then Qwen, behind one Brain interface
+              tools.py        change_part, find_value, point_at, check_reading, read_handout ...
+              number check    every number must come from ngspice, a setting or the question
+         -> rules.topic       built-in answers if no brain is available
+```
+
+A model never supplies a number. A sentence with an unsupported number is sent back once or twice, then replaced by a built-in answer. The screen shows which tools ran and who answered.
+
+`circuits.py` runs ngspice for every setting. `evidence.py` decides what a reading proves: a value that fits the target **and** a usual mix-up is "undecided", and the app suggests the next measurement that separates them.
+
+## What is simulated, and what is not
+
+| On screen | Comes from |
+| --- | --- |
+| Generator traces, readouts, checks | ngspice, for exactly the values shown |
+| Your hand, RC | The same RC equation, solved in the browser, time slowed 1000 times |
+| Your hand, diode and transistor | A lookup in an ngspice sweep of the same circuit. No capacitances. |
+| A voice | The same first-order filter or the same ngspice curve, on real audio. The RC level is honest. The transistor output is scaled down to fit a loudspeaker. |
+| Moving dots | Direction and relative size of the simulated current. Not electron speed. |
+| Beat the neural net | `faults.pt`, a small PyTorch network trained on synthetic waves |
+
+Hand tracking is MediaPipe Hands 0.4 (Apache 2.0), run in the browser. No picture leaves the computer. The recorded voices are Kokoro (Apache 2.0). Fonts are Bricolage Grotesque and Shantell Sans (OFL).
+
+## Tests
+
+```
+python manage.py test lab.test_tutor
+node tools/test_bench.js --shots shots
+```
+
+After editing `lab/tutor/lessons.py`, record the changed lines with `tools/make_voice.py`. A test fails while a recording is missing or out of date.

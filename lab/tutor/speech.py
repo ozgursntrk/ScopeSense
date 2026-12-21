@@ -53,7 +53,8 @@ VOICE_LOCK = Lock()
 
 
 def _voice_files():
-    folder = settings.DATA / "kokoro"
+    folders = [d / "kokoro" for d in settings.ASSETS]
+    folder = next((d for d in folders if d.exists()), folders[0])
     return folder / "kokoro-v1.0.int8.onnx", folder / "voices.bin"
 
 

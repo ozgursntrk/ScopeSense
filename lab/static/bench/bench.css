@@ -61,7 +61,9 @@ button.icon svg { width: 24px; height: 24px; }
 
 /* ---- home */
 .home { display: grid; grid-template-rows: auto minmax(0, 1fr); padding: 6px 0 0; min-height: 0; }
-.home h1 { font-size: clamp(28px, 3.4vw, 44px); padding: 0 28px 18px; }
+.home .top { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; padding: 0 28px 18px; flex-wrap: wrap; }
+.home h1 { font-size: clamp(28px, 3.4vw, 44px); }
+.home .top a { text-underline-offset: 4px; padding: 10px 0; }
 .strips { display: flex; flex-direction: column; min-height: 0; border-top: 1.5px solid var(--ink); }
 .strip { flex: 1 1 0; min-height: 118px; display: grid; grid-template-columns: minmax(300px, 34%) 1fr; text-decoration: none; background: var(--sheet); border-bottom: 1.5px solid var(--ink); transition: flex-grow .5s var(--ease); }
 .strip:hover, .strip:focus-visible { flex-grow: 1.45; }
@@ -257,7 +259,7 @@ dialog::backdrop { background: rgb(22 36 43 / .45); }
   .modes i { width: calc((100% - 8px) / 3); transform: translateX(calc(var(--at) * 100%)); }
   .signin canvas { inset: 0; width: 100%; opacity: .5; }
   .signin form { width: 100%; padding: 28px 20px; background: none; border: 0; }
-  .home h1 { padding: 0 16px 14px; }
+  .home .top { padding: 0 16px 10px; gap: 4px; }
   .strip { grid-template-columns: 1fr; grid-template-rows: auto 110px; }
   .strip div { padding: 14px 16px; }
   .strip, .strip:hover { flex: none; }

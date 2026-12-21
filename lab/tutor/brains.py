@@ -129,6 +129,17 @@ class Qwen(Brain):
     def ready(self):
         return os.getenv("TUTOR_LOCAL_MODEL", "1") == "1"
 
+    def warm(self):
+        """Load the model before the first question, so nobody waits for it."""
+        try:
+            requests.post(
+                os.getenv("OLLAMA_URL", "http://127.0.0.1:11439") + "/api/generate",
+                json={"model": os.getenv("SCOPE_MODEL", "qwen3-vl:4b-instruct"), "keep_alive": "30m"},
+                timeout=(8, 90),
+            )
+        except requests.RequestException:
+            pass
+
     def think(self, system, user, schema):
         r = requests.post(
             os.getenv("OLLAMA_URL", "http://127.0.0.1:11439") + "/api/chat",

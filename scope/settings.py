@@ -6,7 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT / ".env")
+load_dotenv(os.getenv("SCOPE_ENV_FILE") or ROOT / ".env")
 DATA = Path(
     os.getenv(
         "SCOPE_HOME",
@@ -14,6 +14,8 @@ DATA = Path(
     )
 )
 DATA.mkdir(exist_ok=True, parents=True)
+# Speech models may live next to the database or in the usual ScopeSense folder.
+ASSETS = (DATA, Path.home() / "AppData/Local/ScopeSense")
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY") or secrets.token_hex(48)
 DEBUG = False
 ALLOWED_HOSTS = os.getenv("SCOPE_HOSTS", "127.0.0.1,localhost,[::1],testserver").split(",")
