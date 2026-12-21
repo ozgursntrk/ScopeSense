@@ -193,3 +193,198 @@ body.schematic-fullscreen-open{overflow:hidden}
  .filters button{margin-left:0}
  h1{font-size:clamp(24px,8vw,30px);letter-spacing:-.7px}
 }
+
+/* Instructor incomplete raster figure review (phase 2, scoped to .raster-review) */
+.raster-review-host{display:grid;gap:16px;margin-top:16px}
+.raster-actions-note{margin-top:8px;max-width:900px}
+body.raster-fullscreen-open{overflow:hidden}
+.raster-review{min-width:0;max-width:100%}
+.raster-review .raster-head{gap:10px 16px;align-items:flex-start}
+.raster-review .raster-head-main{min-width:0}
+.raster-review h2{margin-bottom:4px;overflow-wrap:anywhere}
+.raster-review .tag{margin-bottom:4px}
+.raster-status-row{gap:6px;justify-content:flex-end}
+.raster-badge{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:700;letter-spacing:.2px;background:#e9eff3;color:#39566c;line-height:1.35;white-space:nowrap}
+.raster-badge.warn{background:#fff1cb;color:#805512}
+.raster-badge.is-dirty{background:#ffe6d5;color:#8f3608}
+.raster-reason{margin-top:10px;padding:9px 12px;font-size:12.5px}
+.raster-reason summary{font-size:12.5px;color:#784407;font-weight:700}
+.raster-reason p{margin:6px 0 0;color:inherit;font-size:12.5px;line-height:1.45}
+.raster-warnings{margin-top:8px;font-size:12px}
+.raster-warnings summary{font-size:12.5px}
+.raster-warnings ul{margin:5px 0 0;padding-left:20px}
+.raster-warnings li{overflow-wrap:anywhere}
+.raster-layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr);gap:16px;align-items:start;margin-top:12px}
+.raster-viewer-pane,.raster-side{min-width:0}
+.raster-side{display:grid;gap:10px}
+.raster-toolbar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:7px 8px;border:1px solid var(--line);border-radius:10px;background:#f2f7f9;margin-bottom:8px}
+.raster-toolbar-group{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.raster-toolbar-meta{margin-left:auto;color:var(--muted);white-space:nowrap}
+.raster-tool-btn{padding:5px 9px;min-height:30px;line-height:1.2;background:white;color:var(--ink);border:1px solid var(--line);border-radius:8px}
+.raster-tool-btn:hover{background:#edf5f6}
+.raster-tool-btn.active{background:var(--green);color:white;border-color:var(--green)}
+.raster-tool-btn.active:hover{background:#005e55}
+.raster-zoom-label{min-width:44px;text-align:center;font:12px/1 Consolas,monospace;color:var(--muted)}
+.raster-layer{display:inline-flex;align-items:center;gap:4px;margin:0;font-size:12px;font-weight:500;color:var(--ink);white-space:nowrap;cursor:pointer}
+.raster-layer input{display:inline-block;width:auto;margin:0;padding:0;accent-color:var(--green)}
+.raster-viewport{position:relative;height:clamp(360px,58vh,660px);min-height:320px;border:1px solid var(--line);border-radius:10px;background:#edf3f5;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.raster-viewport:focus-visible{outline:3px solid #68c6ba;outline-offset:2px}
+.raster-viewport.is-panning{cursor:grabbing}
+.raster-canvas{position:absolute;top:0;left:0;transform-origin:0 0;background:white;box-shadow:0 2px 12px #0e2a3a1f;overflow:hidden}
+.raster-page-img{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:fill;pointer-events:none;user-select:none;-webkit-user-drag:none}
+.raster-page-img[hidden],.raster-canvas-fallback[hidden],.raster-tooltip[hidden]{display:none}
+.raster-canvas-fallback{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center;color:var(--muted);font-size:13px;background:white}
+.raster-overlay{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible;font-family:"Segoe UI",Arial,sans-serif;--raster-label-size:10px;--raster-flag-size:4px}
+.raster-wire{fill:none;stroke:#0b6e8a;stroke-width:1.15;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;pointer-events:none}
+.raster-wire-hit{fill:none;stroke:transparent;stroke-width:7;pointer-events:stroke;cursor:pointer;vector-effect:non-scaling-stroke}
+.raster-wire-group.is-selected .raster-wire{stroke:#c75412;stroke-width:2.2}
+.raster-junction-ring{fill:#fff;stroke:#0b6e8a;stroke-width:1.5;vector-effect:non-scaling-stroke;pointer-events:all;cursor:pointer}
+.raster-junction-mark{fill:#0b6e8a;stroke:#0b6e8a;stroke-width:1.1;vector-effect:non-scaling-stroke;pointer-events:none}
+.raster-junction.is-unverified .raster-junction-ring{stroke:#b45309;stroke-dasharray:2 2;fill:#fff7e6}
+.raster-junction.is-selected .raster-junction-ring{stroke:#c75412;stroke-width:2.3}
+.raster-junction-q{font-size:calc(var(--raster-label-size)*0.9);fill:#b45309;font-weight:700;pointer-events:none}
+.raster-pin-dot{fill:#0b6e8a;stroke:#fff;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none}
+.raster-pin.is-selected .raster-pin-dot{fill:#c75412}
+.raster-extra-contact rect{fill:#fff7e6;stroke:#b45309;stroke-width:1.1;stroke-dasharray:1.6 1.2;vector-effect:non-scaling-stroke;pointer-events:none}
+.raster-extra-contact.is-selected rect{stroke:#c75412;stroke-width:1.8}
+.raster-symbol-hit{pointer-events:all;cursor:pointer}
+.raster-symbol-box{fill:#e8f4f2aa;stroke:#0b6e8a;stroke-width:1.2;vector-effect:non-scaling-stroke;pointer-events:none}
+.raster-symbol.is-ground .raster-symbol-box{fill:#f1f5f7;stroke:#536b7b}
+.raster-symbol.is-uncertain .raster-symbol-box{stroke:#b45309;stroke-dasharray:4 2.5;fill:#fff5de55}
+.raster-symbol:hover .raster-symbol-box{stroke-width:2}
+.raster-symbol.is-selected .raster-symbol-box{stroke:#c75412;stroke-width:2.2;fill:#ffedd266;stroke-dasharray:none}
+.raster-symbol:focus-visible{outline:none}
+.raster-symbol:focus-visible .raster-symbol-box{stroke:#007569;stroke-width:2.6;stroke-dasharray:none;filter:drop-shadow(0 0 2px #68c6ba)}
+.raster-overlay.hide-flags .raster-symbol.is-uncertain .raster-symbol-box{stroke-dasharray:none;fill:#e8f4f2aa;stroke:#0b6e8a}
+.raster-symbol-label{font-size:var(--raster-label-size);font-weight:700;fill:#132f40;stroke:#fff;stroke-width:3px;paint-order:stroke;stroke-linejoin:round;pointer-events:none;user-select:none}
+.raster-symbol-label.is-selected{fill:#9a3d0d}
+.raster-graph-label{font-size:calc(var(--raster-label-size)*0.9);font-weight:600;fill:#536b7b;pointer-events:none;user-select:none;stroke:#fff;stroke-width:2.5px;paint-order:stroke}
+.raster-uncertain-flag circle{fill:#fff3dc;stroke:#b45309;stroke-width:1.1;vector-effect:non-scaling-stroke;pointer-events:none}
+.raster-uncertain-flag text{font-size:calc(var(--raster-label-size)*0.9);font-weight:800;fill:#8a3f00;pointer-events:none;user-select:none}
+.raster-tooltip{position:absolute;z-index:3;max-width:250px;padding:7px 9px;border-radius:8px;background:#0e3146;color:#fff;font-size:12px;line-height:1.4;box-shadow:0 4px 16px #00192a33;pointer-events:none;white-space:pre-line;overflow-wrap:anywhere}
+.raster-preview-bar{margin-top:8px;min-height:24px}
+.raster-preview-bar .raster-missing,.raster-preview-bar .review-missing{margin-top:0;padding:9px 11px;font-size:12.5px}
+.raster-missing p{margin:4px 0 6px;color:inherit}
+.raster-preview-bar .review-missing-actions{margin-top:4px;gap:8px}
+.raster-preview-bar .review-file-label{font-size:11.5px;margin:0}
+.raster-preview-bar .review-file-input{max-width:220px;padding:4px 6px;font-size:11.5px}
+.raster-loading{margin:0}
+.raster-legend{display:flex;flex-wrap:wrap;gap:5px 12px;margin-top:8px;font-size:11.5px;color:var(--muted)}
+.raster-legend span{display:inline-flex;align-items:center;gap:5px}
+.raster-legend i{display:inline-block;flex:none}
+.raster-legend-box{width:14px;height:10px;border:1.5px solid #0b6e8a;background:#e8f4f2aa;border-radius:2px}
+.raster-legend-box.is-uncertain{border-color:#b45309;border-style:dashed;background:#fff5de}
+.raster-legend-line{width:18px;height:0;border-top:2px solid #0b6e8a}
+.raster-legend-dot{width:8px;height:8px;border-radius:50%;border:1.5px solid #0b6e8a;background:#fff}
+.raster-legend-pin{width:7px;height:7px;border-radius:50%;background:#0b6e8a;border:1.5px solid #fff;box-shadow:0 0 0 1px #0b6e8a}
+.raster-panel{border:1px solid var(--line);border-radius:10px;background:#f8fbfc;padding:11px 12px;min-width:0}
+.raster-panel h3{font-size:14px;line-height:1.3;margin:0}
+.raster-panel .spread{gap:8px;align-items:center}
+.raster-panel p{margin:4px 0 8px;font-size:12.5px;line-height:1.45}
+.raster-panel .sm{font-size:12px}
+.raster-panel label{font-size:12px;margin:6px 0 0}
+.raster-panel input:not([type=checkbox]),.raster-panel select{padding:6px 8px;font-size:13px;border-radius:7px;margin-top:3px}
+.raster-panel button.small{padding:5px 9px;font-size:12px}
+.raster-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0}
+.raster-stat{background:white;border:1px solid var(--line);border-radius:8px;padding:6px 7px;min-width:0}
+.raster-stat b{display:block;font-size:16px;line-height:1.2;font-variant-numeric:tabular-nums}
+.raster-stat span{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);line-height:1.25}
+.raster-edit-actions{margin:4px 0 0;gap:6px}
+.raster-component-select-label{margin:8px 0 0}
+.raster-details{margin-top:8px;border-top:1px solid var(--line);padding-top:8px;min-height:58px;overflow-wrap:anywhere}
+.raster-details-empty p{margin:0 0 4px}
+.raster-detail-block{min-width:0}
+.raster-detail-block>.spread{gap:6px;flex-wrap:wrap}
+.raster-detail-block>.spread b{overflow-wrap:anywhere}
+.raster-kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 10px;margin:8px 0}
+.raster-kv div{min-width:0}
+.raster-kv dt{font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);margin:0}
+.raster-kv dd{margin:1px 0 0;font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
+.raster-kv code{font-size:11.5px;font-weight:400}
+.raster-review-note{margin:6px 0;font-size:12px}
+.raster-subsection{margin-top:8px}
+.raster-subsection>b{display:block;font-size:12px;margin-bottom:4px}
+.raster-flag-list{margin:4px 0 0;padding-left:18px;font-size:12px}
+.raster-flag-list li{margin-bottom:2px;overflow-wrap:anywhere}
+.raster-pin-list{display:grid;gap:6px;margin-top:4px}
+.raster-pin-row{border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:white;min-width:0}
+.raster-pin-head{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.raster-pin-head b{font-size:12px}
+.raster-pin-state{font-size:11px;font-weight:600}
+.raster-pin-state.is-detected{color:#0c5b53}
+.raster-pin-state.is-missing{color:#8a3f00}
+.raster-pin-net{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;margin-top:3px}
+.raster-pin-net code{background:#e8f4f2;color:#10534f;border-radius:5px;padding:1px 5px}
+.raster-contact-list{margin:4px 0 0;padding-left:18px;font-size:12px}
+.raster-contact-list li{margin-bottom:2px;overflow-wrap:anywhere}
+.raster-editor{margin-top:8px;border-top:1px solid var(--line);padding-top:8px;display:grid;gap:8px}
+.raster-editor-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.raster-editor label{margin:0}
+.raster-editor-hint{margin:0;font-size:11.5px;color:var(--muted)}
+.raster-edit-pins{display:grid;gap:6px}
+.raster-edit-pin{border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:white;display:grid;gap:4px}
+.raster-edit-pin-head{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.raster-edit-pin-head b{font-size:12px}
+.raster-edit-pin label{margin:0}
+.raster-edit-pin input[aria-invalid="true"]{border-color:#b45309;background:#fffaf0}
+.raster-issue-list{max-height:220px;overflow:auto;display:grid;gap:5px;margin-top:6px;padding-right:2px}
+.raster-issue-btn,.raster-issue-row{display:flex;flex-wrap:wrap;gap:3px 6px;align-items:flex-start;width:100%;text-align:left;border:1px solid #f0cf8a;background:#fffaf0;color:var(--ink);border-radius:8px;padding:6px 8px;font-size:12px;cursor:pointer;font-weight:400}
+.raster-issue-row{cursor:default}
+.raster-issue-btn:hover{background:#fff2d6}
+.raster-issue-btn:focus-visible{outline:3px solid #68c6ba;outline-offset:1px}
+.raster-issue-kind{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:#805512;background:#fff1cb;border-radius:999px;padding:1px 6px}
+.raster-issue-component{font:600 11px/1.3 Consolas,monospace;color:#784407;background:#ffedc4;border-radius:5px;padding:1px 5px}
+.raster-issue-component.is-global{font-family:inherit;font-weight:500;color:var(--muted);background:#edf3f6}
+.raster-issue-message{flex:1 1 100%;overflow-wrap:anywhere;line-height:1.4}
+.raster-check-config .raster-check-pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:4px}
+.raster-check-actions{margin-top:8px}
+.raster-check-result{margin-top:8px;display:grid;gap:6px}
+.raster-check-result .note{padding:9px 11px;font-size:12.5px}
+.raster-check-result .note p{margin:4px 0 6px}
+.raster-check-result ul{margin:4px 0 0;padding-left:18px;font-size:12px}
+.raster-check-result li{overflow-wrap:anywhere}
+.raster-check-tiles{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:6px}
+.raster-check-tiles .tile{padding:7px}
+.raster-check-tiles .tile b{font-size:14px}
+.raster-check-stale{font-size:12px;color:var(--muted);background:#edf3f6;border-radius:8px;padding:8px 10px}
+.raster-backend-note{padding:10px 12px;font-size:12px;background:#eef4f6;color:#274757}
+.raster-backend-note p{margin:3px 0 0;color:inherit;font-size:12px}
+.raster-review.is-fullscreen{position:fixed;inset:0;z-index:20;margin:0;border-radius:0;overflow:auto;background:white;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.raster-review.is-fullscreen .raster-head,.raster-review.is-fullscreen .raster-reason,.raster-review.is-fullscreen .raster-warnings,.raster-review.is-fullscreen .raster-side,.raster-review.is-fullscreen .raster-actions-note{display:none}
+.raster-review.is-fullscreen .raster-layout{display:flex;flex-direction:column;flex:1;min-height:0;margin:0;gap:8px}
+.raster-review.is-fullscreen .raster-viewer-pane{display:flex;flex-direction:column;flex:1;min-height:0}
+.raster-review.is-fullscreen .raster-viewport{flex:1;height:auto;min-height:0}
+.raster-review.is-fullscreen .raster-toolbar,.raster-review.is-fullscreen .raster-preview-bar,.raster-review.is-fullscreen .raster-legend{flex:none}
+@media(max-width:1080px){
+ .raster-layout{grid-template-columns:minmax(0,1fr)}
+ .raster-side{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+ .raster-panel.raster-check-panel,.raster-backend-note{grid-column:1/-1}
+}
+@media(max-width:880px){
+ .raster-review{padding:16px}
+ .raster-viewport{height:clamp(320px,52vh,560px)}
+ .raster-toolbar{padding:6px}
+ .raster-toolbar-meta{margin-left:0;width:100%}
+}
+@media(max-width:760px){
+ .raster-side{grid-template-columns:minmax(0,1fr)}
+ .raster-panel.raster-check-panel,.raster-backend-note{grid-column:auto}
+}
+@media(max-width:560px){
+ .raster-review{padding:13px}
+ .raster-status-row{justify-content:flex-start}
+ .raster-viewport{height:clamp(280px,48vh,460px);min-height:260px}
+ .raster-toolbar{gap:5px 6px}
+ .raster-toolbar-group{width:100%}
+ .raster-toolbar-group[aria-label="View mode"],.raster-toolbar-group[aria-label="Zoom and display"]{width:auto}
+ .raster-toolbar-meta{display:none}
+ .raster-layer{font-size:11.5px}
+ .raster-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .raster-edit-actions .raster-badge{width:100%}
+ .raster-kv{grid-template-columns:minmax(0,1fr)}
+ .raster-editor-grid{grid-template-columns:minmax(0,1fr)}
+ .raster-check-config .raster-check-pair{grid-template-columns:minmax(0,1fr)}
+ .raster-check-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .raster-issue-list{max-height:260px}
+ .raster-legend{gap:5px 9px;font-size:11px}
+}

@@ -1,0 +1,2082 @@
+/* Instructor review for incomplete raster figures (staff-only, review-only).
+ * Consumes the existing `incomplete_figures` payload shape and uses the existing
+ * local preview/resolve endpoints. No backend changes are required for viewing.
+ */
+(function () {
+  'use strict';
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const PAGE_FALLBACK = { width: 612, height: 792 };
+  const KIND_INFO = {
+    R: { label: 'Resistor', pins: ['Terminal A', 'Terminal B'] },
+    C: { label: 'Capacitor', pins: ['Plate A', 'Plate B'] },
+    L: { label: 'Inductor', pins: ['Terminal A', 'Terminal B'] },
+    D: { label: 'Diode', pins: ['Anode', 'Cathode'] },
+    V: { label: 'Voltage source', pins: ['Positive (+)', 'Negative (−)'] },
+    I: { label: 'Current source', pins: ['Source', 'Return'] },
+    Q: { label: 'Bipolar transistor', pins: ['Collector', 'Base', 'Emitter'] },
+    M: { label: 'MOSFET', pins: ['Drain', 'Gate', 'Source', 'Body'] },
+    E: { label: 'Op-amp / controlled source', pins: ['Output', 'Reference', 'Non-inverting (+)', 'Inverting (−)'] },
+    G: { label: 'Ground symbol', pins: [] },
+  };
+  const CLASS_TO_KIND = {
+    resistor: 'R', capacitor: 'C', capacitance: 'C', inductor: 'L', diode: 'D',
+    bjt: 'Q', transistor: 'Q', npn: 'Q', pnp: 'Q', mosfet: 'M', fet: 'M',
+    voltage_source: 'V', source: 'V', current_source: 'I', opamp: 'E',
+    'op-amp': 'E', controlled_source: 'E', ground: 'G',
+  };
+  const KIND_TO_CLASS = {
+    R: 'resistor', C: 'capacitor', L: 'inductor', D: 'diode', V: 'voltage_source',
+    I: 'current_source', Q: 'bjt', M: 'mosfet', E: 'op-amp', G: 'ground',
+  };
+  const ISSUE_LABELS = {
+    missing_contact: 'Missing contact', unsupported_active_symbol: 'Unsupported active symbol',
+    missing_value: 'Missing value', uncertain_orientation: 'Uncertain orientation',
+    ambiguous_pin_junction: 'Ambiguous pin junction', ground_contact: 'Ground contact',
+    graph_issue: 'Graph issue', warning: 'Warning',
+  };
+
+  const states = new WeakMap();
+  const allStates = new Set();
+  let globalHandlersReady = false;
+
+  function escR(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
+  }
+  function asNumber(value, fallback = 0) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  function finiteOrNull(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+  function fmtNum(value, digits = 2) {
+    return Number.isFinite(Number(value)) ? Number(value).toFixed(digits) : '—';
+  }
+  function humanizeKind(kind) {
+    const key = String(kind || 'review').toLowerCase();
+    return ISSUE_LABELS[key] || key.replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
+  }
+  function kindInfo(kind) {
+    return KIND_INFO[String(kind || '').toUpperCase()] || { label: 'Component', pins: ['Pin 1', 'Pin 2'] };
+  }
+  function classToKind(className, fallback = 'R') {
+    const key = String(className || '').toLowerCase().replace(/\s+/g, '_');
+    return CLASS_TO_KIND[key] || (KIND_INFO[key.toUpperCase()] ? key.toUpperCase() : fallback);
+  }
+  function normalizeKind(kind, className) {
+    const key = String(kind || '').toUpperCase();
+    if (KIND_INFO[key]) return key;
+    if (String(className || '').toLowerCase() === 'ground') return 'G';
+    return classToKind(className, 'R');
+  }
+  function classLabelFor(kind, detectedClass) {
+    return KIND_INFO[String(kind || '').toUpperCase()]?.label || detectedClass || 'Component';
+  }
+
+  /* ---------- Coordinate conversion: PDF bottom-left points -> SVG top-left ---------- */
+  function pageInfo(figure) {
+    const graph = figure?.graph && typeof figure.graph === 'object' ? figure.graph : {};
+    const source = graph.source && typeof graph.source === 'object' ? graph.source : {};
+    const raster = source.raster && typeof source.raster === 'object' ? source.raster : {};
+    const crop = figure?.crop && typeof figure.crop === 'object' ? figure.crop : {};
+    const width = asNumber(source.width, PAGE_FALLBACK.width) || PAGE_FALLBACK.width;
+    const height = asNumber(source.height, PAGE_FALLBACK.height) || PAGE_FALLBACK.height;
+    const cropPixels = Array.isArray(crop.crop_pixels) ? crop.crop_pixels.map(Number)
+      : (Array.isArray(raster.crop_pixels) ? raster.crop_pixels.map(Number) : null);
+    const cropSize = Array.isArray(crop.crop_size) ? crop.crop_size.map(Number)
+      : (cropPixels && cropPixels.length >= 4 ? [cropPixels[2] - cropPixels[0], cropPixels[3] - cropPixels[1]] : null);
+    const workingSize = Array.isArray(crop.working_size) ? crop.working_size.map(Number)
+      : (Array.isArray(raster.working_size) ? raster.working_size.map(Number) : cropSize);
+    const renderSize = Array.isArray(raster.render_size) ? raster.render_size.map(Number) : null;
+    let renderScale = Array.isArray(crop.render_scale) ? crop.render_scale.map(Number)
+      : (Array.isArray(raster.render_scale) ? raster.render_scale.map(Number) : null);
+    if (!renderScale || !(renderScale[0] > 0) || !(renderScale[1] > 0)) {
+      renderScale = renderSize && renderSize[0] > 0 && renderSize[1] > 0
+        ? [renderSize[0] / width, renderSize[1] / height]
+        : [1550 / Math.max(width, height), 1550 / Math.max(width, height)];
+    }
+    const bottomLeft = !source.coordinate_system || /bottom[-_ ]?left/i.test(String(source.coordinate_system));
+    const bboxPoints = Array.isArray(crop.bbox_points) ? crop.bbox_points.map(Number)
+      : (Array.isArray(raster.bbox_points) ? raster.bbox_points.map(Number) : null);
+    return {
+      width, height, bottomLeft, cropPixels, cropSize, workingSize, renderSize, renderScale,
+      bboxPoints, coordinateSystem: source.coordinate_system || 'pdf-points-bottom-left',
+    };
+  }
+  function pdfToSvgPoint(point, page) {
+    if (!Array.isArray(point) || point.length < 2) return null;
+    const x = Number(point[0]), y = Number(point[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return [x, page.bottomLeft ? page.height - y : y];
+  }
+  function pdfToSvgBox(bbox, page) {
+    if (!Array.isArray(bbox) || bbox.length < 4) return null;
+    const values = bbox.slice(0, 4).map(Number);
+    if (values.some(v => !Number.isFinite(v))) return null;
+    const [x0, y0, x1, y1] = values;
+    const left = Math.min(x0, x1), right = Math.max(x0, x1);
+    if (page.bottomLeft) {
+      const topPdf = Math.max(y0, y1), bottomPdf = Math.min(y0, y1);
+      return { x: left, y: page.height - topPdf, width: right - left, height: topPdf - bottomPdf };
+    }
+    return { x: left, y: Math.min(y0, y1), width: right - left, height: Math.abs(y1 - y0) };
+  }
+  function cropToPdfPoint(point, figure, page) {
+    if (!Array.isArray(point) || point.length < 2 || !page.cropPixels || page.cropPixels.length < 4) return null;
+    const x = Number(point[0]), y = Number(point[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const scale = [page.renderScale[0], page.renderScale[1]];
+    const cx = page.cropSize && page.workingSize && page.workingSize[0] ? page.cropSize[0] / page.workingSize[0] : 1;
+    const cy = page.cropSize && page.workingSize && page.workingSize[1] ? page.cropSize[1] / page.workingSize[1] : 1;
+    return [
+      (page.cropPixels[0] + x * cx) / scale[0],
+      page.height - (page.cropPixels[1] + y * cy) / scale[1],
+    ];
+  }
+  function cropToSvgPoint(point, figure, page) {
+    const pdf = cropToPdfPoint(point, figure, page);
+    return pdf ? pdfToSvgPoint(pdf, page) : null;
+  }
+  function normalizedBoxToPdf(box, figure, page) {
+    if (!Array.isArray(box) || box.length < 4 || !page.cropPixels || page.cropPixels.length < 4) return null;
+    const [x0, y0, x1, y1] = box.map(Number);
+    if ([x0, y0, x1, y1].some(v => !Number.isFinite(v))) return null;
+    const rx = (page.cropPixels[2] - page.cropPixels[0]) / page.renderScale[0];
+    const ry = (page.cropPixels[3] - page.cropPixels[1]) / page.renderScale[1];
+    const leftPdf = (page.cropPixels[0] + Math.min(x0, x1) * (page.cropPixels[2] - page.cropPixels[0])) / page.renderScale[0];
+    const rightPdf = (page.cropPixels[0] + Math.max(x0, x1) * (page.cropPixels[2] - page.cropPixels[0])) / page.renderScale[0];
+    const topPdf = page.height - (page.cropPixels[1] + Math.min(y0, y1) * (page.cropPixels[3] - page.cropPixels[1])) / page.renderScale[1];
+    const bottomPdf = page.height - (page.cropPixels[1] + Math.max(y0, y1) * (page.cropPixels[3] - page.cropPixels[1])) / page.renderScale[1];
+    return [leftPdf, bottomPdf, rightPdf, topPdf];
+  }
+  function symbolPageBBox(symbol, figure, page, graphComponent) {
+    const candidates = [symbol?.page_bbox, graphComponent?.bbox];
+    for (const candidate of candidates) {
+      if (Array.isArray(candidate) && candidate.length >= 4 && candidate.slice(0, 4).every(v => Number.isFinite(Number(v)))) {
+        return candidate.slice(0, 4).map(Number);
+      }
+    }
+    if (Array.isArray(symbol?.box)) {
+      if (Array.isArray(page.bboxPoints) && page.bboxPoints.length >= 4 && page.bboxPoints.every(v => Number.isFinite(Number(v)))) {
+        const [bx0, by0, bx1, by1] = page.bboxPoints;
+        const sorted = symbol.box.slice(0, 4).map(Number);
+        if (sorted.every(v => Number.isFinite(v))) {
+          const x0 = bx0 + Math.min(sorted[0], sorted[2]) * (bx1 - bx0);
+          const x1 = bx0 + Math.max(sorted[0], sorted[2]) * (bx1 - bx0);
+          const top = by1 - Math.min(sorted[1], sorted[3]) * (by1 - by0);
+          const bottom = by1 - Math.max(sorted[1], sorted[3]) * (by1 - by0);
+          return [x0, bottom, x1, top];
+        }
+      }
+      return normalizedBoxToPdf(symbol.box, figure, page);
+    }
+    return null;
+  }
+  function distance(a, b) {
+    if (!a || !b) return Infinity;
+    return Math.hypot(Number(a[0]) - Number(b[0]), Number(a[1]) - Number(b[1]));
+  }
+
+  /* ---------- Model construction ---------- */
+  function messageMentionsId(message, id) {
+    const text = String(message || '');
+    const needle = String(id || '');
+    if (!needle) return false;
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(^|[^A-Za-z0-9_])${escaped}([^A-Za-z0-9_]|$)`).test(text);
+  }
+  function componentKeyForMessage(message, ids) {
+    const text = String(message || '');
+    for (const id of ids) {
+      if (text.startsWith(`${id}:`) || text.startsWith(`${id} `) || messageMentionsId(text, id)) return id;
+    }
+    return '';
+  }
+  function expectedPinsFor(kind) {
+    return kindInfo(kind).pins.map(label => ({ label }));
+  }
+  function nearestContact(pdfPoint, contacts) {
+    if (!pdfPoint || !contacts?.length) return null;
+    let best = null, bestDistance = Infinity;
+    for (const contact of contacts) {
+      if (!contact.pdfPoint) continue;
+      const d = distance(pdfPoint, contact.pdfPoint);
+      if (d < bestDistance && d <= 5) { best = contact; bestDistance = d; }
+    }
+    return best;
+  }
+  function buildRasterModel(figure) {
+    const page = pageInfo(figure);
+    const graph = figure?.graph && typeof figure.graph === 'object' ? figure.graph : {};
+    const graphComponents = Array.isArray(graph.components) ? graph.components.filter(c => c && typeof c === 'object') : [];
+    const graphById = new Map(graphComponents.map(c => [String(c.id || '').toUpperCase(), c]));
+    const graphIssues = (Array.isArray(figure?.graph_issues) ? figure.graph_issues : (Array.isArray(graph.graph_issues) ? graph.graph_issues : []))
+      .map(item => String(item ?? '').trim()).filter(Boolean);
+    const unknowns = Array.isArray(graph.unknowns) ? graph.unknowns.filter(u => u && typeof u === 'object' && u.message) : [];
+    const warnings = (Array.isArray(figure?.warnings) ? figure.warnings : []).map(String).filter(Boolean);
+    const rawSymbols = Array.isArray(figure?.symbols) ? figure.symbols.filter(s => s && typeof s === 'object') : [];
+    const rawContacts = Array.isArray(figure?.wiring?.contacts) ? figure.wiring.contacts.filter(c => c && typeof c === 'object') : [];
+    const contacts = rawContacts.map((contact, index) => {
+      const pdfPoint = cropToPdfPoint(contact.point, figure, page);
+      return {
+        index, id: String(contact.id || ''), side: String(contact.side || ''),
+        confidence: finiteOrNull(contact.confidence), pdfPoint,
+        svgPoint: pdfPoint ? pdfToSvgPoint(pdfPoint, page) : null,
+      };
+    }).filter(c => c.svgPoint);
+    const combined = [];
+    const seen = new Set();
+    for (const symbol of rawSymbols) {
+      const id = String(symbol.id || '');
+      if (!id) continue;
+      seen.add(id.toUpperCase());
+      combined.push({ symbol, graphComponent: graphById.get(id.toUpperCase()) || null });
+    }
+    for (const comp of graphComponents) {
+      const id = String(comp.id || '');
+      if (!id || seen.has(id.toUpperCase())) continue;
+      seen.add(id.toUpperCase());
+      combined.push({ symbol: null, graphComponent: comp });
+    }
+    const ids = combined.map(({ symbol, graphComponent }) => String(symbol?.id || graphComponent?.id || '')).filter(Boolean);
+    const issueEntries = [];
+    const pushIssue = (kind, message, explicitComponent = '') => {
+      const text = String(message || '').trim();
+      if (!text) return;
+      const component = String(explicitComponent || componentKeyForMessage(text, ids) || '').trim();
+      const key = `${kind}|${component}|${text}`;
+      if (issueEntries.some(entry => entry.key === key)) return;
+      issueEntries.push({ key, kind: kind || 'review', message: text, component });
+    };
+    for (const issue of graphIssues) pushIssue('graph_issue', issue);
+    for (const unknown of unknowns) pushIssue(String(unknown.kind || 'unknown'), String(unknown.message || ''), String(unknown.component || ''));
+    for (const warning of Array.isArray(graph.warnings) ? graph.warnings : []) pushIssue('warning', warning);
+
+    const symbols = combined.map(({ symbol, graphComponent }, index) => {
+      const id = String(symbol?.id || graphComponent?.id || '');
+      const detectedClass = String(symbol?.class || graphComponent?.type || '').trim();
+      const kind = normalizeKind(graphComponent?.kind, detectedClass);
+      const isGround = kind === 'G' || detectedClass.toLowerCase() === 'ground';
+      const pageBbox = symbolPageBBox(symbol, figure, page, graphComponent);
+      const svgBox = pageBbox ? pdfToSvgBox(pageBbox, page) : null;
+      const score = finiteOrNull(symbol?.score ?? graphComponent?.confidence);
+      const componentContacts = contacts.filter(c => c.id.toUpperCase() === id.toUpperCase());
+      const graphPins = Array.isArray(graphComponent?.pins) ? graphComponent.pins.filter(p => p && typeof p === 'object') : [];
+      const detectedPins = graphPins.map((pin, pinIndex) => {
+        const pdfPoint = Array.isArray(pin.point) ? pin.point.slice(0, 2).map(Number) : null;
+        const validPoint = pdfPoint && pdfPoint.every(Number.isFinite) ? pdfPoint : null;
+        const contact = nearestContact(validPoint, componentContacts);
+        return {
+          detectedIndex: pinIndex,
+          name: String(pin.name || `p${pinIndex + 1}`),
+          net: String(pin.net ?? ''),
+          pdfPoint: validPoint,
+          svgPoint: validPoint ? pdfToSvgPoint(validPoint, page) : null,
+          side: contact?.side || '',
+          contactConfidence: contact?.confidence ?? null,
+          contactIndex: contact?.index ?? null,
+        };
+      });
+      const flags = {};
+      if (graphComponent) {
+        for (const key of ['orientation_uncertain', 'pin_order_uncertain', 'polarity_uncertain', 'partial_contacts', 'inferred']) {
+          if (graphComponent[key]) flags[key] = true;
+        }
+      }
+      const issues = issueEntries.filter(issue => issue.component && issue.component.toUpperCase() === id.toUpperCase());
+      const confidence = score ?? finiteOrNull(graphComponent?.confidence);
+      const lowConfidence = confidence != null && confidence < 0.7;
+      const uncertain = isGround ? issues.length > 0 : (Object.keys(flags).length > 0 || issues.length > 0 || lowConfidence);
+      const mappedContactIndexes = new Set(detectedPins.map(p => p.contactIndex).filter(v => v != null));
+      const extraContacts = componentContacts.filter(c => !mappedContactIndexes.has(c.index));
+      const rawValue = String(graphComponent?.value ?? '?').trim() || '?';
+      return {
+        index, id, symbolKey: id.toUpperCase(), detectedClass, kind, isGround, pageBbox, svgBox,
+        score, confidence, rawValue, graphComponent, symbol, graphPins: detectedPins, contacts: componentContacts,
+        extraContacts, flags, issues, uncertain, elementType: graphComponent?.type || detectedClass || KIND_TO_CLASS[kind] || 'component',
+      };
+    });
+
+    const graphWires = Array.isArray(graph.wires) ? graph.wires.filter(w => w && typeof w === 'object') : [];
+    let wires = graphWires.map((wire, index) => {
+      const points = Array.isArray(wire.points) ? wire.points.map(p => pdfToSvgPoint(p, page)).filter(Boolean) : [];
+      return {
+        index, points, pdfPoints: Array.isArray(wire.points) ? wire.points : [],
+        confidence: finiteOrNull(wire.confidence), evidence: Array.isArray(wire.evidence) ? wire.evidence : [],
+      };
+    }).filter(wire => wire.points.length >= 2);
+    if (!wires.length && Array.isArray(figure?.wiring?.segments)) {
+      wires = figure.wiring.segments.map((segment, index) => {
+        const points = Array.isArray(segment) ? segment.map(p => cropToSvgPoint(p, figure, page)).filter(Boolean) : [];
+        return { index, points, pdfPoints: [], confidence: null, evidence: [{ kind: 'raster-wire-segment' }] };
+      }).filter(wire => wire.points.length >= 2);
+    }
+
+    const graphJunctions = Array.isArray(graph.junctions) ? graph.junctions.filter(j => j && typeof j === 'object') : [];
+    let junctions = graphJunctions.map((junction, index) => {
+      const svgPoint = pdfToSvgPoint(junction.point, page);
+      return {
+        index, point: svgPoint, pdfPoint: Array.isArray(junction.point) ? junction.point.slice(0, 2) : null,
+        kind: String(junction.kind || 'junction'), verified: junction.verified !== false,
+        evidence: Array.isArray(junction.evidence) ? junction.evidence : [],
+      };
+    }).filter(j => j.point);
+    if (!junctions.length && Array.isArray(figure?.wiring?.junctions)) {
+      junctions = figure.wiring.junctions.map((junction, index) => {
+        const pdfPoint = cropToPdfPoint(junction.point, figure, page);
+        const svgPoint = pdfPoint ? pdfToSvgPoint(pdfPoint, page) : null;
+        return {
+          index, point: svgPoint, pdfPoint, kind: String(junction.kind || 'junction'),
+          verified: junction.verified !== false, evidence: [],
+        };
+      }).filter(j => j.point);
+    }
+
+    const labels = (Array.isArray(graph.labels) ? graph.labels : []).map((label, index) => {
+      const bbox = Array.isArray(label?.bbox) ? pdfToSvgBox(label.bbox, page) : null;
+      return {
+        index, text: String(label?.text || ''), bbox, role: String(label?.role || ''),
+        confidence: finiteOrNull(label?.confidence),
+      };
+    }).filter(label => label.text && label.bbox);
+
+    const nets = (Array.isArray(graph.nets) ? graph.nets : []).map(net => ({
+      name: String(net?.name || ''), pins: Array.isArray(net?.pins) ? net.pins : [],
+      ground: !!net?.ground, geometricKeys: net?.geometric_keys ?? '',
+    }));
+    const issues = issueEntries.map((issue, index) => {
+      let symbolIndex = null;
+      if (issue.component) {
+        const found = symbols.findIndex(sym => sym.id.toUpperCase() === issue.component.toUpperCase());
+        if (found >= 0) symbolIndex = found;
+      }
+      return { ...issue, index, symbolIndex };
+    });
+    const pageNumber = Number(figure?.page);
+    const rawFigureBox = Array.isArray(figure?.crop?.bbox_points) && figure.crop.bbox_points.length >= 4
+      ? figure.crop.bbox_points
+      : (Array.isArray(graph.figure?.bbox) && graph.figure.bbox.length >= 4 ? graph.figure.bbox : null);
+    const figureBox = rawFigureBox ? pdfToSvgBox(rawFigureBox, page) : null;
+    const model = {
+      page: Number.isInteger(pageNumber) && pageNumber > 0 ? pageNumber : null,
+      pageInfo: page,
+      figureBox: figureBox && figureBox.width > 1 && figureBox.height > 1 ? figureBox : null,
+      title: String(figure?.title || 'Incomplete raster figure'),
+      figureLabel: String(figure?.figure || ''),
+      reason: String(figure?.reason || '').trim(),
+      warnings,
+      symbols, wires, junctions, labels, contacts, nets, issues,
+      graphIssues, unknowns,
+      status: String(figure?.status || 'incomplete'),
+      staffOnly: figure?.staff_only !== false,
+      reviewOnly: figure?.review_only !== false,
+      autoGrade: figure?.auto_grade === true,
+      draftEmitted: figure?.draft_emitted === true,
+      counts: {
+        symbols: symbols.length,
+        components: symbols.filter(s => !s.isGround).length,
+        grounds: symbols.filter(s => s.isGround).length,
+        wires: wires.length,
+        junctions: junctions.length,
+        uncertain: symbols.filter(s => s.uncertain).length,
+        issues: issues.length,
+      },
+    };
+    return model;
+  }
+
+  function createDraftFromModel(model) {
+    const components = [];
+    for (const symbol of model.symbols) {
+      if (symbol.isGround) continue;
+      const info = kindInfo(symbol.kind);
+      const pins = info.pins.map((label, pinIndex) => {
+        const detected = symbol.graphPins[pinIndex] || null;
+        return {
+          label,
+          net: detected?.net ?? '',
+          detected: !!detected,
+          detectedName: detected?.name || '',
+          point: detected?.pdfPoint || null,
+          svgPoint: detected?.svgPoint || null,
+          side: detected?.side || '',
+          contactConfidence: detected?.contactConfidence ?? null,
+        };
+      });
+      components.push({
+        symbolIndex: symbol.index,
+        id: symbol.id,
+        kind: symbol.kind,
+        type: symbol.elementType,
+        detectedClass: symbol.detectedClass,
+        detectedKind: symbol.kind,
+        value: symbol.rawValue,
+        score: symbol.score,
+        pageBbox: symbol.pageBbox,
+        pins,
+        extraContacts: symbol.extraContacts.map(c => ({ ...c })),
+        flags: { ...symbol.flags },
+        issues: symbol.issues.map(issue => ({ ...issue })),
+        uncertain: symbol.uncertain,
+      });
+    }
+    const usedNets = [];
+    for (const component of components) {
+      for (const pin of component.pins) {
+        const net = String(pin.net || '').trim();
+        if (net && net !== '0' && !usedNets.includes(net)) usedNets.push(net);
+      }
+    }
+    const sources = components.filter(c => c.kind === 'V').map(c => c.id);
+    return {
+      components,
+      checkConfig: {
+        source: sources[0] || '',
+        output: usedNets[0] || '',
+        frequency: '1000',
+        amplitude: '1',
+      },
+    };
+  }
+  function composeDraftNetlist(draft) {
+    const errors = [];
+    const warnings = [];
+    const components = Array.isArray(draft?.components) ? draft.components : [];
+    if (!components.length) errors.push('No components are available in this local draft.');
+    const seenIds = new Set();
+    const rows = [];
+    const nets = new Set();
+    for (const component of components) {
+      const id = String(component.id || '').trim().toUpperCase();
+      const kind = String(component.kind || '').toUpperCase();
+      if (!/^[RCLVIDQME][A-Z0-9_]{1,18}$/.test(id)) {
+        errors.push(`${id || 'Component'}: use a valid SPICE component ID (letter R/C/L/V/I/D/Q/M/E plus 1–18 letters or digits).`);
+      } else if (id[0] !== kind) {
+        errors.push(`${id}: the component ID must start with ${kind} to match its selected type.`);
+      }
+      if (seenIds.has(id)) errors.push(`${id}: duplicate component ID.`);
+      seenIds.add(id);
+      const info = kindInfo(kind);
+      const pins = Array.isArray(component.pins) ? component.pins : [];
+      const nodes = [];
+      for (let j = 0; j < info.pins.length; j++) {
+        const raw = String(pins[j]?.net ?? '').trim();
+        let node = raw;
+        if (/^(gnd|ground)$/i.test(node)) node = '0';
+        if (!node) {
+          errors.push(`${id} ${info.pins[j]}: assign a net or 0 (ground).`);
+          nodes.push('?');
+          continue;
+        }
+        if (!/^[A-Za-z0-9_]{1,20}$/.test(node)) {
+          errors.push(`${id} ${info.pins[j]}: net "${raw}" must use 1–20 letters, digits or underscores.`);
+          nodes.push('?');
+          continue;
+        }
+        nodes.push(node);
+        nets.add(node.toLowerCase());
+      }
+      const value = String(component.value ?? '').trim();
+      if (!value || value === '?') {
+        errors.push(`${id}: enter a value${kind === 'D' || kind === 'Q' || kind === 'M' ? ' or supported model' : ''}.`);
+      }
+      rows.push(`${id} ${nodes.join(' ')} ${value || '?'}`);
+    }
+    if (!nets.has('0')) errors.push('Connect at least one pin to ground node 0 before checking.');
+    const config = draft?.checkConfig || {};
+    const source = String(config.source || '').trim();
+    const output = String(config.output || '').trim();
+    const frequency = String(config.frequency ?? '').trim();
+    const amplitude = String(config.amplitude ?? '').trim();
+    const voltageSources = components.filter(c => String(c.kind).toUpperCase() === 'V').map(c => String(c.id).toUpperCase());
+    if (!source) errors.push('Choose a voltage source (V) for the local check.');
+    else if (!voltageSources.includes(source.toUpperCase())) errors.push(`Drive source ${source} is not a voltage-source component in this draft.`);
+    if (!output) errors.push('Choose an output node for the local check.');
+    else if (!nets.has(output.toLowerCase()) || output === '0') errors.push(`Output node ${output} is not connected in this draft.`);
+    if (!frequency) errors.push('Enter a drive frequency in Hz.');
+    else if (!Number.isFinite(Number(frequency)) || Number(frequency) <= 0) errors.push('Drive frequency must be a positive number in Hz.');
+    if (amplitude === '') errors.push('Enter a peak amplitude in volts.');
+    else if (!Number.isFinite(Number(amplitude)) || Number(amplitude) < 0) errors.push('Peak amplitude must be zero or a positive number in volts.');
+    const netlist = rows.join('\n');
+    return {
+      ok: errors.length === 0,
+      errors: [...new Set(errors)],
+      warnings,
+      netlist,
+      config: { source, output: output.toLowerCase(), frequency, amplitude, waveform: 'sine' },
+    };
+  }
+  function nextUniqueId(kind, currentId, components, symbolIndex) {
+    const base = String(currentId || `${kind}1`).toUpperCase();
+    const suffix = base.replace(/^[A-Z]/, '') || '1';
+    let candidate = `${kind}${suffix}`;
+    const used = new Set(components.filter(c => c.symbolIndex !== symbolIndex).map(c => String(c.id).toUpperCase()));
+    if (!used.has(candidate)) return candidate;
+    let n = 1;
+    while (used.has(`${kind}${n}`)) n++;
+    return `${kind}${n}`;
+  }
+  function updatePinsForKind(component, newKind) {
+    const labels = kindInfo(newKind).pins;
+    const previous = Array.isArray(component.pins) ? component.pins : [];
+    component.pins = labels.map((label, index) => {
+      const old = previous[index];
+      if (old) return { ...old, label };
+      return { label, net: '', detected: false, detectedName: '', point: null, svgPoint: null, side: '', contactConfidence: null };
+    });
+  }
+
+  /* ---------- State and history ---------- */
+  function getState(figure, index, importedData) {
+    let state = states.get(figure);
+    if (!state) {
+      const model = buildRasterModel(figure);
+      const draft = createDraftFromModel(model);
+      state = {
+        figure, index, importRef: importedData, model, draft, original: clone(draft),
+        history: [], redo: [], dirty: false,
+        selection: null,
+        viewMode: 'overlay',
+        layers: { components: true, wires: true, junctions: true, pins: true, labels: true, flags: true },
+        zoom: 1, tx: 0, ty: 0, base: { w: 0, h: 0 }, layoutPending: false, viewInitialized: false,
+        fullscreen: false,
+        preview: { status: 'idle', message: '', token: 0, src: '' },
+        check: { status: 'idle', message: '', token: 0, result: null, errors: [], title: '' },
+        dom: {}, resizeObserver: null, windowResize: null, layoutRaf: null,
+      };
+      states.set(figure, state);
+      allStates.add(state);
+    } else {
+      state.figure = figure;
+      state.index = index;
+      state.importRef = importedData;
+    }
+    return state;
+  }
+  function activeStateList(importedData = null) {
+    return [...allStates].filter(state => {
+      const root = state.dom?.root;
+      return state.dom?.root?.isConnected && (!importedData || state.importRef === importedData);
+    });
+  }
+  function hasUnsavedRasterDrafts() {
+    return [...allStates].some(state => state.dirty);
+  }
+  function syncDirty(state) {
+    state.dirty = JSON.stringify(state.draft) !== JSON.stringify(state.original);
+    const root = state.dom?.root;
+    if (root) {
+      root.classList.toggle('is-dirty', state.dirty);
+      const badge = root.querySelector('[data-raster-dirty-badge]');
+      if (badge) {
+        badge.textContent = state.dirty ? `${state.history.length ? 'Unsaved local draft' : 'Unsaved local draft'}` : 'No local edits';
+        badge.className = 'raster-badge' + (state.dirty ? ' is-dirty' : '');
+      }
+    }
+    updateUndoButtons(state);
+  }
+  function updateUndoButtons(state) {
+    const root = state.dom?.root;
+    if (!root) return;
+    const undo = root.querySelector('[data-raster-undo]');
+    const redo = root.querySelector('[data-raster-redo]');
+    const reset = root.querySelector('[data-raster-reset]');
+    if (undo) undo.disabled = !state.history.length;
+    if (redo) redo.disabled = !state.redo.length;
+    if (reset) reset.disabled = !state.dirty && !state.history.length;
+  }
+  function invalidateCheck(state, message = '') {
+    if (!state) return;
+    state.check.token = (state.check.token || 0) + 1;
+    state.check = { status: message ? 'stale' : 'idle', message, token: state.check.token, result: null, errors: [], title: '' };
+    renderCheck(state);
+  }
+  function commitDraftEdit(state, mutator, options = {}) {
+    const before = clone(state.draft);
+    mutator(state.draft);
+    if (JSON.stringify(before) === JSON.stringify(state.draft)) return false;
+    state.history.push(before);
+    if (state.history.length > 60) state.history.shift();
+    state.redo = [];
+    invalidateCheck(state, 'Draft changed since the last local check. Run the check again.');
+    syncDirty(state);
+    if (options.selectSymbolIndex != null) state.selection = { type: 'component', index: options.selectSymbolIndex };
+    if (options.refreshOverlay !== false) refreshOverlay(state);
+    refreshSidePanels(state);
+    return true;
+  }
+  function undoDraft(state) {
+    if (!state.history.length) return;
+    state.redo.push(clone(state.draft));
+    state.draft = state.history.pop();
+    if (state.selection?.type === 'component' && !findDraftComponent(state, state.selection.index)) state.selection = null;
+    invalidateCheck(state, 'Draft restored from undo. Run the local check again if needed.');
+    syncDirty(state);
+    refreshOverlay(state);
+    refreshSidePanels(state);
+  }
+  function redoDraft(state) {
+    if (!state.redo.length) return;
+    state.history.push(clone(state.draft));
+    state.draft = state.redo.pop();
+    if (state.selection?.type === 'component' && !findDraftComponent(state, state.selection.index)) state.selection = null;
+    invalidateCheck(state, 'Draft restored from redo. Run the local check again if needed.');
+    syncDirty(state);
+    refreshOverlay(state);
+    refreshSidePanels(state);
+  }
+  function resetDraft(state) {
+    if (!state.dirty && !state.history.length) return;
+    if (typeof confirm === 'function' && !confirm('Reset all local corrections for this incomplete figure?')) return;
+    state.draft = clone(state.original);
+    state.history = [];
+    state.redo = [];
+    if (state.selection?.type === 'component' && !findDraftComponent(state, state.selection.index)) state.selection = null;
+    invalidateCheck(state, 'Local draft reset to the detected figure. Nothing was saved.');
+    syncDirty(state);
+    refreshOverlay(state);
+    refreshSidePanels(state);
+  }
+  function findDraftComponent(state, symbolIndex) {
+    return state.draft.components.find(component => component.symbolIndex === symbolIndex) || null;
+  }
+  function modelSymbolFor(state, symbolIndex) {
+    return state.model.symbols.find(symbol => symbol.index === symbolIndex) || null;
+  }
+  function componentDisplayId(state, symbol) {
+    const draft = state && !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
+    return draft?.id || symbol.id;
+  }
+  function componentKind(state, symbol) {
+    const draft = state && !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
+    return draft?.kind || symbol.kind;
+  }
+  function componentClassLabel(state, symbol) {
+    const draft = state && !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
+    return draft ? KIND_INFO[draft.kind]?.label || draft.type || 'Component' : (symbol.isGround ? 'Ground symbol' : classLabelFor(symbol.kind, symbol.detectedClass));
+  }
+  function componentScore(symbol) {
+    const score = finiteOrNull(symbol.score);
+    return score == null ? 'not reported' : score.toFixed(2);
+  }
+
+  /* ---------- Section and figure HTML ---------- */
+  function symbolOptionsHtml(state, selectedSymbolIndex) {
+    const options = state.model.symbols.map(symbol => {
+      const label = `${componentDisplayId(state, symbol)} · ${componentClassLabel(state, symbol)}${symbol.score != null ? ' · ' + componentScore(symbol) : ''}${symbol.isGround ? ' (ground)' : ''}`;
+      return `<option value="${symbol.index}" ${selectedSymbolIndex === symbol.index ? 'selected' : ''}>${escR(label)}</option>`;
+    });
+    return options.length ? options.join('') : '<option value="" disabled>No components detected</option>';
+  }
+  function figureHtml(state) {
+    const figure = state.figure, model = state.model, page = model.pageInfo;
+    const index = state.index;
+    const title = model.title || (model.figureLabel ? `Raster review · ${model.figureLabel}` : 'Incomplete raster figure');
+    const pageLabel = model.page ? `Page ${model.page}` : 'Page not linked';
+    const warningsId = `rasterWarnings${index}`;
+    return `<section class="card raster-review" data-raster-index="${index}" data-raster-title="${escR(title)}" aria-labelledby="rasterTitle${index}">
+      <div class="spread raster-head">
+        <div class="raster-head-main">
+          <div class="tag">Incomplete raster figure · staff review only</div>
+          <h2 id="rasterTitle${index}">${escR(title)}</h2>
+          <small>${escR(pageLabel)}${model.figureLabel ? ' · ' + escR(model.figureLabel) : ''} · ${escR(model.counts.symbols)} detected symbols · ${escR(model.counts.wires)} wire segments · ${escR(model.counts.junctions)} junctions</small>
+        </div>
+        <div class="row raster-status-row" aria-label="Figure status">
+          <span class="pill outside">Incomplete</span>
+          <span class="raster-badge">Review only</span>
+          <span class="raster-badge">Not simulated</span>
+          <span class="raster-badge">No auto-grading</span>
+        </div>
+      </div>
+      ${model.reason ? `<details class="note warn raster-reason"><summary>Manual review required — why this figure is incomplete</summary><p>${escR(model.reason)}</p></details>` : ''}
+      ${model.warnings.length ? `<details class="raster-warnings" id="${warningsId}"><summary>Detection warnings (${model.warnings.length})</summary><ul>${model.warnings.map(w => `<li>${escR(w)}</li>`).join('')}</ul></details>` : ''}
+      <div class="raster-layout">
+        <div class="raster-viewer-pane">
+          <div class="raster-toolbar" role="toolbar" aria-label="Raster figure controls">
+            <div class="raster-toolbar-group" role="group" aria-label="View mode">
+              <button type="button" class="small raster-tool-btn ${state.viewMode === 'original' ? 'active' : ''}" data-raster-view="original" aria-pressed="${state.viewMode === 'original'}">Original</button>
+              <button type="button" class="small raster-tool-btn ${state.viewMode === 'overlay' ? 'active' : ''}" data-raster-view="overlay" aria-pressed="${state.viewMode === 'overlay'}">Overlay</button>
+            </div>
+            <div class="raster-toolbar-group" role="group" aria-label="Zoom and display">
+              <button type="button" class="small alt raster-tool-btn" data-raster-zoom="out" aria-label="Zoom out" title="Zoom out">−</button>
+              <span class="raster-zoom-label" data-raster-zoom-label aria-live="polite" aria-label="Current zoom">100%</span>
+              <button type="button" class="small alt raster-tool-btn" data-raster-zoom="in" aria-label="Zoom in" title="Zoom in">+</button>
+              <button type="button" class="small alt raster-tool-btn" data-raster-fit title="Fit the full PDF page">Fit page</button>
+              <button type="button" class="small alt raster-tool-btn" data-raster-fit-figure title="Fit the detected figure crop">Figure</button>
+              <button type="button" class="small alt raster-tool-btn" data-raster-fullscreen aria-pressed="false">Fullscreen</button>
+            </div>
+            <div class="raster-toolbar-group raster-layers" role="group" aria-label="Overlay layers">
+              ${['components:Components', 'wires:Wires', 'junctions:Junctions', 'pins:Pins', 'labels:Labels', 'flags:Review flags'].map(item => {
+                const [key, label] = item.split(':');
+                return `<label class="raster-layer"><input type="checkbox" data-raster-layer="${key}" ${state.layers[key] ? 'checked' : ''}>${escR(label)}</label>`;
+              }).join('')}
+            </div>
+            <div class="raster-toolbar-meta"><small>${escR(page.width)} × ${escR(page.height)} pt · PDF coordinates</small></div>
+          </div>
+          <div class="raster-viewport" data-raster-viewport tabindex="0" role="region" aria-label="Interactive overlay for ${escR(title)}. Use plus and minus to zoom, arrow keys to pan, 0 to fit.">
+            <div class="raster-canvas" data-raster-canvas>
+              <img class="raster-page-img" data-raster-image alt="" hidden draggable="false">
+              <div class="raster-canvas-fallback" data-raster-fallback>Original page preview will load locally…</div>
+              <svg class="raster-overlay" data-raster-overlay viewBox="0 0 ${escR(page.width)} ${escR(page.height)}" preserveAspectRatio="none" role="group" aria-label="Detected components, wires, junctions and review flags">${overlayContentHtml(state)}</svg>
+            </div>
+            <div class="raster-tooltip" data-raster-tooltip hidden></div>
+          </div>
+          <div class="raster-preview-bar" data-raster-preview-bar role="status" aria-live="polite">${previewBarHtml(state)}</div>
+          <div class="raster-legend" aria-label="Overlay legend">
+            <span><i class="raster-legend-box" aria-hidden="true"></i>Detected component</span>
+            <span><i class="raster-legend-box is-uncertain" aria-hidden="true"></i>Needs review (dashed + !)</span>
+            <span><i class="raster-legend-line" aria-hidden="true"></i>Wire segment</span>
+            <span><i class="raster-legend-dot" aria-hidden="true"></i>Junction</span>
+            <span><i class="raster-legend-pin" aria-hidden="true"></i>Pin / contact</span>
+          </div>
+        </div>
+        <aside class="raster-side" aria-label="Detected figure details and local correction">
+          <section class="raster-panel raster-summary-panel">
+            <div class="spread"><h3>Detected figure</h3><span class="raster-badge">Not simulated</span></div>
+            <div class="raster-stats" data-raster-stats>${statsHtml(state)}</div>
+            <div class="row raster-edit-actions" role="group" aria-label="Local draft history">
+              <button type="button" class="alt small" data-raster-undo disabled>Undo</button>
+              <button type="button" class="alt small" data-raster-redo disabled>Redo</button>
+              <button type="button" class="alt small" data-raster-reset disabled>Reset changes</button>
+              <span class="raster-badge" data-raster-dirty-badge>No local edits</span>
+            </div>
+          </section>
+          <section class="raster-panel raster-inspect-panel">
+            <div class="spread"><h3>Component details</h3><small>Hover or select</small></div>
+            <label class="raster-component-select-label">Inspect component
+              <select data-raster-component-select aria-label="Inspect a detected component">${symbolOptionsHtml(state, state.selection?.type === 'component' ? state.selection.index : null)}</select>
+            </label>
+            <div class="raster-details" data-raster-details>${detailsHtml(state)}</div>
+          </section>
+          <section class="raster-panel raster-issues-panel">
+            <div class="spread"><h3>Detected uncertainties</h3><span class="raster-badge">${model.issues.length}</span></div>
+            <p class="sm">Original raster cues. Selecting one highlights its component where linked.</p>
+            <div class="raster-issue-list" data-raster-issues>${issuesHtml(state)}</div>
+          </section>
+          <section class="raster-panel raster-check-panel">
+            <div class="spread"><h3>Local draft check</h3><span class="raster-badge">Not saved</span></div>
+            <p class="sm">Corrected rows can be checked with ngspice through the existing local resolve endpoint. This does not save, approve or enable auto-grading for the figure.</p>
+            <div class="raster-check-config" data-raster-check-config>${checkConfigHtml(state)}</div>
+            <div class="row raster-check-actions">
+              <button type="button" class="small" data-raster-check>Check draft with ngspice</button>
+            </div>
+            <div class="raster-check-result" data-raster-check-result role="status" aria-live="polite">${checkResultHtml(state)}</div>
+          </section>
+          <div class="note raster-backend-note"><b>Local draft only — not saved</b><p>The current backend has no endpoint to save or approve corrected raster drafts. Edits stay in this browser tab and trigger an unsaved-change warning before leaving.</p></div>
+        </aside>
+      </div>
+    </section>`;
+  }
+
+  function statsHtml(state) {
+    const c = state.model.counts;
+    const missingPins = state.draft.components.reduce((total, comp) => total + comp.pins.filter(pin => !String(pin.net || '').trim()).length, 0);
+    return `<div class="raster-stat"><b>${c.components}</b><span>components</span></div>
+      <div class="raster-stat"><b>${c.grounds}</b><span>grounds</span></div>
+      <div class="raster-stat"><b>${c.wires}</b><span>wires</span></div>
+      <div class="raster-stat"><b>${c.junctions}</b><span>junctions</span></div>
+      <div class="raster-stat"><b>${c.uncertain}</b><span>need review</span></div>
+      <div class="raster-stat"><b>${missingPins}</b><span>unassigned pins</span></div>`;
+  }
+
+  function overlayContentHtml(state) {
+    const page = state.model.pageInfo;
+    const layers = state.layers;
+    const selected = state.selection || {};
+    const selectedSymbol = selected.type === 'component' ? selected.index : null;
+    const selectedWire = selected.type === 'wire' ? selected.index : null;
+    const selectedJunction = selected.type === 'junction' ? selected.index : null;
+    const parts = [];
+    const wireLayer = !layers.wires ? ' style="display:none"' : '';
+    if (state.model.wires.length) {
+      parts.push(`<g data-layer="wires"${wireLayer}>${state.model.wires.map(wire => {
+        const points = wire.points.map(point => `${fmtNum(point[0], 2)},${fmtNum(point[1], 2)}`).join(' ');
+        const cls = `raster-wire-group${selectedWire === wire.index ? ' is-selected' : ''}`;
+        const label = `Wire segment ${wire.index + 1}${wire.confidence != null ? ' · confidence ' + wire.confidence.toFixed(2) : ''}`;
+        return `<g class="${cls}" data-wire-index="${wire.index}" aria-label="${escR(label)}"><polyline class="raster-wire" points="${points}"/><polyline class="raster-wire-hit" points="${points}"/></g>`;
+      }).join('')}</g>`);
+    }
+    const junctionLayer = !layers.junctions ? ' style="display:none"' : '';
+    if (state.model.junctions.length) {
+      parts.push(`<g data-layer="junctions"${junctionLayer}>${state.model.junctions.map(junction => {
+        const [x, y] = junction.point;
+        const unverified = junction.verified === false;
+        const cls = `raster-junction${unverified ? ' is-unverified' : ''}${selectedJunction === junction.index ? ' is-selected' : ''}`;
+        const tee = junction.kind === 'tee';
+        const shape = tee
+          ? `<circle class="raster-junction-ring" cx="${fmtNum(x)}" cy="${fmtNum(y)}" r="3.1"/><path class="raster-junction-mark" d="M ${fmtNum(x - 1.7)} ${fmtNum(y)} H ${fmtNum(x + 1.7)} M ${fmtNum(x)} ${fmtNum(y - 1.7)} V ${fmtNum(y + 1.7)}"/>`
+          : `<circle class="raster-junction-ring" cx="${fmtNum(x)}" cy="${fmtNum(y)}" r="2.8"/><circle class="raster-junction-mark" cx="${fmtNum(x)}" cy="${fmtNum(y)}" r="1.05"/>`;
+        const label = `Junction ${junction.index + 1} · ${junction.kind} · ${junction.verified ? 'verified' : 'unverified'}`;
+        return `<g class="${cls}" data-junction-index="${junction.index}" aria-label="${escR(label)}">${shape}${unverified ? `<text class="raster-junction-q" x="${fmtNum(x + 3.4)}" y="${fmtNum(y - 2.6)}">?</text>` : ''}</g>`;
+      }).join('')}</g>`);
+    }
+    const pinLayerStyle = !layers.pins ? ' style="display:none"' : '';
+    const pinParts = [];
+    for (const symbol of state.model.symbols) {
+      if (symbol.isGround) continue;
+      const displayId = componentDisplayId(state, symbol);
+      const component = findDraftComponent(state, symbol.index);
+      const pins = component ? component.pins : [];
+      pins.forEach((pin, pinIndex) => {
+        if (!pin.svgPoint) return;
+        const linkedPin = symbol.graphPins[pinIndex];
+        if (!linkedPin?.svgPoint) return;
+        const [x, y] = linkedPin.svgPoint;
+        const selectedPin = selectedSymbol === symbol.index;
+        pinParts.push(`<g class="raster-pin${selectedPin ? ' is-selected' : ''}" data-pin-symbol="${symbol.index}" data-pin-index="${pinIndex}" aria-label="${escR(`${displayId} ${pin.label} · net ${pin.net || 'unassigned'}`)}"><circle class="raster-pin-dot" cx="${fmtNum(x)}" cy="${fmtNum(y)}" r="${selectedPin ? 2.3 : 1.7}"/></g>`);
+      });
+      const mapped = new Set(symbol.graphPins.map(pin => pin.contactIndex).filter(v => v != null));
+      for (const contact of symbol.extraContacts) {
+        if (!contact.svgPoint || mapped.has(contact.index)) continue;
+        const [x, y] = contact.svgPoint;
+        pinParts.push(`<g class="raster-extra-contact${selectedSymbol === symbol.index ? ' is-selected' : ''}" data-extra-contact-symbol="${symbol.index}" aria-label="${escR(`${displayId} extra detected contact ${contact.side || ''}`)}"><rect x="${fmtNum(x - 1.8)}" y="${fmtNum(y - 1.8)}" width="3.6" height="3.6" rx="0.6"/></g>`);
+      }
+    }
+    if (pinParts.length) parts.push(`<g data-layer="pins"${pinLayerStyle}>${pinParts.join('')}</g>`);
+
+    const componentStyle = !layers.components ? ' style="display:none"' : '';
+    const componentParts = state.model.symbols.map(symbol => {
+      const box = symbol.svgBox;
+      if (!box) return '';
+      const draft = !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
+      const id = draft?.id || symbol.id;
+      const kind = draft?.kind || symbol.kind;
+      const clsLabel = draft ? (KIND_INFO[kind]?.label || draft.type || 'Component') : (symbol.isGround ? 'Ground symbol' : classLabelFor(symbol.kind, symbol.detectedClass));
+      const uncertain = symbol.uncertain;
+      const cls = `raster-symbol${symbol.isGround ? ' is-ground' : ''}${uncertain ? ' is-uncertain' : ''}${selectedSymbol === symbol.index ? ' is-selected' : ''}`;
+      const pad = 2.2;
+      const label = `${id} · ${clsLabel}${symbol.score != null ? ' · score ' + componentScore(symbol) : ''}${uncertain ? ' · needs review' : ''}`;
+      return `<g class="${cls}" data-symbol-index="${symbol.index}" data-symbol-id="${escR(id)}" tabindex="0" role="button" aria-label="${escR(label)}" aria-pressed="${selectedSymbol === symbol.index}">
+        <rect class="raster-symbol-hit" x="${fmtNum(box.x - pad)}" y="${fmtNum(box.y - pad)}" width="${fmtNum(box.width + pad * 2)}" height="${fmtNum(box.height + pad * 2)}" fill="transparent"/>
+        <rect class="raster-symbol-box" x="${fmtNum(box.x)}" y="${fmtNum(box.y)}" width="${fmtNum(box.width)}" height="${fmtNum(box.height)}" rx="1.4"/>
+      </g>`;
+    }).filter(Boolean);
+    if (componentParts.length) parts.push(`<g data-layer="components"${componentStyle}>${componentParts.join('')}</g>`);
+
+    const labelStyle = !layers.labels ? ' style="display:none"' : '';
+    const labelParts = [];
+    for (const symbol of state.model.symbols) {
+      const box = symbol.svgBox;
+      if (!box) continue;
+      const draft = !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
+      const id = draft?.id || symbol.id;
+      const kind = draft?.kind || symbol.kind;
+      const clsLabel = draft ? (KIND_INFO[kind]?.label || draft.type || 'Component') : (symbol.isGround ? 'Ground' : classLabelFor(symbol.kind, symbol.detectedClass));
+      const scoreText = symbol.score != null ? ` · ${componentScore(symbol)}` : '';
+      const textLabel = `${id}`;
+      const labelY = box.y + box.height / 2;
+      labelParts.push(`<text class="raster-symbol-label${selectedSymbol === symbol.index ? ' is-selected' : ''}" data-label-symbol="${symbol.index}" x="${fmtNum(box.x + box.width / 2)}" y="${fmtNum(labelY)}" text-anchor="middle" dominant-baseline="central">${escR(textLabel)}</text>`);
+    }
+    for (const graphLabel of state.model.labels) {
+      if (!graphLabel.bbox) continue;
+      const box = graphLabel.bbox;
+      labelParts.push(`<text class="raster-graph-label" x="${fmtNum(box.x + box.width / 2)}" y="${fmtNum(box.y + box.height / 2)}" text-anchor="middle">${escR(graphLabel.text)}</text>`);
+    }
+    if (labelParts.length) parts.push(`<g data-layer="labels"${labelStyle}>${labelParts.join('')}</g>`);
+
+    const flagStyle = !layers.flags ? ' style="display:none"' : '';
+    const flagParts = [];
+    for (const symbol of state.model.symbols) {
+      if (!symbol.uncertain || !symbol.svgBox) continue;
+      const box = symbol.svgBox;
+      const r = 3.3;
+      const cx = box.x + box.width - 1.5;
+      const cy = box.y + 1.5;
+      flagParts.push(`<g class="raster-uncertain-flag" data-flag-symbol="${symbol.index}" aria-hidden="true"><circle cx="${fmtNum(cx)}" cy="${fmtNum(cy)}" r="${r}"/><text x="${fmtNum(cx)}" y="${fmtNum(cy + 1.15)}" text-anchor="middle">!</text></g>`);
+    }
+    if (flagParts.length) parts.push(`<g data-layer="flags"${flagStyle}>${flagParts.join('')}</g>`);
+    return parts.join('');
+  }
+
+  function previewBarHtml(state) {
+    const model = state.model, preview = state.preview;
+    const page = model.page;
+    if (preview.status === 'loading') {
+      return `<div class="inline-loading raster-loading"><span class="spinner" aria-hidden="true"></span><span>${escR(preview.message || `Rendering original page ${page ?? ''} locally…`)}</span><button type="button" class="alt small review-cancel" data-raster-preview-cancel>Cancel</button></div>`;
+    }
+    if (preview.status === 'error') {
+      return `<div class="note warn raster-missing" role="alert"><b>Original page preview failed</b><p>${escR(preview.message || 'Could not render the original page.')}</p><div class="row review-missing-actions">${typeof importSource !== 'undefined' && importSource && page ? '<button type="button" class="alt small" data-raster-preview-retry>Try again</button>' : ''}${page ? `<label class="review-file-label">Choose the same PDF<input class="review-file-input" type="file" accept=".pdf,image/*" aria-label="Choose the same handout PDF to preview the original page" data-raster-preview-file></label>` : ''}</div></div>`;
+    }
+    if (preview.status === 'cancelled') {
+      return `<div class="note raster-missing"><b>Preview loading cancelled</b><p>${escR(preview.message || 'Original preview was cancelled. The interactive overlay is still available.')}</p><div class="row review-missing-actions">${typeof importSource !== 'undefined' && importSource && page ? '<button type="button" class="alt small" data-raster-preview-retry>Try again</button>' : ''}${page ? `<label class="review-file-label">Choose the same PDF<input class="review-file-input" type="file" accept=".pdf,image/*" aria-label="Choose the same handout PDF to preview the original page" data-raster-preview-file></label>` : ''}</div></div>`;
+    }
+    if (preview.status === 'missing') {
+      return `<div class="note warn raster-missing" role="status"><b>Original page preview unavailable</b><p>${escR(preview.message || 'Select the same PDF document again to load the original page preview.')}</p>${page ? `<div class="row review-missing-actions"><label class="review-file-label">Choose the same PDF<input class="review-file-input" type="file" accept=".pdf,image/*" aria-label="Choose the same handout PDF to preview the original page" data-raster-preview-file></label></div>` : ''}</div>`;
+    }
+    if (preview.status === 'ready') {
+      return `<small>Original handout page ${escR(page ?? '—')} preview loaded locally. Overlay uses PDF page coordinates (${escR(model.pageInfo.width)} × ${escR(model.pageInfo.height)} pt).</small>`;
+    }
+    return '<small>Preparing the original page preview…</small>';
+  }
+  function fallbackText(state) {
+    const preview = state.preview;
+    if (preview.status === 'loading') return `Loading original page preview for page ${state.model.page ?? '—'}…`;
+    if (preview.status === 'error') return 'Original preview unavailable — overlay is shown on a blank page. Use Try again or choose the PDF locally.';
+    if (preview.status === 'cancelled') return 'Preview cancelled — overlay is shown on a blank page.';
+    if (preview.status === 'missing') return 'Original preview unavailable — overlay is shown on a blank page.';
+    return 'Original page preview will load locally…';
+  }
+
+  function pinsHtmlFor(state, symbol, draft) {
+    const info = kindInfo(draft ? draft.kind : symbol.kind);
+    if (symbol.isGround) {
+      return `<p class="sm">Ground symbol only — not a SPICE component. Assign net 0 to component pins to anchor ground.</p>`;
+    }
+    const pins = draft?.pins || [];
+    return `<div class="raster-pin-list">${info.pins.map((label, index) => {
+      const pin = pins[index] || { label, net: '', detected: false };
+      const detected = !!pin.detected;
+      const meta = detected
+        ? `Detected${pin.side ? ' · ' + pin.side : ''}${pin.contactConfidence != null ? ' · score ' + fmtNum(pin.contactConfidence) : ''}`
+        : 'Missing pin — assign a net';
+      return `<div class="raster-pin-row">
+        <div class="raster-pin-head"><b>${escR(label)}</b><span class="raster-pin-state ${detected ? 'is-detected' : 'is-missing'}">${escR(meta)}</span></div>
+        <div class="raster-pin-net"><span>Net:</span> <code>${escR(pin.net || 'unassigned')}</code></div>
+      </div>`;
+    }).join('')}</div>`;
+  }
+  function flagsListHtml(items) {
+    if (!items.length) return '';
+    return `<ul class="raster-flag-list">${items.map(item => `<li>${escR(item)}</li>`).join('')}</ul>`;
+  }
+  function detailsHtml(state) {
+    const selection = state.selection;
+    if (!selection) {
+      return `<div class="raster-details-empty"><p class="sm">Select a component box, a component from the list, or a warning to inspect its detection evidence and local draft pins.</p><p class="sm">Ground symbols and wires are also inspectable from the overlay.</p></div>`;
+    }
+    if (selection.type === 'wire') {
+      const wire = state.model.wires.find(item => item.index === selection.index);
+      if (!wire) return '<p class="sm">Select a component or wire from the overlay.</p>';
+      const evidence = wire.evidence.map(item => String(item?.kind || '')).filter(Boolean);
+      return `<div class="raster-detail-block"><div class="spread"><b>Wire segment #${wire.index + 1}</b><span class="raster-badge">${wire.confidence != null ? 'score ' + fmtNum(wire.confidence) : 'score not reported'}</span></div>
+        <dl class="raster-kv"><div><dt>Points</dt><dd>${wire.points.length}</dd></div><div><dt>Evidence</dt><dd>${escR(evidence.join(', ') || 'not reported')}</dd></div></dl>
+        <p class="sm">Wire confidence is supplied by the raster extractor and does not verify the connection.</p></div>`;
+    }
+    if (selection.type === 'junction') {
+      const junction = state.model.junctions.find(item => item.index === selection.index);
+      if (!junction) return '<p class="sm">Select a component or junction from the overlay.</p>';
+      return `<div class="raster-detail-block"><div class="spread"><b>Junction #${junction.index + 1}</b><span class="raster-badge">${escR(junction.kind)}</span></div>
+        <dl class="raster-kv"><div><dt>Status</dt><dd>${junction.verified ? 'Verified dot/tee' : 'Unverified — check junction'}</dd></div><div><dt>PDF point</dt><dd>${junction.pdfPoint ? escR(`(${fmtNum(junction.pdfPoint[0])}, ${fmtNum(junction.pdfPoint[1])})`) : '—'}</dd></div></dl></div>`;
+    }
+    const symbol = state.model.symbols.find(item => item.index === selection.index);
+    if (!symbol) return '<p class="sm">Select a component box or choose one from the list.</p>';
+    const draft = !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
+    const id = draft?.id || symbol.id;
+    const kind = draft?.kind || symbol.kind;
+    const classLabel = componentClassLabel(state, symbol);
+    const box = symbol.pageBbox ? `[${symbol.pageBbox.map(v => fmtNum(v, 2)).join(', ')}]` : 'not reported';
+    const issueItems = (draft?.issues || symbol.issues || []).map(issue => issue.message);
+    const flags = [];
+    const rawFlags = draft?.flags || symbol.flags || {};
+    for (const [key, value] of Object.entries(rawFlags)) if (value) flags.push(humanizeFlag(key));
+    if (symbol.score != null && symbol.score < 0.7) flags.push(`Low reported score (${componentScore(symbol)})`);
+    return `<div class="raster-detail-block">
+      <div class="spread"><b>${escR(id)}</b><span class="raster-badge">${escR(classLabel)}</span></div>
+      <dl class="raster-kv">
+        <div><dt>Detected class</dt><dd>${escR(symbol.detectedClass || 'not reported')}</dd></div>
+        <div><dt>Confidence score</dt><dd>${escR(componentScore(symbol))}</dd></div>
+        <div><dt>Kind</dt><dd>${escR(kindInfo(kind).label)}</dd></div>
+        <div><dt>Page box (pt)</dt><dd><code>${escR(box)}</code></dd></div>
+      </dl>
+      ${symbol.uncertain ? `<p class="raster-review-note"><span class="raster-badge warn">Needs review</span> Detected as uncertain by the raster pass.</p>` : '<p class="sm">No component-specific uncertainty flag was reported.</p>'}
+      ${flags.length ? `<div class="raster-subsection"><b>Flags</b>${flagsListHtml(flags)}</div>` : ''}
+      ${issueItems.length ? `<div class="raster-subsection"><b>Reported issues</b>${flagsListHtml(issueItems)}</div>` : ''}
+      <div class="raster-subsection"><b>Pins</b>${pinsHtmlFor(state, symbol, draft)}</div>
+      ${symbol.contacts.length ? `<div class="raster-subsection"><b>Detected contacts</b><ul class="raster-contact-list">${symbol.contacts.map(contact => `<li>${escR(contact.side || 'contact')} · score ${contact.confidence != null ? fmtNum(contact.confidence) : '—'} · page (${fmtNum(contact.pdfPoint?.[0])}, ${fmtNum(contact.pdfPoint?.[1])})${contact.index != null && symbol.extraContacts.some(extra => extra.index === contact.index) ? ' · extra contact not mapped to a pin' : ''}</li>`).join('')}</ul></div>` : ''}
+    </div>`;
+  }
+  function humanizeFlag(key) {
+    const map = {
+      orientation_uncertain: 'Orientation uncertain', pin_order_uncertain: 'Pin order uncertain',
+      polarity_uncertain: 'Polarity uncertain', partial_contacts: 'Partial contacts',
+      inferred: 'Inferred symbol',
+    };
+    return map[key] || humanizeKind(key);
+  }
+  function issuesHtml(state) {
+    if (!state.model.issues.length) return '<p class="sm">No uncertainty entries were supplied with this payload.</p>';
+    return state.model.issues.map(issue => {
+      const kindLabel = humanizeKind(issue.kind);
+      const linked = issue.symbolIndex != null && state.model.symbols[issue.symbolIndex];
+      const componentLabel = linked ? componentDisplayId(state, state.model.symbols[issue.symbolIndex]) : (issue.component || '');
+      const content = `<span class="raster-issue-kind">${escR(kindLabel)}</span>${componentLabel ? `<span class="raster-issue-component">${escR(componentLabel)}</span>` : '<span class="raster-issue-component is-global">Figure level</span>'}<span class="raster-issue-message">${escR(issue.message)}</span>`;
+      if (linked) {
+        return `<button type="button" class="raster-issue-btn" data-raster-issue="${issue.index}" aria-label="${escR(`Inspect ${componentLabel}: ${issue.message}`)}">${content}</button>`;
+      }
+      return `<div class="raster-issue-row">${content}</div>`;
+    }).join('');
+  }
+  function checkConfigHtml(state) {
+    const config = state.draft.checkConfig || {};
+    const sources = state.draft.components.filter(component => component.kind === 'V').map(component => component.id);
+    const nets = [];
+    for (const component of state.draft.components) {
+      for (const pin of component.pins) {
+        const net = String(pin.net || '').trim();
+        if (net && net !== '0' && /^[A-Za-z0-9_]{1,20}$/.test(net) && !nets.some(n => n.toLowerCase() === net.toLowerCase())) nets.push(net);
+      }
+    }
+    const sourceOptions = sources.length
+      ? sources.map(id => `<option value="${escR(id)}" ${String(config.source || '').toUpperCase() === id.toUpperCase() ? 'selected' : ''}>${escR(id)}</option>`).join('')
+      : '<option value="">No voltage source in draft</option>';
+    const outputOptions = nets.length
+      ? nets.map(net => `<option value="${escR(net)}" ${String(config.output || '').toLowerCase() === net.toLowerCase() ? 'selected' : ''}>${escR(net)}</option>`).join('')
+      : '<option value="">No connected nets in draft</option>';
+    return `<div class="pair raster-check-pair">
+      <label>Drive source<select data-raster-check-field="source" ${sources.length ? '' : 'disabled'}>${sourceOptions}</select></label>
+      <label>Output node<select data-raster-check-field="output" ${nets.length ? '' : 'disabled'}>${outputOptions}</select></label>
+      <label>Drive frequency (Hz)<input data-raster-check-field="frequency" value="${escR(config.frequency ?? '1000')}" inputmode="decimal" autocomplete="off"></label>
+      <label>Peak amplitude (V)<input data-raster-check-field="amplitude" value="${escR(config.amplitude ?? '1')}" inputmode="decimal" autocomplete="off"></label>
+    </div>`;
+  }
+  function checkResultHtml(state) {
+    const check = state.check;
+    if (!check || check.status === 'idle') return '';
+    if (check.status === 'stale') return check.message ? `<div class="note raster-check-stale">${escR(check.message)}</div>` : '';
+    if (check.status === 'loading') {
+      return `<div class="inline-loading raster-loading"><span class="spinner" aria-hidden="true"></span><span>${escR(check.message || 'Checking the local draft with backend ngspice…')}</span><button type="button" class="alt small review-cancel" data-raster-check-cancel>Cancel</button></div>`;
+    }
+    if (check.status === 'cancelled') {
+      return `<div class="note raster-check-stale"><b>Local check cancelled</b><p>${escR(check.message || 'Draft edits were kept and were not simulated.')}</p><div class="row review-status-actions"><button type="button" class="alt small" data-raster-check>Retry check</button></div></div>`;
+    }
+    if (check.status === 'error') {
+      return `<div class="note warn" role="alert"><b>${escR(check.title || 'Local draft check failed')}</b><p>${escR(check.message || 'Could not complete the local check. Your draft edits were kept.')}</p><div class="row review-status-actions"><button type="button" class="alt small" data-raster-check>Retry check</button><button type="button" class="text small" data-raster-check-dismiss>Dismiss</button></div></div>`;
+    }
+    if (check.status === 'invalid') {
+      return `<div class="note warn" role="alert"><b>Check the local draft first</b><ul>${(check.errors || []).map(error => `<li>${escR(error)}</li>`).join('')}</ul></div>`;
+    }
+    if (check.status === 'result') {
+      const result = check.result || {};
+      const warnings = Array.isArray(result.warnings) ? result.warnings.map(String) : [];
+      const missing = Array.isArray(result.missing) ? result.missing.map(String) : [];
+      if (result.ok) {
+        const sim = result.simulation || {};
+        return `<div class="note raster-check-ok"><b>Local draft check: simulated by ngspice</b><p>These corrected rows simulated locally. Draft only — not saved or approved; auto-grading remains unavailable, and simulation does not verify the wiring.</p>
+          <div class="quad raster-check-tiles">${['dc', 'vpp', 'gain', 'phase'].map(key => `<div class="tile"><small>${escR(key.toUpperCase())}</small><b>${Number.isFinite(Number(sim[key])) ? Number(Number(sim[key]).toPrecision(5)) : '—'}</b></div>`).join('')}</div>
+          ${warnings.length ? `<div class="raster-subsection"><b>Backend notes</b><ul>${warnings.map(w => `<li>${escR(w)}</li>`).join('')}</ul></div>` : ''}</div>`;
+      }
+      if (missing.length) {
+        return `<div class="note warn"><b>Backend still needs values</b><p>${escR(missing.join(', '))}</p><p>Not simulated. Fix the listed items and run the check again.</p>${warnings.length ? `<ul>${warnings.map(w => `<li>${escR(w)}</li>`).join('')}</ul>` : ''}</div>`;
+      }
+      return `<div class="note warn"><b>Not simulated</b><p>The backend rejected the current local draft. No simulation result was produced.</p>${warnings.length ? `<ul>${warnings.map(w => `<li>${escR(w)}</li>`).join('')}</ul>` : ''}</div>`;
+    }
+    return '';
+  }
+
+  /* ---------- DOM updates ---------- */
+  function updatePreviewDom(state) {
+    const dom = state.dom;
+    if (!dom?.root) return;
+    const preview = state.preview;
+    const img = dom.image;
+    if (img) {
+      if (preview.status === 'ready' && preview.src) {
+        const src = 'data:image/png;base64,' + preview.src;
+        if (img.getAttribute('src') !== src) img.src = src;
+        img.alt = `Original handout page ${state.model.page ?? ''}`;
+        img.hidden = false;
+      } else {
+        img.hidden = true;
+        img.removeAttribute('src');
+      }
+    }
+    if (dom.fallback) {
+      dom.fallback.hidden = preview.status === 'ready';
+      dom.fallback.textContent = fallbackText(state);
+    }
+    if (dom.previewBar) {
+      dom.previewBar.innerHTML = previewBarHtml(state);
+    }
+  }
+  function applyPreviewReady(state, src) {
+    state.preview = { ...state.preview, status: 'ready', message: '', src };
+    updatePreviewDom(state);
+  }
+  function updatePreviewUi(state) {
+    updatePreviewDom(state);
+  }
+  function loadPreview(state, options = {}) {
+    const importedData = state.importRef;
+    const page = state.model.page;
+    if (!Number.isInteger(page) || page <= 0) {
+      state.preview = { status: 'missing', message: 'No source page is linked to this figure. The overlay remains available without a page preview.', token: (state.preview.token || 0) + 1, src: '' };
+      updatePreviewUi(state);
+      return;
+    }
+    const cached = importedData?.pagePreviews?.[page];
+    if (cached) {
+      applyPreviewReady(state, cached);
+      return;
+    }
+    if (!options.force && (state.preview.status === 'error' || state.preview.status === 'cancelled')) {
+      updatePreviewUi(state);
+      return;
+    }
+    const source = typeof importSource !== 'undefined' ? importSource : null;
+    if (!source) {
+      state.preview = { status: 'missing', message: 'Select the same PDF document again to load the original page preview. Pin/overlay inspection still works.', token: (state.preview.token || 0) + 1, src: '' };
+      updatePreviewUi(state);
+      return;
+    }
+    const token = (state.preview.token || 0) + 1;
+    state.preview = { status: 'loading', message: `Rendering original page ${page} locally…`, token, src: '' };
+    updatePreviewUi(state);
+    const pageRequest = (typeof api === 'function' && typeof formData === 'function')
+      ? api('studio/preview', formData(source, { page }))
+      : Promise.reject(new Error('Preview API is not available.'));
+    pageRequest.then(data => {
+      if (token !== state.preview.token || state.importRef !== importedData) return;
+      if (!state.dom?.root?.isConnected) return;
+      importedData.pagePreviews = importedData.pagePreviews || {};
+      importedData.pagePreviews[page] = data.preview;
+      applyPreviewReady(state, data.preview);
+      for (const other of activeStateList(importedData)) {
+        if (other === state || other.model.page !== page) continue;
+        if (other.preview.status === 'ready') continue;
+        other.preview = { status: 'ready', message: '', token: (other.preview.token || 0) + 1, src: data.preview };
+        applyPreviewReady(other, data.preview);
+      }
+    }).catch(error => {
+      if (token !== state.preview.token || state.importRef !== importedData) return;
+      state.preview = { status: 'error', message: error?.message || 'Could not render the original page.', token, src: '' };
+      updatePreviewUi(state);
+    });
+  }
+  function cancelPreview(state) {
+    state.preview.token = (state.preview.token || 0) + 1;
+    state.preview = { status: 'cancelled', message: 'Preview loading cancelled. The interactive overlay is still available.', token: state.preview.token, src: '' };
+    updatePreviewUi(state);
+  }
+  function attachPreviewFile(state, file) {
+    if (!file) return;
+    try {
+      if (typeof setPreviewSourceFile === 'function') setPreviewSourceFile(file);
+      else if (typeof importSource !== 'undefined') importSource = file;
+    } catch (_) {}
+    for (const other of activeStateList(state.importRef)) {
+      const cached = state.importRef?.pagePreviews?.[other.model.page];
+      if (cached) applyPreviewReady(other, cached);
+      else {
+        other.preview = { status: 'idle', message: '', token: (other.preview.token || 0) + 1, src: '' };
+        loadPreview(other, { force: true });
+      }
+    }
+    if (!state.importRef?.incomplete_figures) return;
+  }
+  function refreshOverlay(state) {
+    const dom = state.dom;
+    if (!dom?.overlay) return;
+    dom.overlay.innerHTML = overlayContentHtml(state);
+    applyLayerVisibility(state);
+    applyViewMode(state);
+    updateStatsDom(state);
+  }
+  function applyLayerVisibility(state) {
+    const dom = state.dom;
+    if (!dom?.overlay) return;
+    dom.overlay.querySelectorAll('[data-layer]').forEach(layer => {
+      const key = layer.getAttribute('data-layer');
+      layer.style.display = state.layers[key] === false ? 'none' : '';
+    });
+    dom.overlay.classList.toggle('hide-flags', state.layers.flags === false);
+  }
+  function applyViewMode(state) {
+    const dom = state.dom;
+    if (!dom?.root) return;
+    if (dom.overlay) {
+      dom.overlay.style.display = state.viewMode === 'original' ? 'none' : '';
+      dom.overlay.setAttribute('aria-hidden', state.viewMode === 'original' ? 'true' : 'false');
+    }
+    dom.root.querySelectorAll('[data-raster-view]').forEach(btn => {
+      const active = btn.getAttribute('data-raster-view') === state.viewMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+  function updateStatsDom(state) {
+    const root = state.dom?.root;
+    if (!root) return;
+    const stats = root.querySelector('[data-raster-stats]');
+    if (stats) stats.innerHTML = statsHtml(state);
+  }
+  function updateSelectionClasses(state) {
+    const dom = state.dom;
+    if (!dom?.overlay) return;
+    const selection = state.selection || {};
+    dom.overlay.querySelectorAll('.is-selected').forEach(el => el.classList.remove('is-selected'));
+    dom.overlay.querySelectorAll('[data-symbol-index]').forEach(el => el.setAttribute('aria-pressed', 'false'));
+    if (selection.type === 'component') {
+      dom.overlay.querySelectorAll(`[data-symbol-index="${selection.index}"]`).forEach(el => {
+        el.classList.add('is-selected');
+        el.setAttribute('aria-pressed', 'true');
+      });
+      dom.overlay.querySelectorAll(`[data-pin-symbol="${selection.index}"]`).forEach(el => el.classList.add('is-selected'));
+      dom.overlay.querySelectorAll(`[data-extra-contact-symbol="${selection.index}"]`).forEach(el => el.classList.add('is-selected'));
+      dom.overlay.querySelectorAll(`[data-label-symbol="${selection.index}"]`).forEach(el => el.classList.add('is-selected'));
+    } else if (selection.type === 'wire') {
+      dom.overlay.querySelectorAll(`[data-wire-index="${selection.index}"]`).forEach(el => el.classList.add('is-selected'));
+    } else if (selection.type === 'junction') {
+      dom.overlay.querySelectorAll(`[data-junction-index="${selection.index}"]`).forEach(el => el.classList.add('is-selected'));
+    }
+  }
+  function refreshSidePanels(state) {
+    const root = state.dom?.root;
+    if (!root) return;
+    const select = root.querySelector('[data-raster-component-select]');
+    if (select) {
+      const selected = state.selection?.type === 'component' ? state.selection.index : null;
+      select.innerHTML = symbolOptionsHtml(state, selected);
+      select.value = selected != null ? String(selected) : '';
+    }
+    const details = root.querySelector('[data-raster-details]');
+    if (details) details.innerHTML = detailsHtml(state);
+    const issues = root.querySelector('[data-raster-issues]');
+    if (issues) issues.innerHTML = issuesHtml(state);
+    const config = root.querySelector('[data-raster-check-config]');
+    if (config) config.innerHTML = checkConfigHtml(state);
+    renderCheck(state);
+    syncDirty(state);
+    updateStatsDom(state);
+  }
+  function renderCheck(state) {
+    const root = state.dom?.root;
+    if (!root) return;
+    const result = root.querySelector('[data-raster-check-result]');
+    if (result) result.innerHTML = checkResultHtml(state);
+    const button = root.querySelector('[data-raster-check]');
+    if (button) {
+      const busy = state.check.status === 'loading';
+      if (typeof setButtonBusy === 'function') {
+        if (button.dataset.rasterBusy === '1' && !busy) setButtonBusy(button, false);
+        if (busy) { if (button.dataset.rasterBusy !== '1') { setButtonBusy(button, true, 'Checking…'); button.dataset.rasterBusy = '1'; } }
+      } else {
+        button.disabled = busy;
+        if (button.dataset.rasterBusy === '1' && !busy) delete button.dataset.rasterBusy;
+        if (busy) button.dataset.rasterBusy = '1';
+      }
+      if (!busy) delete button.dataset.rasterBusy;
+      else button.dataset.rasterBusy = '1';
+    }
+  }
+  function renderDetails(state) {
+    const root = state.dom?.root;
+    if (!root) return;
+    const details = root.querySelector('[data-raster-details]');
+    if (details) details.innerHTML = detailsHtml(state);
+  }
+  function selectSymbol(state, index, options = {}) {
+    const symbol = state.model.symbols.find(item => item.index === index);
+    if (!symbol) return;
+    state.selection = { type: 'component', index };
+    updateSelectionClasses(state);
+    renderDetails(state);
+    if (state.dom?.componentSelect) state.dom.componentSelect.value = String(index);
+    hideTooltip(state);
+    if (options.focusDetails) {
+      const details = state.dom?.root?.querySelector('[data-raster-details]');
+      if (details) {
+        details.setAttribute('tabindex', '-1');
+        try { details.focus({ preventScroll: true }); } catch (_) {}
+      }
+    }
+  }
+  function selectWire(state, index) {
+    state.selection = { type: 'wire', index };
+    updateSelectionClasses(state);
+    renderDetails(state);
+    if (state.dom?.componentSelect) state.dom.componentSelect.value = '';
+    hideTooltip(state);
+  }
+  function selectJunction(state, index) {
+    state.selection = { type: 'junction', index };
+    updateSelectionClasses(state);
+    renderDetails(state);
+    if (state.dom?.componentSelect) state.dom.componentSelect.value = '';
+    hideTooltip(state);
+  }
+
+  /* ---------- Zoom, pan, fit, fullscreen ---------- */
+  function viewportSize(state) {
+    const viewport = state.dom?.viewport;
+    if (!viewport) return { w: 0, h: 0 };
+    return { w: viewport.clientWidth || 0, h: viewport.clientHeight || 0 };
+  }
+  function clampPan(state) {
+    const viewport = state.dom?.viewport;
+    if (!viewport) return;
+    const vw = viewport.clientWidth || 0, vh = viewport.clientHeight || 0;
+    const cw = state.base.w * state.zoom, ch = state.base.h * state.zoom;
+    if (cw <= vw) state.tx = (vw - cw) / 2;
+    else state.tx = Math.min(0, Math.max(vw - cw, state.tx));
+    if (ch <= vh) state.ty = (vh - ch) / 2;
+    else state.ty = Math.min(0, Math.max(vh - ch, state.ty));
+  }
+  function applyTransform(state) {
+    const dom = state.dom;
+    if (!dom?.canvas) return;
+    dom.canvas.style.transform = `translate(${fmtNum(state.tx, 3)}px, ${fmtNum(state.ty, 3)}px) scale(${fmtNum(state.zoom, 4)})`;
+    if (dom.zoomLabel) dom.zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`;
+    if (dom.viewport) dom.viewport.classList.toggle('is-zoomed', state.zoom > 1.001);
+  }
+  function layoutViewport(state, options = {}) {
+    const viewport = state.dom?.viewport;
+    if (!viewport) return;
+    const vw = viewport.clientWidth || 0, vh = viewport.clientHeight || 0;
+    if (vw <= 0 || vh <= 0) return;
+    const page = state.model.pageInfo;
+    const oldBase = state.base && state.base.w > 0 ? { ...state.base } : null;
+    let cx = 0.5, cy = 0.5;
+    if (oldBase && state.zoom > 1.001 && state.base.w > 0 && state.base.h > 0) {
+      cx = ((vw / 2 - state.tx) / state.base.w) / state.zoom;
+      cy = ((vh / 2 - state.ty) / state.base.h) / state.zoom;
+    }
+    const padding = 12;
+    const fitScale = Math.max(0.01, Math.min((vw - padding * 2) / page.width, (vh - padding * 2) / page.height));
+    const baseW = Math.max(40, page.width * fitScale);
+    const baseH = Math.max(40, page.height * fitScale);
+    state.base = { w: baseW, h: baseH };
+    if (state.dom?.canvas) {
+      state.dom.canvas.style.width = `${fmtNum(baseW, 2)}px`;
+      state.dom.canvas.style.height = `${fmtNum(baseH, 2)}px`;
+    }
+    if (state.dom?.overlay) {
+      const fontUnits = Math.max(8, Math.min(22, (10.5 * page.width) / baseW));
+      state.dom.overlay.style.setProperty('--raster-label-size', `${fmtNum(fontUnits, 2)}px`);
+      state.dom.overlay.style.setProperty('--raster-flag-size', `${fmtNum(Math.max(3, fontUnits * 0.42), 2)}px`);
+    }
+    if (!state.viewInitialized) {
+      state.viewInitialized = true;
+      if (state.model.figureBox) fitFigure(state);
+      else {
+        state.zoom = 1;
+        state.tx = (vw - baseW) / 2;
+        state.ty = (vh - baseH) / 2;
+        clampPan(state);
+        applyTransform(state);
+      }
+      return;
+    }
+    if (state.zoom <= 1.001) {
+      state.zoom = 1;
+      state.tx = (vw - baseW) / 2;
+      state.ty = (vh - baseH) / 2;
+    } else if (oldBase) {
+      state.tx = vw / 2 - cx * baseW * state.zoom;
+      state.ty = vh / 2 - cy * baseH * state.zoom;
+    }
+    clampPan(state);
+    applyTransform(state);
+  }
+  function scheduleLayout(state) {
+    if (state.layoutPending) return;
+    state.layoutPending = true;
+    const run = () => {
+      state.layoutPending = false;
+      if (!state.dom?.root?.isConnected) return;
+      layoutViewport(state);
+    };
+    if (typeof requestAnimationFrame === 'function') state.layoutRaf = requestAnimationFrame(run);
+    else setTimeout(run, 0);
+  }
+  function fitView(state) {
+    if (!state.base || state.base.w <= 0) layoutViewport(state);
+    const { w, h } = viewportSize(state);
+    state.zoom = 1;
+    if (state.base.w > 0 && w > 0) {
+      state.tx = (w - state.base.w) / 2;
+      state.ty = (h - state.base.h) / 2;
+    }
+    clampPan(state);
+    applyTransform(state);
+  }
+  function fitFigure(state) {
+    if (!state.base || state.base.w <= 0) layoutViewport(state);
+    const viewport = state.dom?.viewport;
+    const box = state.model.figureBox;
+    if (!viewport || !box || state.base.w <= 0) { fitView(state); return; }
+    const vw = viewport.clientWidth || 0, vh = viewport.clientHeight || 0;
+    if (vw <= 0 || vh <= 0) return;
+    const page = state.model.pageInfo;
+    const scale = state.base.w / page.width;
+    const padding = 14;
+    const zoom = Math.max(0.75, Math.min(6, Math.min((vw - padding * 2) / (box.width * scale), (vh - padding * 2) / (box.height * scale))));
+    const centerX = (box.x + box.width / 2) * scale;
+    const centerY = (box.y + box.height / 2) * scale;
+    state.zoom = zoom;
+    state.tx = vw / 2 - centerX * zoom;
+    state.ty = vh / 2 - centerY * zoom;
+    clampPan(state);
+    applyTransform(state);
+  }
+  function setZoom(state, nextZoom, anchorX = null, anchorY = null) {
+    const viewport = state.dom?.viewport;
+    if (!viewport) return;
+    const vw = viewport.clientWidth || 0, vh = viewport.clientHeight || 0;
+    const previous = state.zoom;
+    const next = Math.max(0.75, Math.min(6, nextZoom));
+    if (Math.abs(next - previous) < 0.0001) return;
+    if (!state.base || state.base.w <= 0) layoutViewport(state);
+    if (!state.base || state.base.w <= 0) return;
+    const ax = anchorX == null ? vw / 2 : anchorX;
+    const ay = anchorY == null ? vh / 2 : anchorY;
+    const pointX = (ax - state.tx) / previous;
+    const pointY = (ay - state.ty) / previous;
+    state.zoom = next;
+    state.tx = ax - pointX * next;
+    state.ty = ay - pointY * next;
+    clampPan(state);
+    applyTransform(state);
+  }
+  function panBy(state, dx, dy) {
+    if (state.zoom <= 1.001) return;
+    state.tx += dx;
+    state.ty += dy;
+    clampPan(state);
+    applyTransform(state);
+  }
+  function toggleFullscreen(state, force = null) {
+    const next = force == null ? !state.fullscreen : !!force;
+    if (next) {
+      for (const other of allStates) {
+        if (other !== state && other.fullscreen) {
+          other.fullscreen = false;
+          if (other.dom?.root) {
+            other.dom.root.classList.remove('is-fullscreen');
+            const btn = other.dom.root.querySelector('[data-raster-fullscreen]');
+            if (btn) { btn.textContent = 'Fullscreen'; btn.setAttribute('aria-pressed', 'false'); }
+          }
+        }
+      }
+      state.previousFocus = document.activeElement;
+    }
+    state.fullscreen = next;
+    const root = state.dom?.root;
+    if (!root) return;
+    root.classList.toggle('is-fullscreen', next);
+    document.body.classList.toggle('raster-fullscreen-open', [...allStates].some(s => s.fullscreen));
+    const btn = root.querySelector('[data-raster-fullscreen]');
+    if (btn) {
+      btn.textContent = next ? 'Exit fullscreen' : 'Fullscreen';
+      btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+      btn.setAttribute('aria-label', next ? 'Exit fullscreen' : 'Fullscreen');
+    }
+    if (next) {
+      const viewport = state.dom?.viewport;
+      if (viewport) {
+        try { viewport.focus({ preventScroll: true }); } catch (_) {}
+      }
+    } else if (state.previousFocus && state.previousFocus.isConnected) {
+      try { state.previousFocus.focus({ preventScroll: true }); } catch (_) {}
+    }
+    state.previousFocus = null;
+    scheduleLayout(state);
+    requestAnimationFrame(() => scheduleLayout(state));
+  }
+
+  /* ---------- Tooltip ---------- */
+  function tooltipTextFor(target) {
+    const symbolEl = target.closest?.('[data-symbol-index]');
+    if (symbolEl) {
+      const index = Number(symbolEl.getAttribute('data-symbol-index'));
+      return { type: 'symbol', index };
+    }
+    const wireEl = target.closest?.('[data-wire-index]');
+    if (wireEl) return { type: 'wire', index: Number(wireEl.getAttribute('data-wire-index')) };
+    const junctionEl = target.closest?.('[data-junction-index]');
+    if (junctionEl) return { type: 'junction', index: Number(junctionEl.getAttribute('data-junction-index')) };
+    return null;
+  }
+  function tooltipLineFor(state, info) {
+    if (!info) return '';
+    if (info.type === 'symbol') {
+      const symbol = state.model.symbols.find(item => item.index === info.index);
+      if (!symbol) return '';
+      const draft = !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
+      const id = draft?.id || symbol.id;
+      const cls = componentClassLabel(state, symbol);
+      const lines = [`${id} · ${cls}`, `Score: ${componentScore(symbol)}${symbol.uncertain ? ' · Needs review (!)' : ''}`];
+      if (draft) lines.push(`${draft.pins.filter(pin => String(pin.net || '').trim()).length}/${draft.pins.length} pins assigned`);
+      lines.push(symbol.isGround ? 'Ground symbol' : 'Click to inspect details');
+      return lines.join('\n');
+    }
+    if (info.type === 'wire') {
+      const wire = state.model.wires.find(item => item.index === info.index);
+      if (!wire) return '';
+      return `Wire segment #${wire.index + 1}\nConfidence: ${wire.confidence != null ? fmtNum(wire.confidence) : 'not reported'}\nClick for details`;
+    }
+    if (info.type === 'junction') {
+      const junction = state.model.junctions.find(item => item.index === info.index);
+      if (!junction) return '';
+      return `Junction #${junction.index + 1}\nKind: ${junction.kind}\n${junction.verified ? 'Verified' : 'Unverified — check'} · Click for details`;
+    }
+    return '';
+  }
+  function showTooltip(state, clientX, clientY, target) {
+    const tooltip = state.dom?.tooltip, viewport = state.dom?.viewport;
+    if (!tooltip || !viewport) return;
+    const info = target ? tooltipTextFor(target) : null;
+    const text = tooltipLineFor(state, info);
+    if (!text) return hideTooltip(state);
+    tooltip.textContent = text;
+    tooltip.hidden = false;
+    const rect = viewport.getBoundingClientRect();
+    const maxLeft = Math.max(8, rect.width - tooltip.offsetWidth - 8);
+    const maxTop = Math.max(8, rect.height - tooltip.offsetHeight - 8);
+    const left = Math.min(maxLeft, Math.max(8, clientX - rect.left + 12));
+    const top = Math.min(maxTop, Math.max(8, clientY - rect.top + 12));
+    tooltip.style.left = `${fmtNum(left, 0)}px`;
+    tooltip.style.top = `${fmtNum(top, 0)}px`;
+  }
+  function hideTooltip(state) {
+    const tooltip = state.dom?.tooltip;
+    if (tooltip) tooltip.hidden = true;
+  }
+
+  /* ---------- Local draft check via existing backend resolve endpoint ---------- */
+  function refreshDraftPanels(state) {
+    refreshOverlay(state);
+    refreshSidePanels(state);
+    applyLayerVisibility(state);
+    applyViewMode(state);
+  }
+  function commitComponentField(state, symbolIndex, field, rawValue) {
+    const component = findDraftComponent(state, symbolIndex);
+    if (!component) return;
+    if (field === 'kind') {
+      const kind = String(rawValue || '').toUpperCase();
+      if (!KIND_INFO[kind] || kind === 'G' || kind === component.kind) return;
+      commitDraftEdit(state, draft => {
+        const target = draft.components.find(item => item.symbolIndex === symbolIndex);
+        if (!target) return;
+        target.kind = kind;
+        target.type = KIND_TO_CLASS[kind] || kind;
+        target.id = nextUniqueId(kind, target.id, draft.components, symbolIndex);
+        updatePinsForKind(target, kind);
+        normalizeCheckConfig(draft);
+      }, { selectSymbolIndex: symbolIndex });
+      return;
+    }
+    if (field === 'value') {
+      const value = String(rawValue ?? '').trim() || '?';
+      if (value === component.value) return;
+      commitDraftEdit(state, draft => {
+        const target = draft.components.find(item => item.symbolIndex === symbolIndex);
+        if (target) target.value = value;
+      });
+      return;
+    }
+    if (field === 'pin') {
+      const match = /^pin:(\d+)$/.exec(String(rawValue?.field || ''));
+      const pinIndex = Number(rawValue?.index);
+      if (!rawValue || !Number.isInteger(pinIndex)) return;
+      let net = String(rawValue.net ?? '').trim();
+      if (/^(gnd|ground)$/i.test(net)) net = '0';
+      const current = component.pins[pinIndex]?.net ?? '';
+      if (net === current) return;
+      commitDraftEdit(state, draft => {
+        const target = draft.components.find(item => item.symbolIndex === symbolIndex);
+        if (target?.pins[pinIndex]) target.pins[pinIndex].net = net;
+        normalizeCheckConfig(draft);
+      });
+    }
+  }
+  function normalizeCheckConfig(draft) {
+    const config = draft.checkConfig || (draft.checkConfig = { source: '', output: '', frequency: '1000', amplitude: '1' });
+    const sources = draft.components.filter(component => component.kind === 'V').map(component => component.id);
+    if (!sources.some(id => id.toUpperCase() === String(config.source || '').toUpperCase())) {
+      config.source = sources[0] || '';
+    }
+    const nets = [];
+    for (const component of draft.components) {
+      for (const pin of component.pins) {
+        const net = String(pin.net || '').trim();
+        if (net && net !== '0' && /^[A-Za-z0-9_]{1,20}$/.test(net) && !nets.some(n => n.toLowerCase() === net.toLowerCase())) nets.push(net);
+      }
+    }
+    if (!nets.some(net => net.toLowerCase() === String(config.output || '').toLowerCase())) {
+      config.output = nets[0] || '';
+    }
+  }
+  function commitCheckConfigField(state, field, value) {
+    if (!['source', 'output', 'frequency', 'amplitude'].includes(field)) return;
+    commitDraftEdit(state, draft => {
+      draft.checkConfig = { ...(draft.checkConfig || {}), [field]: String(value ?? '').trim() };
+    }, { refreshOverlay: false });
+  }
+  function runLocalCheck(state) {
+    const composed = composeDraftNetlist(state.draft);
+    if (!composed.ok) {
+      state.check.token = (state.check.token || 0) + 1;
+      state.check = {
+        status: 'invalid', message: 'Fix the local draft before running ngspice.',
+        errors: composed.errors, token: state.check.token, result: null, title: '',
+      };
+      renderCheck(state);
+      return;
+    }
+    const token = (state.check.token || 0) + 1;
+    state.check = { status: 'loading', message: 'Checking the local draft with backend ngspice…', token, result: null, errors: [], title: '' };
+    renderCheck(state);
+    const input = {
+      title: state.model.title || 'Raster review draft',
+      figure: state.model.figureLabel || '',
+      page: state.model.page,
+      netlist: composed.netlist,
+      config: composed.config,
+      readings: [],
+      questions: [],
+      uncertainties: [],
+    };
+    const request = (typeof api === 'function')
+      ? api('studio/resolve', { input, values: {}, recheck: true })
+      : Promise.reject(new Error('Local resolve API is not available.'));
+    request.then(result => {
+      if (token !== state.check.token) return;
+      state.check = { status: 'result', message: '', token, result, errors: [], title: '' };
+      renderCheck(state);
+    }).catch(error => {
+      if (token !== state.check.token) return;
+      state.check = { status: 'error', title: 'Local draft check failed', message: error?.message || 'Could not complete the local check. Your draft edits were kept.', token, result: null, errors: [] };
+      renderCheck(state);
+    });
+  }
+  function cancelLocalCheck(state) {
+    state.check.token = (state.check.token || 0) + 1;
+    state.check = { status: 'cancelled', message: 'Local check cancelled. Draft edits were kept and were not simulated.', token: state.check.token, result: null, errors: [], title: '' };
+    renderCheck(state);
+  }
+
+  /* ---------- Binding and events ---------- */
+  function bindRoot(state, root) {
+    const oldDom = state.dom || {};
+    if (oldDom.resizeObserver) { try { oldDom.resizeObserver.disconnect(); } catch (_) {} }
+    if (oldDom.windowResize && typeof window !== 'undefined') {
+      try { window.removeEventListener('resize', oldDom.windowResize); } catch (_) {}
+    }
+    const dom = {
+      root,
+      viewport: root.querySelector('[data-raster-viewport]'),
+      canvas: root.querySelector('[data-raster-canvas]'),
+      image: root.querySelector('[data-raster-image]'),
+      fallback: root.querySelector('[data-raster-fallback]'),
+      overlay: root.querySelector('[data-raster-overlay]'),
+      previewBar: root.querySelector('[data-raster-preview-bar]'),
+      tooltip: root.querySelector('[data-raster-tooltip]'),
+      zoomLabel: root.querySelector('[data-raster-zoom-label]'),
+      details: root.querySelector('[data-raster-details]'),
+      componentSelect: root.querySelector('[data-raster-component-select]'),
+      issueList: root.querySelector('[data-raster-issues]'),
+    };
+    state.dom = dom;
+    root.classList.toggle('is-fullscreen', state.fullscreen);
+    document.body.classList.toggle('raster-fullscreen-open', [...allStates].some(s => s.fullscreen));
+    root.querySelectorAll('[data-raster-layer]').forEach(input => {
+      input.checked = state.layers[input.getAttribute('data-raster-layer')] !== false;
+    });
+    const fullscreenBtn = root.querySelector('[data-raster-fullscreen]');
+    if (fullscreenBtn) {
+      fullscreenBtn.textContent = state.fullscreen ? 'Exit fullscreen' : 'Fullscreen';
+      fullscreenBtn.setAttribute('aria-pressed', state.fullscreen ? 'true' : 'false');
+    }
+    applyLayerVisibility(state);
+    applyViewMode(state);
+    updateSelectionClasses(state);
+    refreshSidePanels(state);
+    updatePreviewDom(state);
+    syncDirty(state);
+
+    // Preview state: use cache, resume in-flight, or start loading.
+    const importedData = state.importRef;
+    const page = state.model.page;
+    const cached = importedData?.pagePreviews?.[page];
+    if (cached) {
+      if (state.preview.status !== 'ready' || state.preview.src !== cached) applyPreviewReady(state, cached);
+      else updatePreviewDom(state);
+    } else if (state.preview.status === 'ready') {
+      updatePreviewDom(state);
+    } else if (state.preview.status === 'idle') {
+      loadPreview(state);
+    } else {
+      updatePreviewUi(state);
+    }
+
+    const schedule = () => scheduleLayout(state);
+    if (typeof ResizeObserver === 'function' && dom.viewport) {
+      const observer = new ResizeObserver(schedule);
+      observer.observe(dom.viewport);
+      state.resizeObserver = observer;
+    } else if (typeof window !== 'undefined') {
+      state.windowResize = schedule;
+      window.addEventListener('resize', schedule);
+    }
+    layoutViewport(state);
+    schedule();
+    requestAnimationFrame(schedule);
+
+    root.addEventListener('click', event => handleClick(state, event));
+    root.addEventListener('change', event => handleChange(state, event));
+    root.addEventListener('input', event => handleInput(state, event));
+    root.addEventListener('keydown', event => handleKeydown(state, event));
+    root.addEventListener('focusin', event => handleFocusIn(state, event));
+    root.addEventListener('focusout', event => handleFocusOut(state, event));
+    dom.viewport?.addEventListener('pointerdown', event => handlePointerDown(state, event));
+    dom.viewport?.addEventListener('pointermove', event => handlePointerMove(state, event));
+    dom.viewport?.addEventListener('pointerup', event => handlePointerUp(state, event));
+    dom.viewport?.addEventListener('pointercancel', event => handlePointerUp(state, event));
+    dom.viewport?.addEventListener('pointerleave', () => { if (!state.drag) hideTooltip(state); });
+    dom.viewport?.addEventListener('wheel', event => handleWheel(state, event), { passive: false });
+    dom.viewport?.addEventListener('dblclick', event => handleDoubleClick(state, event));
+    dom.image?.addEventListener('load', schedule);
+    dom.image?.addEventListener('error', () => {
+      if (state.preview.status === 'ready') {
+        state.preview = { ...state.preview, status: 'error', message: 'The browser could not display the preview image.' };
+        updatePreviewUi(state);
+      }
+    });
+  }
+
+  function handleClick(state, event) {
+    if (state.suppressClick) { state.suppressClick = false; return; }
+    const target = event.target;
+    if (!target?.closest) return;
+    const viewBtn = target.closest('[data-raster-view]');
+    if (viewBtn) {
+      const mode = viewBtn.getAttribute('data-raster-view');
+      if (mode === 'original' || mode === 'overlay') {
+        state.viewMode = mode;
+        applyViewMode(state);
+      }
+      return;
+    }
+    const zoomBtn = target.closest('[data-raster-zoom]');
+    if (zoomBtn) {
+      const direction = zoomBtn.getAttribute('data-raster-zoom');
+      setZoom(state, state.zoom * (direction === 'in' ? 1.25 : 0.8));
+      return;
+    }
+    if (target.closest('[data-raster-fit]')) { fitView(state); return; }
+    if (target.closest('[data-raster-fit-figure]')) { fitFigure(state); return; }
+    if (target.closest('[data-raster-fullscreen]')) { toggleFullscreen(state); return; }
+    if (target.closest('[data-raster-undo]')) { undoDraft(state); return; }
+    if (target.closest('[data-raster-redo]')) { redoDraft(state); return; }
+    if (target.closest('[data-raster-reset]')) { resetDraft(state); return; }
+    if (target.closest('[data-raster-preview-cancel]')) { cancelPreview(state); return; }
+    if (target.closest('[data-raster-preview-retry]')) { state.preview.status = 'idle'; loadPreview(state, { force: true }); return; }
+    const issueBtn = target.closest('[data-raster-issue]');
+    if (issueBtn) {
+      const issue = state.model.issues.find(item => item.index === Number(issueBtn.getAttribute('data-raster-issue')));
+      if (issue && issue.symbolIndex != null) selectSymbol(state, issue.symbolIndex);
+      return;
+    }
+    if (target.closest('[data-raster-check]')) { runLocalCheck(state); return; }
+    if (target.closest('[data-raster-check-cancel]')) { cancelLocalCheck(state); return; }
+    if (target.closest('[data-raster-check-dismiss]')) { state.check = { status: 'idle', message: '', token: (state.check.token || 0) + 1, result: null, errors: [], title: '' }; renderCheck(state); return; }
+    const editBtn = target.closest('[data-raster-edit-component]');
+    if (editBtn) {
+      const symbolIndex = Number(editBtn.getAttribute('data-raster-edit-component'));
+      const component = findDraftComponent(state, symbolIndex);
+      if (component) selectSymbol(state, symbolIndex, { focusDetails: true });
+      return;
+    }
+    const symbolEl = target.closest('[data-symbol-index]');
+    if (symbolEl) { selectSymbol(state, Number(symbolEl.getAttribute('data-symbol-index'))); return; }
+    const wireEl = target.closest('[data-wire-index]');
+    if (wireEl) { selectWire(state, Number(wireEl.getAttribute('data-wire-index'))); return; }
+    const junctionEl = target.closest('[data-junction-index]');
+    if (junctionEl) { selectJunction(state, Number(junctionEl.getAttribute('data-junction-index'))); return; }
+    hideTooltip(state);
+  }
+  function handleChange(state, event) {
+    const target = event.target;
+    if (!target) return;
+    if (target.matches?.('[data-raster-preview-file]')) {
+      attachPreviewFile(state, target.files?.[0]);
+      return;
+    }
+    if (target.matches?.('[data-raster-layer]')) {
+      const key = target.getAttribute('data-raster-layer');
+      if (key in state.layers) {
+        state.layers[key] = !!target.checked;
+        applyLayerVisibility(state);
+      }
+      return;
+    }
+    if (target.matches?.('[data-raster-component-select]')) {
+      const value = target.value;
+      if (value !== '') selectSymbol(state, Number(value));
+      return;
+    }
+    if (target.matches?.('[data-raster-check-field]')) {
+      commitCheckConfigField(state, target.getAttribute('data-raster-check-field'), target.value);
+      return;
+    }
+    const componentSelect = target.closest?.('[data-raster-component-select]');
+    if (componentSelect) return;
+    const editor = target.closest?.('[data-raster-editor]');
+    if (editor) {
+      const symbolIndex = Number(editor.getAttribute('data-raster-editor'));
+      const component = findDraftComponent(state, symbolIndex);
+      if (!component) return;
+      const field = target.getAttribute('data-raster-edit-field');
+      if (field === 'kind') commitComponentField(state, symbolIndex, 'kind', target.value);
+      else if (field === 'value') commitComponentField(state, symbolIndex, 'value', target.value);
+      else if (field === 'pin') {
+        const pinIndex = Number(target.getAttribute('data-raster-pin-index'));
+        commitComponentField(state, symbolIndex, 'pin', { index: pinIndex, net: target.value });
+      }
+    }
+  }
+  function handleInput(state, event) {
+    const target = event.target;
+    if (!target) return;
+    if (target.matches?.('[data-raster-layer]')) {
+      const key = target.getAttribute('data-raster-layer');
+      if (key in state.layers) {
+        state.layers[key] = !!target.checked;
+        applyLayerVisibility(state);
+      }
+    }
+  }
+  function handleKeydown(state, event) {
+    const target = event.target;
+    const key = event.key;
+    const editor = target?.closest?.('[data-raster-editor],[data-raster-check-field],[data-raster-check-config]');
+    if ((event.ctrlKey || event.metaKey) && !editor && !target?.matches?.('input,textarea,select')) {
+      const lower = key.toLowerCase();
+      if (lower === 'z' && !event.shiftKey) { event.preventDefault(); undoDraft(state); return; }
+      if ((lower === 'z' && event.shiftKey) || lower === 'y') { event.preventDefault(); redoDraft(state); return; }
+    }
+    if (target?.closest?.('[data-raster-viewport]')) {
+      if (key === '+' || key === '=') { event.preventDefault(); setZoom(state, state.zoom * 1.25); return; }
+      if (key === '-' || key === '_') { event.preventDefault(); setZoom(state, state.zoom * 0.8); return; }
+      if (key === '0') { event.preventDefault(); fitView(state); return; }
+      if (key === 'ArrowLeft') { event.preventDefault(); panBy(state, 36, 0); return; }
+      if (key === 'ArrowRight') { event.preventDefault(); panBy(state, -36, 0); return; }
+      if (key === 'ArrowUp') { event.preventDefault(); panBy(state, 0, 36); return; }
+      if (key === 'ArrowDown') { event.preventDefault(); panBy(state, 0, -36); return; }
+    }
+    if (key === 'Enter' || key === ' ') {
+      const symbolEl = target?.closest?.('[data-symbol-index]');
+      if (symbolEl) {
+        event.preventDefault();
+        selectSymbol(state, Number(symbolEl.getAttribute('data-symbol-index')));
+      }
+    }
+    if (key === 'Escape' && state.fullscreen) {
+      event.preventDefault();
+      toggleFullscreen(state, false);
+    }
+  }
+  function handleFocusIn(state, event) {
+    const target = event.target;
+    if (!target?.closest) return;
+    if (target.closest('[data-symbol-index]')) {
+      const rect = target.getBoundingClientRect();
+      showTooltip(state, rect.left + rect.width / 2, rect.top + rect.height / 2, target);
+    }
+  }
+  function handleFocusOut(state, event) {
+    if (!event.relatedTarget || !state.dom?.root?.contains(event.relatedTarget)) hideTooltip(state);
+  }
+  function pointerDistance(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+  function handlePointerDown(state, event) {
+    if (event.button != null && event.button !== 0 && event.pointerType === 'mouse') return;
+    if (event.target?.closest?.('button,input,select,textarea,a')) return;
+    const viewport = state.dom?.viewport;
+    if (!viewport) return;
+    state.pointers = state.pointers || new Map();
+    state.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    try { viewport.setPointerCapture?.(event.pointerId); } catch (_) {}
+    if (state.pointers.size === 1) {
+      state.drag = {
+        mode: state.zoom > 1.001 ? 'pan' : 'pending',
+        startX: event.clientX, startY: event.clientY,
+        startTx: state.tx, startTy: state.ty, moved: false, pointerId: event.pointerId,
+      };
+    } else if (state.pointers.size === 2) {
+      const [a, b] = [...state.pointers.values()];
+      state.drag = {
+        mode: 'pinch', startDistance: Math.max(1, pointerDistance(a, b)),
+        startZoom: state.zoom, startMidX: (a.x + b.x) / 2, startMidY: (a.y + b.y) / 2,
+        startTx: state.tx, startTy: state.ty, moved: true,
+      };
+    }
+  }
+  function handlePointerMove(state, event) {
+    if (state.pointers?.has(event.pointerId)) state.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const drag = state.drag;
+    if (!drag) {
+      if (event.target && event.pointerType === 'mouse') showTooltip(state, event.clientX, event.clientY, event.target);
+      return;
+    }
+    hideTooltip(state);
+    if (drag.mode === 'pinch' && state.pointers?.size >= 2) {
+      event.preventDefault();
+      const viewport = state.dom?.viewport;
+      if (!viewport) return;
+      const [a, b] = [...state.pointers.values()];
+      const dist = Math.max(1, pointerDistance(a, b));
+      const rect = viewport.getBoundingClientRect();
+      const midX = (a.x + b.x) / 2 - rect.left, midY = (a.y + b.y) / 2 - rect.top;
+      const nextZoom = Math.max(0.75, Math.min(6, drag.startZoom * dist / drag.startDistance));
+      const startPointX = (drag.startMidX - rect.left - drag.startTx) / drag.startZoom;
+      const startPointY = (drag.startMidY - rect.top - drag.startTy) / drag.startZoom;
+      state.zoom = nextZoom;
+      state.tx = midX - startPointX * nextZoom;
+      state.ty = midY - startPointY * nextZoom;
+      clampPan(state);
+      applyTransform(state);
+      return;
+    }
+    if (drag.mode === 'pending' || drag.mode === 'pan') {
+      const dx = event.clientX - drag.startX, dy = event.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(dx, dy) > 3) {
+        drag.moved = true;
+        if (state.zoom > 1.001) drag.mode = 'pan';
+        else drag.mode = 'pan';
+      }
+      if (drag.moved && state.zoom > 1.001) {
+        event.preventDefault();
+        state.dom?.viewport?.classList.add('is-panning');
+        state.tx = drag.startTx + dx;
+        state.ty = drag.startTy + dy;
+        clampPan(state);
+        applyTransform(state);
+      }
+    }
+  }
+  function handlePointerUp(state, event) {
+    state.pointers?.delete(event.pointerId);
+    const drag = state.drag;
+    state.dom?.viewport?.classList.remove('is-panning');
+    if (drag?.moved) {
+      state.suppressClick = true;
+      setTimeout(() => { state.suppressClick = false; }, 0);
+    }
+    if (!state.pointers || state.pointers.size === 0) {
+      state.pointers = new Map();
+      state.drag = null;
+    } else if (state.pointers.size === 1) {
+      const [remaining] = [...state.pointers.values()];
+      state.drag = {
+        mode: state.zoom > 1.001 ? 'pan' : 'pending',
+        startX: remaining.x, startY: remaining.y,
+        startTx: state.tx, startTy: state.ty, moved: false, pointerId: event.pointerId,
+      };
+    } else {
+      state.drag = null;
+    }
+  }
+  function handleWheel(state, event) {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const viewport = state.dom?.viewport;
+    if (!viewport) return;
+    const rect = viewport.getBoundingClientRect();
+    const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
+    setZoom(state, state.zoom * factor, event.clientX - rect.left, event.clientY - rect.top);
+  }
+  function handleDoubleClick(state, event) {
+    if (event.target?.closest?.('button,input,select,textarea')) return;
+    const viewport = state.dom?.viewport;
+    if (!viewport) return;
+    const rect = viewport.getBoundingClientRect();
+    if (state.zoom > 1.5) fitView(state);
+    else setZoom(state, 2, event.clientX - rect.left, event.clientY - rect.top);
+  }
+
+  /* ---------- Global handlers and lifecycle ---------- */
+  function installGlobalHandlers() {
+    if (globalHandlersReady || typeof document === 'undefined') return;
+    globalHandlersReady = true;
+    window.addEventListener('beforeunload', event => {
+      if (!hasUnsavedRasterDrafts()) return;
+      event.preventDefault();
+      event.returnValue = '';
+      return '';
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      const fullscreens = [...allStates].filter(state => state.fullscreen && state.dom?.root?.isConnected);
+      if (!fullscreens.length) return;
+      event.preventDefault();
+      for (const state of fullscreens) toggleFullscreen(state, false);
+    });
+  }
+  function afterRasterReviewRender(importedData) {
+    if (!importedData || typeof document === 'undefined') return;
+    const figures = Array.isArray(importedData.incomplete_figures) ? importedData.incomplete_figures : [];
+    if (!figures.length) return;
+    installGlobalHandlers();
+    const roots = document.querySelectorAll('.raster-review[data-raster-index]');
+    roots.forEach(root => {
+      const index = Number(root.getAttribute('data-raster-index'));
+      const figure = figures[index];
+      if (!figure || typeof figure !== 'object') return;
+      const state = getState(figure, index, importedData);
+      bindRoot(state, root);
+    });
+    for (const state of [...allStates]) {
+      if (!state.dom?.root?.isConnected) {
+        if (state.resizeObserver) { try { state.resizeObserver.disconnect(); } catch (_) {} state.resizeObserver = null; }
+        if (state.windowResize && typeof window !== 'undefined') {
+          try { window.removeEventListener('resize', state.windowResize); } catch (_) {}
+          state.windowResize = null;
+        }
+        state.preview.token = (state.preview.token || 0) + 1;
+        state.check.token = (state.check.token || 0) + 1;
+      }
+    }
+  }
+  function rasterReviewClearSession() {
+    for (const state of [...allStates]) {
+      if (state.resizeObserver) { try { state.resizeObserver.disconnect(); } catch (_) {} state.resizeObserver = null; }
+      if (state.windowResize && typeof window !== 'undefined') {
+        try { window.removeEventListener('resize', state.windowResize); } catch (_) {}
+        state.windowResize = null;
+      }
+      state.preview.token = (state.preview.token || 0) + 1;
+      state.check.token = (state.check.token || 0) + 1;
+      state.dirty = false;
+      if (state.dom?.root) state.dom.root.classList.remove('is-fullscreen');
+      state.fullscreen = false;
+    }
+    allStates.clear();
+    if (typeof document !== 'undefined') {
+      document.body?.classList.remove('raster-fullscreen-open');
+      document.querySelectorAll('dialog.raster-dialog').forEach(dialog => { try { dialog.close(); } catch (_) {} });
+    }
+  }
+
+  const RasterApi = {
+    pageInfo, pdfToSvgPoint, pdfToSvgBox, cropToPdfPoint, cropToSvgPoint, normalizedBoxToPdf,
+    symbolPageBBox, buildRasterModel, createDraftFromModel, composeDraftNetlist, nextUniqueId,
+    updatePinsForKind, kindInfo, classToKind, normalizeKind, messageMentionsId,
+    hasUnsavedRasterDrafts, sectionHtml: rasterReviewSectionHtml, afterRender: afterRasterReviewRender,
+    clearSession: rasterReviewClearSession, states, allStates,
+  };
+
+  function rasterReviewSectionHtml(importedData) {
+    if (!importedData || !Array.isArray(importedData.incomplete_figures) || !importedData.incomplete_figures.length) return '';
+    return importedData.incomplete_figures.map((figure, index) => {
+      if (!figure || typeof figure !== 'object') return '';
+      const state = getState(figure, index, importedData);
+      return figureHtml(state);
+    }).join('');
+  }
+  window.RasterReview = RasterApi;
+  window.rasterReviewSectionHtml = rasterReviewSectionHtml;
+  window.afterRasterReviewRender = afterRasterReviewRender;
+  window.rasterReviewClearSession = rasterReviewClearSession;
+  window.hasUnsavedRasterDrafts = hasUnsavedRasterDrafts;
+})();
+
