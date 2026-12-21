@@ -19,6 +19,7 @@ currents, KCL residuals and power balance.
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 
@@ -27,6 +28,20 @@ from .spice import parse, scalar
 GROUND = "0"
 SUPPORTED_KINDS = {"R", "V", "I", "L", "C", "E"}
 NONLINEAR_KINDS = {"D", "Q", "M"}
+PIN_COUNTS = {"R": 2, "C": 2, "L": 2, "V": 2, "I": 2, "D": 2, "Q": 3, "M": 4, "E": 4}
+NONFINITE_TOKENS = {
+    "nan",
+    "+nan",
+    "-nan",
+    "inf",
+    "+inf",
+    "-inf",
+    "infinity",
+    "+infinity",
+    "-infinity",
+}
+COMPONENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,19}$")
+NODE_RE = re.compile(r"^[A-Za-z0-9_]{1,20}$")
 
 
 def _numeric(value):
@@ -52,27 +67,333 @@ def _pin_nodes(name, nodes):
     return list(nodes)
 
 
-def _parse_rows(net, rows):
+def _validate_value(value, *, allow_complex=False):
+    """Classify a scalar value as ok/missing/invalid without coercion."""
+    if value is None:
+        return "missing", "value is missing"
+    if isinstance(value, bool):
+        return "invalid", f"non-numeric boolean value {value!r}"
+    if isinstance(value, complex):
+        if allow_complex and math.isfinite(value.real) and math.isfinite(value.imag):
+            return "ok", complex(value)
+        return "invalid", f"complex value {value!r} is not valid for this element"
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if not math.isfinite(number):
+            return "invalid", f"non-finite value {value!r}"
+        return "ok", number
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped == "" or stripped == "?":
+            return "missing", f"missing value {value!r}"
+        if stripped != value:
+            return "invalid", f"value contains surrounding whitespace: {value!r}"
+        if stripped.lower() in NONFINITE_TOKENS:
+            return "invalid", f"non-finite value {value!r}"
+        try:
+            number = scalar(stripped)
+        except (TypeError, ValueError):
+            return "invalid", f"invalid numeric value {value!r}"
+        if not math.isfinite(number):
+            return "invalid", f"non-finite value {value!r}"
+        return "ok", number
+    return "invalid", f"unsupported value type {type(value).__name__}"
+
+
+def validate_linear_input(net="", *, rows=None, allow_complex_sources=False):
+    """Strictly validate string or row input without silently fixing it.
+
+    Returns ``(parsed_rows, classification, issues, unsupported, reasons)``
+    where classification is ``"ok"``, ``"invalid"`` or ``"unsupported"``.
+    Structural malformation, duplicate case-insensitive IDs, invalid/empty
+    nodes, wrong pin counts, NaN/infinity and unparsable rows are invalid;
+    nonlinear devices or missing/invalid component values are unsupported.
+    """
+    issues = []
+    unsupported = []
+    reasons = []
+
     if rows is not None:
-        parsed = []
-        for row in rows:
-            if isinstance(row, (list, tuple)) and len(row) == 3:
-                name, nodes, value = row
-                parsed.append(
-                    (
-                        str(name).upper(),
-                        [str(n).lower() for n in nodes],
-                        str(value),
+        if isinstance(rows, (str, bytes)) or isinstance(rows, dict):
+            message = "rows must be an iterable of (name, nodes, value) triples."
+            issue = _issue("invalid_rows", message, "error", "parse")
+            return [], "invalid", [issue], [], [message]
+        try:
+            row_items = list(rows)
+        except TypeError:
+            message = "rows must be an iterable of (name, nodes, value) triples."
+            issue = _issue("invalid_rows", message, "error", "parse")
+            return [], "invalid", [issue], [], [message]
+        if not row_items:
+            issue = _issue(
+                "empty_circuit",
+                "Netlist has no components for linear MNA.",
+                "error",
+                "parse",
+            )
+            return [], "invalid", [issue], [], ["empty netlist"]
+        parsed_rows = []
+        seen = set()
+        all_nodes = set()
+        for index, row in enumerate(row_items):
+            if not isinstance(row, (list, tuple)) or len(row) != 3:
+                issues.append(
+                    _issue(
+                        "invalid_row",
+                        f"Row {index} is malformed: expected exactly (name, nodes, value), got {row!r}.",
+                        "error",
+                        "parse",
+                        row=index,
                     )
                 )
-        return parsed
+                continue
+            name, nodes, value = row
+            if not isinstance(name, str) or not COMPONENT_RE.fullmatch(name):
+                issues.append(
+                    _issue(
+                        "invalid_component_id",
+                        f"Row {index} has invalid component id {name!r}.",
+                        "error",
+                        "parse",
+                        row=index,
+                    )
+                )
+                continue
+            uname = name.upper()
+            if uname in seen:
+                issues.append(
+                    _issue(
+                        "duplicate_component",
+                        f"Row {index} duplicates component id {uname!r} (IDs are case-insensitive).",
+                        "error",
+                        "parse",
+                        component=uname,
+                        row=index,
+                    )
+                )
+                continue
+            seen.add(uname)
+            if isinstance(nodes, (str, bytes)) or not isinstance(nodes, (list, tuple)):
+                issues.append(
+                    _issue(
+                        "invalid_nodes",
+                        f"Component {uname} nodes must be a list/tuple of node names, got {nodes!r}.",
+                        "error",
+                        "parse",
+                        component=uname,
+                        row=index,
+                    )
+                )
+                continue
+            normalized_nodes = []
+            bad_node = False
+            for node in nodes:
+                if (
+                    not isinstance(node, str)
+                    or not node
+                    or node != node.strip()
+                    or not NODE_RE.fullmatch(node)
+                ):
+                    issues.append(
+                        _issue(
+                            "invalid_node",
+                            f"Component {uname} has invalid or empty node name {node!r}.",
+                            "error",
+                            "parse",
+                            component=uname,
+                            row=index,
+                        )
+                    )
+                    bad_node = True
+                    break
+                normalized_nodes.append(node.lower())
+            if bad_node:
+                continue
+            kind = uname[0]
+            expected_pins = PIN_COUNTS.get(kind)
+            if not normalized_nodes:
+                issues.append(
+                    _issue(
+                        "invalid_pin_count",
+                        f"Component {uname} ({kind}) has no nodes.",
+                        "error",
+                        "parse",
+                        component=uname,
+                        row=index,
+                    )
+                )
+                continue
+            if expected_pins is not None and len(normalized_nodes) != expected_pins:
+                issues.append(
+                    _issue(
+                        "invalid_pin_count",
+                        f"Component {uname} ({kind}) expects {expected_pins} nodes, got {len(normalized_nodes)}.",
+                        "error",
+                        "parse",
+                        component=uname,
+                        row=index,
+                    )
+                )
+                continue
+            if expected_pins is None:
+                # Unknown element type: still require at least one valid node
+                # and report it as unsupported rather than silently skipping.
+                unsupported.append(uname)
+                reasons.append(f"Unsupported component {uname} ({kind}) for linear MNA.")
+                parsed_rows.append((uname, normalized_nodes, value))
+                all_nodes.update(normalized_nodes)
+                continue
+            if kind in NONLINEAR_KINDS:
+                if value is None or (isinstance(value, str) and value.strip() in ("", "?")):
+                    issues.append(
+                        _issue(
+                            "missing_value",
+                            f"Row {index} ({uname}) has a missing value/model.",
+                            "error",
+                            "parse",
+                            component=uname,
+                            row=index,
+                        )
+                    )
+                    continue
+                parsed_rows.append((uname, normalized_nodes, value))
+                all_nodes.update(normalized_nodes)
+                unsupported.append(uname)
+                reasons.append(
+                    f"Nonlinear component {uname} ({kind}) is not supported by linear DC MNA."
+                )
+                continue
+            status, value_or_reason = _validate_value(
+                value, allow_complex=(allow_complex_sources and kind in ("V", "I"))
+            )
+            if status == "invalid" and (
+                "non-finite" in value_or_reason or "complex" in value_or_reason
+            ):
+                issues.append(
+                    _issue(
+                        "invalid_value",
+                        f"Component {uname} has an invalid value: {value_or_reason}.",
+                        "error",
+                        "parse",
+                        component=uname,
+                        row=index,
+                    )
+                )
+                continue
+            if status != "ok":
+                unsupported.append(uname)
+                reasons.append(
+                    f"Component {uname} has a missing or invalid value {value!r}; "
+                    "linear DC MNA requires numeric values."
+                )
+                parsed_rows.append((uname, normalized_nodes, value))
+                all_nodes.update(normalized_nodes)
+                continue
+            number = value_or_reason
+            if kind == "R" and number < 0:
+                unsupported.append(uname)
+                reasons.append(f"Resistor {uname} has negative resistance {number:g} ohm.")
+            if kind in ("C", "L") and number <= 0:
+                unsupported.append(uname)
+                reasons.append(
+                    f"Component {uname} requires a positive value for linear MNA (got {value!r})."
+                )
+            parsed_rows.append((uname, normalized_nodes, value))
+            all_nodes.update(normalized_nodes)
+        if issues:
+            return parsed_rows, "invalid", issues, unsupported, reasons
+        if len(parsed_rows) > 45:
+            message = "Use 1-45 components (rows exceed the parser limit)."
+            issue = _issue("too_many_components", message, "error", "parse")
+            return [], "invalid", [issue], [], [message]
+        if GROUND not in all_nodes:
+            message = "Circuit must include ground node '0'."
+            issue = _issue("missing_ground", message, "error", "parse")
+            return [], "invalid", [issue], [], [message]
+        if unsupported:
+            return parsed_rows, "unsupported", [], sorted(set(unsupported)), reasons
+        return parsed_rows, "ok", [], [], []
+
     if isinstance(net, (list, tuple)):
         text = "\n".join(str(line) for line in net)
     else:
         text = "" if net is None else str(net)
     if not text.strip():
-        return []
-    return parse(text, allow_missing=True)
+        issue = _issue(
+            "empty_circuit",
+            "Netlist has no components for linear MNA.",
+            "error",
+            "parse",
+        )
+        return [], "invalid", [issue], [], ["empty netlist"]
+    try:
+        parsed = parse(text, allow_missing=True)
+    except (TypeError, ValueError) as ex:
+        issue = _issue(
+            "parse_error",
+            f"Netlist could not be parsed for linear MNA: {ex}",
+            "error",
+            "parse",
+        )
+        return [], "invalid", [issue], [], [str(ex)]
+    if not parsed:
+        issue = _issue(
+            "empty_circuit",
+            "Netlist has no components for linear MNA.",
+            "error",
+            "parse",
+        )
+        return [], "invalid", [issue], [], ["empty netlist"]
+    for name, nodes, value in parsed:
+        uname = str(name).upper()
+        kind = uname[0]
+        if kind in NONLINEAR_KINDS:
+            unsupported.append(uname)
+            reasons.append(
+                f"Nonlinear component {uname} ({kind}) is not supported by linear DC MNA."
+            )
+            continue
+        if kind not in SUPPORTED_KINDS:
+            unsupported.append(uname)
+            reasons.append(f"Unsupported component {uname} ({kind}) for linear MNA.")
+            continue
+        status, value_or_reason = _validate_value(value)
+        if status == "invalid" and (
+            "non-finite" in value_or_reason or "complex" in value_or_reason
+        ):
+            issue = _issue(
+                "invalid_value",
+                f"Component {uname} has an invalid value: {value_or_reason}.",
+                "error",
+                "parse",
+                component=uname,
+            )
+            return [], "invalid", [issue], [], [value_or_reason]
+        if status != "ok":
+            unsupported.append(uname)
+            reasons.append(
+                f"Component {uname} has a missing or invalid value {value!r}; "
+                "linear DC MNA requires numeric values."
+            )
+            continue
+        number = value_or_reason
+        if kind == "R" and number < 0:
+            unsupported.append(uname)
+            reasons.append(f"Resistor {uname} has negative resistance {number:g} ohm.")
+        if kind in ("C", "L") and number <= 0:
+            unsupported.append(uname)
+            reasons.append(
+                f"Component {uname} requires a positive value for linear MNA (got {value!r})."
+            )
+    if unsupported:
+        return (
+            [tuple(row) for row in parsed],
+            "unsupported",
+            [],
+            sorted(set(unsupported)),
+            reasons,
+        )
+    return [tuple(row) for row in parsed], "ok", [], [], []
 
 
 def _issue(code, message, severity="error", category="voltage_constraint", **extra):
@@ -156,63 +477,22 @@ def solve_linear_dc(net="", *, rows=None, rank_tolerance=1e-8):
     Branch currents use the sign convention "current leaving the first node of
     the element into that element"; for a resistor that is ``(Vp - Vn) / R``.
     """
-    try:
-        parsed_rows = _parse_rows(net, rows)
-    except (TypeError, ValueError) as ex:
-        issue = _issue(
-            "parse_error",
-            f"Netlist could not be parsed for linear MNA: {ex}",
-            "error",
-            "parse",
+    parsed_rows, classification, input_issues, unsupported, reasons = validate_linear_input(
+        net, rows=rows
+    )
+    if classification == "invalid":
+        return _base_result(
+            status="invalid",
+            supported=False,
+            issues=input_issues,
+            warnings=[issue["message"] for issue in input_issues],
+            reasons=list(reasons),
         )
-        return _base_result(status="invalid", issues=[issue], warnings=[issue["message"]], reasons=[str(ex)])
-    if not parsed_rows:
-        issue = _issue(
-            "empty_circuit",
-            "Netlist has no components for linear MNA.",
-            "error",
-            "parse",
-        )
-        return _base_result(status="invalid", issues=[issue], warnings=[issue["message"]], reasons=["empty netlist"])
-
-    unsupported = []
-    reasons = []
-    rows_by_name = {}
-    for name, nodes, value in parsed_rows:
-        name = name.upper()
-        kind = _kind(name)
-        rows_by_name[name] = (name, nodes, value)
-        if kind in NONLINEAR_KINDS:
-            unsupported.append(name)
-            reasons.append(
-                f"Nonlinear component {name} ({kind}) is not supported by linear DC MNA."
-            )
-            continue
-        if kind not in SUPPORTED_KINDS:
-            unsupported.append(name)
-            reasons.append(f"Unsupported component {name} ({kind}) for linear DC MNA.")
-            continue
-        number = _numeric(value)
-        if number is None:
-            unsupported.append(name)
-            reasons.append(
-                f"Component {name} has a missing or invalid value {value!r}; "
-                "linear DC MNA requires numeric values."
-            )
-            continue
-        if kind == "R" and number < 0:
-            unsupported.append(name)
-            reasons.append(f"Resistor {name} has negative resistance {number:g} ohm.")
-        if kind in ("C", "L") and number <= 0:
-            unsupported.append(name)
-            reasons.append(
-                f"Component {name} requires a positive value for linear MNA (got {value!r})."
-            )
-    if unsupported:
+    if classification == "unsupported":
         return _base_result(
             status="unsupported",
             supported=False,
-            unsupported_components=sorted(set(unsupported)),
+            unsupported_components=unsupported,
             reasons=reasons,
             notes=[
                 "Nonlinear devices are never treated as linear elements; "
