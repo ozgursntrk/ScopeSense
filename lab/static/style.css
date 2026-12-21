@@ -393,3 +393,118 @@ body.raster-fullscreen-open{overflow:hidden}
 .raster-editor input[readonly]{background:#eef3f5;color:var(--muted)}
 .raster-edit-invalid{display:block;margin-top:3px;font-size:11px;color:#8a3f00;font-weight:600}
 .raster-editor .raster-edit-pin label{margin:0}
+
+/* Phase 3: persistent raster review drafts, approval, comparison and figure queue */
+.raster-manager{padding:16px 18px}
+.raster-manager-head{gap:8px 14px;align-items:flex-start}
+.raster-manager-head h2{margin:0 0 2px}
+.raster-progress-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}
+.raster-progress{flex:1 1 220px;height:9px;border-radius:999px;background:#e6edf0;overflow:hidden;min-width:120px}
+.raster-progress>div{height:100%;background:var(--green);border-radius:999px;transition:width .2s ease}
+.raster-progress-row span{font-size:12px;color:var(--muted)}
+.raster-manager-controls{align-items:flex-end;gap:8px 10px;margin:4px 0 8px}
+.raster-manager-controls input[type=search]{flex:2 1 240px;padding:8px 10px;font-size:13px}
+.raster-manager-controls select{flex:0 1 170px;padding:8px 9px;font-size:13px}
+.raster-problems-toggle{margin:0;white-space:nowrap;font-size:12.5px}
+.raster-problems-toggle input{display:inline-block;width:auto;margin:0}
+.raster-nav-arrows{gap:5px}
+.raster-nav-arrows button{padding:5px 8px;font-size:12px}
+.raster-nav-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:6px;max-height:270px;overflow:auto;padding:2px 2px 2px 0}
+.raster-nav-row{min-width:0}
+.raster-nav-row[hidden],.raster-nav-item[hidden]{display:none}
+.raster-nav-item{width:100%;display:flex;align-items:center;gap:8px;text-align:left;background:white;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:7px 8px;font-weight:400;cursor:pointer;min-width:0}
+.raster-nav-item:hover{background:#edf5f6}
+.raster-nav-item.is-current{border-color:var(--green);background:#eef9f7;box-shadow:0 0 0 1px #00756933}
+.raster-nav-index{flex:none;width:22px;height:22px;border-radius:999px;background:#e8f0f3;color:var(--muted);font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+.raster-nav-main{flex:1;min-width:0;display:grid;gap:1px}
+.raster-nav-main b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.raster-nav-main small{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.raster-nav-item .pill{flex:none;font-size:10.5px;padding:3px 7px}
+.raster-shortcuts-hint{margin-top:6px;color:var(--muted)}
+.raster-library{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
+.raster-library[hidden]{display:none}
+.raster-library-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline;margin-bottom:6px}
+.raster-library-list{list-style:none;padding:0;margin:0;display:grid;gap:5px;max-height:240px;overflow:auto}
+.raster-library-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:white;margin:0}
+.raster-library-main{min-width:0;display:grid;gap:1px}
+.raster-library-main b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.raster-library-main small{font-size:11px;overflow-wrap:anywhere}
+.raster-compare-bar{display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px;margin:0 0 8px}
+.raster-compare-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
+.raster-compare-tabs{display:inline-flex;gap:3px;padding:3px;border-radius:9px;background:#ecf2f4;max-width:100%}
+.raster-compare-btn{background:transparent;color:var(--muted);border:1px solid transparent;padding:5px 9px;font-size:12px;border-radius:7px;line-height:1.2}
+.raster-compare-btn:hover{background:#e1ecf0}
+.raster-compare-btn.active{background:white;color:var(--green);border-color:var(--line);box-shadow:0 1px 4px #16374a1c}
+.raster-compare-bar [data-raster-compare-note]{flex:1 1 200px;font-size:11.5px;color:var(--muted);line-height:1.35}
+.raster-persistent-panel{border-color:#cfe0e6;background:#f4f9fa}
+.raster-persistent-panel .raster-persistent-actions{gap:5px;margin:6px 0 2px}
+.raster-save-row{gap:6px;margin:4px 0 2px;align-items:center}
+.raster-save-indicator{font-size:12px;font-weight:600;color:var(--muted)}
+.raster-save-saving{color:#805512}
+.raster-save-error,.raster-save-conflict{color:#8f3608}
+.raster-save-saved{color:#0c5b53}
+.raster-persistent-panel .note{margin-top:7px;padding:8px 10px;font-size:12px}
+.raster-persistent-panel .note p{margin:3px 0 5px;font-size:12px}
+.raster-persistent-panel .note ul{margin:4px 0 4px;padding-left:18px;font-size:11.5px}
+.raster-persistent-panel .note li{overflow-wrap:anywhere;margin-bottom:2px}
+.raster-persistent-panel .row{gap:6px}
+.raster-persistent-panel .row button.small{padding:5px 8px;font-size:11.5px}
+.raster-conflict,.raster-persist-error,.raster-approval-box{background:#fff5de;color:#784407}
+.raster-server-ok{background:#e9f7f4;color:#16594f}
+.raster-validation-stale{background:#edf3f6;color:var(--muted)}
+.raster-approval-box label{margin:5px 0;font-size:12px}
+.raster-approval-box input[type=checkbox]{display:inline-block;width:auto;margin:0}
+.raster-confirm{display:flex;align-items:flex-start;gap:6px;margin:5px 0;font-size:12px;font-weight:500;line-height:1.4}
+.raster-confirm input[type=checkbox]{display:inline-block;width:auto;margin:2px 0 0;flex:none}
+.raster-mini-metrics{display:flex;flex-wrap:wrap;gap:5px 10px;margin-top:5px}
+.raster-mini-metrics span{font-size:11px;color:#16594f}
+.raster-mini-metrics b{font-variant-numeric:tabular-nums}
+.raster-revisions{margin-top:8px;font-size:12px}
+.raster-revisions summary{font-size:12px}
+.raster-revision-list{margin:5px 0 0;padding:0;list-style:none;display:grid;gap:5px;max-height:180px;overflow:auto}
+.raster-revision-list li{border:1px solid var(--line);border-radius:7px;padding:5px 7px;background:white;margin:0}
+.raster-revision-list li.is-current{border-color:#a8d5cf;background:#f2fbf9}
+.raster-revision-list .spread{gap:6px;align-items:center;flex-wrap:wrap}
+.raster-revision-list small{display:block;margin-top:2px;font-size:11px}
+.raster-revision-list button{padding:3px 6px;font-size:11px}
+.raster-approved{background:#e9f7f4;color:#16594f}
+.raster-payload-preview{max-height:180px;overflow:auto;margin:6px 0 0;padding:8px;font-size:11px;background:#0d293c;color:#eaf6f8;border-radius:7px}
+.raster-editor-actions{margin-top:4px}
+.raster-confirm-set{border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:6px 0 0;background:white;min-width:0}
+.raster-confirm-set legend{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.35px;color:var(--muted);padding:0 4px}
+.raster-figure-confirms{margin-top:8px;border-top:1px solid var(--line);padding-top:7px;display:grid;gap:2px}
+.raster-figure-confirms>b{font-size:12px}
+.raster-diff-panel[hidden]{display:none}
+.raster-diff-panel .raster-diff-group{margin-top:7px}
+.raster-diff-panel .raster-diff-group>b{display:block;font-size:12px;margin-bottom:3px}
+.raster-diff-panel ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.raster-diff-panel li{font-size:11.5px;line-height:1.4;border:1px solid var(--line);border-radius:7px;padding:5px 7px;background:white;overflow-wrap:anywhere;margin:0}
+.raster-diff-sign{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 3px;border-radius:5px;font:700 11px/1 Consolas,monospace;background:#e9eff3;color:#274757;vertical-align:-2px}
+.raster-diff-sign.plus{background:#dff4ee;color:#0a5a4d}
+.raster-diff-sign.minus{background:#f3e4df;color:#7b331b}
+.raster-diff-sign.tilde,.raster-diff-sign.neq{background:#fff1cb;color:#805512}
+.raster-diff-sign.ok{background:#dff6ec;color:#06624d}
+.raster-diff-sign.warn{background:#ffe6e5;color:#8f2f2a}
+.raster-review .raster-overlay .raster-symbol.is-added .raster-symbol-box{stroke:#0b6e8a;stroke-width:1.8;fill:#e0f2fe66;stroke-dasharray:none}
+.raster-review .raster-overlay .raster-symbol.is-changed .raster-symbol-box{stroke:#c75412;stroke-width:2;fill:#ffedd266;stroke-dasharray:none}
+.raster-review .raster-overlay .raster-symbol.is-deleted .raster-symbol-box{stroke:#8a3f00;stroke-width:1.6;fill:#f3e8e1aa;stroke-dasharray:2.4 2}
+.raster-review .raster-overlay .raster-symbol.is-selected .raster-symbol-box{stroke-width:3;filter:drop-shadow(0 0 2px #68c6ba)}
+.raster-review .raster-overlay .raster-symbol.is-deleted .raster-symbol-hit{cursor:default}
+.raster-review .raster-overlay .raster-symbol.is-deleted .raster-symbol-label{fill:#8a3f00;text-decoration:line-through}
+@media(max-width:880px){
+ .raster-manager{padding:14px}
+ .raster-nav-list{max-height:230px}
+}
+@media(max-width:560px){
+ .raster-manager{padding:12px}
+ .raster-manager-controls{align-items:stretch}
+ .raster-manager-controls input[type=search],.raster-manager-controls select{flex:1 1 100%;max-width:none}
+ .raster-nav-arrows{width:100%}
+ .raster-nav-arrows button{flex:1}
+ .raster-nav-list{grid-template-columns:minmax(0,1fr);max-height:260px}
+ .raster-library-row{align-items:flex-start}
+ .raster-compare-bar{gap:4px 8px}
+ .raster-compare-tabs{width:100%}
+ .raster-compare-btn{flex:1 1 auto}
+ .raster-persistent-actions button{flex:1 1 auto}
+}

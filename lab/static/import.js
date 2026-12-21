@@ -1570,6 +1570,16 @@ function reorderImport(i,delta){
  [listArr[i],listArr[next]]=[listArr[next],listArr[i]];
  showImport({preserveScroll:true,keepUi:true,scrollY:savedScroll});
 }
+function showSavedRasterDraft(detail){
+ if(!detail||!detail.original_figure)return;
+ if(typeof rasterReviewClearSession==='function')rasterReviewClearSession();
+ cancelPendingReviewWork();closeReviewDialogs();importToken++;
+ const figure=detail.original_figure;
+ imported={name:detail.source_name||'Saved raster draft',method:'Saved raster review draft',circuits:[],steps:[],pages:[],warnings:[],incomplete_figures:[figure],labTitle:detail.title||'Saved raster draft',source:'',savedRasterDraft:detail,rasterSourceFingerprint:detail.source_fingerprint||''};
+ importSource=null;reviewSession++;reviewFocusMemory=null;
+ showImport();
+ if(typeof attachSavedRasterDraft==='function')attachSavedRasterDraft(detail);
+}
 function showImport(options={}){
  if(!imported)return;
  if(!Array.isArray(imported.circuits))imported.circuits=[];
@@ -1588,17 +1598,20 @@ function showImport(options={}){
  const plan=steps.map(s=>`<tr><td>${pageButton(s.page)}</td><td>${esc(s.title)}</td><td>${Number(s.circuit)>0?'<a href="#review'+(Number(s.circuit)-1)+'">Section '+Number(s.circuit)+'</a>':'Needs review'}</td></tr>`).join('');
  const warnings=Array.isArray(imported.warnings)?imported.warnings:[];
  const hasCircuits=c.length>0;
- const summary=`${esc(imported.method||'Import')} · ${imported.cached?'Recent result · ':''}${esc(imported.elapsed??'—')} s · ${ready} of ${c.length} simulated${unresolved?' · '+unresolved+' need attention':''}${rasterCount?` · ${rasterCount} incomplete figure${rasterCount===1?'':'s'} · review only · not simulated`:''}`;
+ const savedDraft=imported.savedRasterDraft;
+ const summary=savedDraft
+  ? `Saved raster review draft #${esc(savedDraft.id??'')} · ${esc(savedDraft.title||'')} · ${esc(savedDraft.status_label||savedDraft.status||'')} · revision ${esc(savedDraft.revision??'')}`
+  : `${esc(imported.method||'Import')} · ${imported.cached?'Recent result · ':''}${esc(imported.elapsed??'—')} s · ${ready} of ${c.length} simulated${unresolved?' · '+unresolved+' need attention':''}${rasterCount?` · ${rasterCount} incomplete figure${rasterCount===1?'':'s'} · review only · not simulated`:''}`;
  $('main').innerHTML=`<button class="text" onclick="leaveReviewHome()">← All experiments</button>
- <h1>Review handout · ${esc(imported.name||'Handout')}</h1><p id="batchCount">${summary}</p>
- ${hasCircuits?'<p>Default: one handout creates one multi-section lab draft. You can reorder, rename, split, merge, and approve each section separately inside the saved lab.</p>':'<p>No automatic draft was emitted for this handout. The incomplete figure sections below are staff-only review items: they are not simulated and are not ready for auto-grading. Use the interactive overlay to inspect detections and the local correction panel to prepare a draft.</p>'}
+ <h1>${savedDraft?'Saved raster review':'Review handout'} · ${esc(imported.name||'Handout')}</h1><p id="batchCount">${summary}</p>
+ ${savedDraft?'<p>Reopened from the server. Original and edited graphs are kept separate; review the differences, validation state and revision history. Reattach the same PDF locally to inspect the original page preview.</p>':(hasCircuits?'<p>Default: one handout creates one multi-section lab draft. You can reorder, rename, split, merge, and approve each section separately inside the saved lab.</p>':'<p>No automatic draft was emitted for this handout. The incomplete figure sections below are staff-only review items: they are not simulated and are not ready for auto-grading. Use the interactive overlay to inspect detections and the local correction panel to prepare a draft.</p>')}
  ${hasCircuits?`<div class="card gap">${reviewField('Lab title','importLabTitle',imported.labTitle??(imported.name||'').replace(/\.pdf$/i,''),'import-title','text','oninput="setImportLabTitle(this.value)"')}</div>`:''}
  ${plan?section('Lab steps',`<div class="table"><table><tr><th>Page</th><th>Task</th><th>Review</th></tr>${plan}</table></div>`):''}
  ${warnings.length?'<div class="note warn">'+list(warnings)+'</div>':''}
  ${rasterHtml?`<div id="rasterReviewHost" class="raster-review-host">${rasterHtml}</div>`:''}
  ${hasCircuits?`<div class="gap">${c.map((d,i)=>'<div id="wrap'+i+'" class="review-wrap" data-review-index="'+i+'">'+reviewCard(d,i)+'</div>').join('')}</div>`:''}
  <div class="actions">${hasCircuits?'<button id="createBatch" onclick="createLabDraft()">Create lab draft</button><button class="alt" onclick="createSeparateDrafts()">Save as separate experiments</button>':'<button id="createBatch" disabled title="Incomplete figures are review-only and cannot be saved as a lab draft yet">Create lab draft</button><button class="alt" disabled title="Incomplete figures are review-only and cannot create separate experiments yet">Save as separate experiments</button>'}<button class="alt" onclick="closeReviewWithConfirm()">Close review</button></div>
- ${rasterCount?`<p class="sm raster-actions-note">${hasCircuits?'Incomplete figures are review-only and are not included in lab drafts or auto-grading.':'Incomplete raster figures are review-only: not simulated, not auto-graded and not saved by the current backend. Correct them in the local draft panel; corrections remain in this browser tab.'}</p>`:''}`;
+ ${rasterCount?`<p class="sm raster-actions-note">${hasCircuits?'Incomplete figures are review-only and are not included in lab drafts or auto-grading.':'Incomplete raster figures are review-only: not simulated, not auto-graded and not automatically turned into lab sections. Correct them in the review draft, save the draft to the server, run backend validation and explicitly approve it when ready.'}</p>`:''}`;
  c.forEach((d,i)=>{
   afterCardRender(i);
   if(options.keepUi)applyRestoredUi(i,d,reviewState(d)?.ui);

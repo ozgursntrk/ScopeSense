@@ -35,9 +35,23 @@
     ambiguous_pin_junction: 'Ambiguous pin junction', ground_contact: 'Ground contact',
     graph_issue: 'Graph issue', warning: 'Warning',
   };
+  const STATUS_LABELS = {
+    incomplete: 'Incomplete', editing: 'Editing', validation_required: 'Validation required',
+    ready_for_review: 'Ready for review', instructor_approved: 'Instructor approved',
+  };
+  const STATUS_ORDER = ['incomplete', 'editing', 'validation_required', 'ready_for_review', 'instructor_approved'];
+  const STATUS_PILL = {
+    incomplete: 'outside', editing: 'borderline', validation_required: 'outside',
+    ready_for_review: 'inside', instructor_approved: 'inside',
+  };
+  const COVERED_UNKNOWN_KINDS = new Set([
+    'missing_contact', 'missing_value', 'unsupported_active_symbol', 'uncertain_orientation',
+    'ground_contact', 'ambiguous_pin_junction',
+  ]);
 
   const states = new WeakMap();
   const allStates = new Set();
+  const managerStates = new WeakMap();
   let globalHandlersReady = false;
 
   function escR(value) {
@@ -412,6 +426,8 @@
       });
       components.push({
         symbolIndex: symbol.index,
+        originalId: symbol.id,
+        added: false,
         id: symbol.id,
         kind: symbol.kind,
         type: symbol.elementType,
@@ -425,6 +441,8 @@
         flags: { ...symbol.flags },
         issues: symbol.issues.map(issue => ({ ...issue })),
         uncertain: symbol.uncertain,
+        confirmations: { orientation: false, pin_order: false, polarity: false },
+        syntheticBox: null,
       });
     }
     const usedNets = [];
@@ -442,7 +460,10 @@
         output: usedNets[0] || '',
         frequency: '1000',
         amplitude: '1',
+        waveform: 'sine',
       },
+      confirmations: { ground: false, junction: false, reviewed: false },
+      notes: '',
     };
   }
   function composeDraftNetlist(draft) {
@@ -550,6 +571,11 @@
         fullscreen: false,
         preview: { status: 'idle', message: '', token: 0, src: '' },
         check: { status: 'idle', message: '', token: 0, result: null, errors: [], title: '' },
+        localSymbols: new Map(),
+        nextLocalIndex: 10000,
+        compareView: 'edited',
+        persistent: null,
+        diff: null,
         dom: {}, resizeObserver: null, windowResize: null, layoutRaf: null,
       };
       states.set(figure, state);
@@ -571,7 +597,11 @@
     return [...allStates].some(state => state.dirty);
   }
   function syncDirty(state) {
-    state.dirty = JSON.stringify(state.draft) !== JSON.stringify(state.original);
+    if (state.persistent?.id) {
+      state.dirty = serverGraphSignature(serializeDraftForServer(state.draft)) !== (state.serverBaselineSig || '');
+    } else {
+      state.dirty = JSON.stringify(state.draft) !== JSON.stringify(state.original);
+    }
     const root = state.dom?.root;
     if (root) {
       root.classList.toggle('is-dirty', state.dirty);
@@ -582,6 +612,10 @@
       }
     }
     updateUndoButtons(state);
+    if (state.persistent?.id) {
+      if (state.dirty) scheduleAutosave(state); else clearAutosave(state);
+    }
+    if (state.importRef) updateManagerForImport(state.importRef);
   }
   function updateUndoButtons(state) {
     const root = state.dom?.root;
@@ -649,7 +683,83 @@
     return state.draft.components.find(component => component.symbolIndex === symbolIndex) || null;
   }
   function modelSymbolFor(state, symbolIndex) {
-    return state.model.symbols.find(symbol => symbol.index === symbolIndex) || null;
+    return state.model.symbols.find(symbol => symbol.index === symbolIndex) || state.localSymbols.get(symbolIndex) || null;
+  }
+  function kindToClass(kind) {
+    return KIND_TO_CLASS[String(kind || '').toUpperCase()] || 'resistor';
+  }
+  function nextSyntheticBox(state) {
+    const figureBox = state.model.figureBox;
+    const addedCount = state.draft.components.filter(comp => comp.added).length;
+    if (figureBox && figureBox.width > 20 && figureBox.height > 20) {
+      const width = Math.min(34, Math.max(16, figureBox.width / 6));
+      const height = Math.min(44, Math.max(20, figureBox.height / 9));
+      const stepX = width + 10;
+      const stepY = height + 10;
+      const cols = Math.max(1, Math.floor((figureBox.width - 12) / stepX));
+      const col = addedCount % cols;
+      const row = Math.floor(addedCount / cols);
+      const x = Math.max(figureBox.x + 4, Math.min(figureBox.x + figureBox.width - width - 4, figureBox.x + 8 + col * stepX));
+      const y = Math.max(figureBox.y + 4, Math.min(figureBox.y + figureBox.height - height - 4, figureBox.y + 8 + row * stepY));
+      return [x, y, width, height];
+    }
+    const page = state.model.pageInfo;
+    const width = 34, height = 44;
+    const x = Math.min(page.width - width - 8, 24 + (addedCount % 4) * 46);
+    const y = Math.min(page.height - height - 8, 24 + Math.floor(addedCount / 4) * 54);
+    return [x, y, width, height];
+  }
+  function pseudoSymbolFor(state, symbolIndex, box, id, kind, type) {
+    const page = state.model.pageInfo;
+    const rect = Array.isArray(box) && box.length >= 4 ? box.slice(0, 4).map(Number) : nextSyntheticBox(state);
+    return {
+      index: symbolIndex, id, symbolKey: String(id).toUpperCase(), detectedClass: type || kindToClass(kind),
+      kind, isGround: false, pageBbox: null,
+      svgBox: { x: rect[0], y: rect[1], width: rect[2], height: rect[3] },
+      score: null, confidence: null, rawValue: '?', graphComponent: null, symbol: null,
+      graphPins: [], contacts: [], extraContacts: [], flags: {}, issues: [],
+      uncertain: false, elementType: type || kindToClass(kind), added: true, pageWidth: page.width,
+    };
+  }
+  function syncLocalSymbolMeta(state, component) {
+    if (!component?.added) return;
+    const existing = state.localSymbols.get(component.symbolIndex);
+    const box = component.syntheticBox || existing?.svgBox && [existing.svgBox.x, existing.svgBox.y, existing.svgBox.width, existing.svgBox.height] || nextSyntheticBox(state);
+    const pseudo = pseudoSymbolFor(state, component.symbolIndex, box, component.id, component.kind, component.type);
+    state.localSymbols.set(component.symbolIndex, pseudo);
+  }
+  function selectableSymbols(state) {
+    const output = [];
+    for (const symbol of state.model.symbols) {
+      if (symbol.isGround || findDraftComponent(state, symbol.index)) output.push(symbol);
+    }
+    for (const [index, symbol] of state.localSymbols.entries()) {
+      if (findDraftComponent(state, index)) output.push(symbol);
+    }
+    return output;
+  }
+  function requiredConfirmationsForSymbol(symbol) {
+    const required = {
+      orientation: !!symbol.flags?.orientation_uncertain,
+      pin_order: !!symbol.flags?.pin_order_uncertain,
+      polarity: !!symbol.flags?.polarity_uncertain,
+    };
+    for (const issue of symbol.issues || []) {
+      if (issue.kind === 'unsupported_active_symbol') {
+        required.orientation = true; required.pin_order = true; required.polarity = true;
+      } else if (issue.kind === 'uncertain_orientation') {
+        required.orientation = true; required.pin_order = true;
+      }
+    }
+    return required;
+  }
+  function figureRequirements(state) {
+    const issues = state.model.issues.filter(issue => issue.kind !== 'graph_issue' && issue.kind !== 'warning');
+    return {
+      ground: issues.some(issue => issue.kind === 'ground_contact' || /ground.*contact/i.test(issue.message || '')),
+      junction: issues.some(issue => issue.kind === 'ambiguous_pin_junction'),
+      reviewed: issues.some(issue => !COVERED_UNKNOWN_KINDS.has(issue.kind)),
+    };
   }
   function componentDisplayId(state, symbol) {
     const draft = state && !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
@@ -668,10 +778,335 @@
     return score == null ? 'not reported' : score.toFixed(2);
   }
 
+  function serializeDraftForServer(draft) {
+    const components = (Array.isArray(draft?.components) ? draft.components : []).map(component => ({
+      original_id: component.added ? null : (component.originalId || null),
+      symbol_index: Number.isInteger(component.symbolIndex) ? component.symbolIndex : null,
+      added: !!component.added,
+      id: String(component.id || '').toUpperCase(),
+      kind: String(component.kind || '').toUpperCase(),
+      type: component.type || kindToClass(component.kind),
+      value: String(component.value ?? '').trim() || '?',
+      pins: (component.pins || []).map(pin => ({
+        label: pin.label || '',
+        net: String(pin.net ?? '').trim(),
+        detected: !!pin.detected,
+        point: Array.isArray(pin.point) ? pin.point.slice(0, 2) : null,
+        side: pin.side || '',
+        contact_confidence: pin.contactConfidence ?? null,
+      })),
+      confirmations: {
+        orientation: !!component.confirmations?.orientation,
+        pin_order: !!component.confirmations?.pin_order,
+        polarity: !!component.confirmations?.polarity,
+      },
+      synthetic_box: Array.isArray(component.syntheticBox) ? component.syntheticBox.slice(0, 4) : null,
+    }));
+    const config = draft?.checkConfig || {};
+    return {
+      schema: 'scopesense.raster_edit/1',
+      components,
+      checkConfig: {
+        source: String(config.source ?? ''),
+        output: String(config.output ?? ''),
+        frequency: String(config.frequency ?? '1000'),
+        amplitude: String(config.amplitude ?? '1'),
+        waveform: String(config.waveform || 'sine'),
+      },
+      confirmations: {
+        ground: !!draft?.confirmations?.ground,
+        junction: !!draft?.confirmations?.junction,
+        reviewed: !!draft?.confirmations?.reviewed,
+      },
+      notes: String(draft?.notes || ''),
+    };
+  }
+  function draftFromEditedGraph(state, editedGraph) {
+    const raw = editedGraph && typeof editedGraph === 'object' ? editedGraph : {};
+    const rawComponents = Array.isArray(raw.components) ? raw.components : [];
+    const originals = new Map(state.model.symbols.filter(sym => !sym.isGround).map(sym => [sym.id.toUpperCase(), sym]));
+    const localSymbols = new Map();
+    let nextLocal = 10000;
+    const components = [];
+    for (const item of rawComponents) {
+      if (!item || typeof item !== 'object') continue;
+      const originalId = String(item.original_id || '').trim().toUpperCase();
+      const origSymbol = originalId ? originals.get(originalId) : null;
+      const added = boolFlag(item.added) || !origSymbol;
+      let symbol = null;
+      let symbolIndex = null;
+      if (added) {
+        symbolIndex = Number.isInteger(item.symbol_index) && item.symbol_index >= 10000 ? item.symbol_index : nextLocal++;
+        while (localSymbols.has(symbolIndex)) symbolIndex = nextLocal++;
+        const box = Array.isArray(item.synthetic_box) && item.synthetic_box.length >= 4
+          ? item.synthetic_box.slice(0, 4).map(Number)
+          : nextSyntheticBox({ model: state.model, draft: { components } });
+        symbol = pseudoSymbolFor(state, symbolIndex, box, String(item.id || 'R1').toUpperCase(), String(item.kind || 'R').toUpperCase(), item.type || '');
+        localSymbols.set(symbolIndex, symbol);
+      } else {
+        symbol = origSymbol;
+        symbolIndex = symbol.index;
+      }
+      const kind = normalizeKind(item.kind, item.type || symbol.detectedClass);
+      const labels = kindInfo(kind).pins;
+      const savedPins = Array.isArray(item.pins) ? item.pins : [];
+      const pins = labels.map((label, pinIndex) => {
+        const rawPin = savedPins[pinIndex] && typeof savedPins[pinIndex] === 'object' ? savedPins[pinIndex] : {};
+        const detected = symbol.graphPins?.[pinIndex] || null;
+        const point = Array.isArray(rawPin.point) ? rawPin.point.slice(0, 2).map(Number) : (detected?.pdfPoint || null);
+        const svgPoint = point && point.length >= 2 && point.every(Number.isFinite)
+          ? pdfToSvgPoint(point, state.model.pageInfo)
+          : (detected?.svgPoint || null);
+        let net = String(rawPin.net ?? '').trim();
+        if (/^(gnd|ground)$/i.test(net)) net = '0';
+        return {
+          label: String(rawPin.label || label),
+          net,
+          detected: rawPin.detected != null ? !!rawPin.detected : !!detected,
+          detectedName: detected?.name || '',
+          point,
+          svgPoint,
+          side: String(rawPin.side ?? detected?.side ?? ''),
+          contactConfidence: rawPin.contact_confidence ?? rawPin.contactConfidence ?? detected?.contactConfidence ?? null,
+        };
+      });
+      const conf = item.confirmations && typeof item.confirmations === 'object' ? item.confirmations : {};
+      const box = added && symbol ? symbol.svgBox : null;
+      components.push({
+        symbolIndex,
+        originalId: added ? null : symbol.id,
+        added,
+        id: String(item.id || symbol.id || 'R1').toUpperCase(),
+        kind,
+        type: item.type || kindToClass(kind),
+        detectedClass: added ? 'added' : symbol.detectedClass,
+        detectedKind: added ? kind : symbol.kind,
+        value: String(item.value ?? '?').trim() || '?',
+        score: added ? null : symbol.score,
+        pageBbox: added ? null : symbol.pageBbox,
+        pins,
+        extraContacts: added ? [] : (symbol.extraContacts || []).map(contact => ({ ...contact })),
+        flags: added ? {} : { ...symbol.flags },
+        issues: added ? [] : (symbol.issues || []).map(issue => ({ ...issue })),
+        uncertain: added ? false : symbol.uncertain,
+        confirmations: {
+          orientation: !!conf.orientation,
+          pin_order: !!conf.pin_order,
+          polarity: !!conf.polarity,
+        },
+        syntheticBox: added && box ? [box.x, box.y, box.width, box.height] : null,
+      });
+      if (added) syncLocalSymbolMeta(state, components[components.length - 1]);
+    }
+    const cfg = raw.checkConfig && typeof raw.checkConfig === 'object' ? raw.checkConfig : {};
+    const confirms = raw.confirmations && typeof raw.confirmations === 'object' ? raw.confirmations : {};
+    state.localSymbols = localSymbols;
+    state.nextLocalIndex = Math.max(10000, nextLocal);
+    return {
+      components,
+      checkConfig: {
+        source: String(cfg.source ?? ''),
+        output: String(cfg.output ?? ''),
+        frequency: String(cfg.frequency ?? '1000'),
+        amplitude: String(cfg.amplitude ?? '1'),
+        waveform: String(cfg.waveform || 'sine'),
+      },
+      confirmations: {
+        ground: !!confirms.ground,
+        junction: !!confirms.junction,
+        reviewed: !!confirms.reviewed,
+      },
+      notes: String(raw.notes || ''),
+    };
+  }
+  function boolFlag(value) {
+    return value === true || value === 1 || value === '1' || value === 'true';
+  }
+  function allPinsAssigned(component, expectedCount) {
+    const pins = component?.pins || [];
+    if (pins.length < expectedCount) return false;
+    return pins.slice(0, expectedCount).every(pin => String(pin.net || '').trim());
+  }
+  function originalUncertaintyIssues(state) {
+    return state.model.issues.filter(issue => issue.kind !== 'graph_issue' && issue.kind !== 'warning');
+  }
+  function issueResolvedLocally(state, issue, editBy, origBy) {
+    const compId = String(issue.component || '').toUpperCase();
+    const comp = compId ? editBy.get(compId) : null;
+    const origComp = compId ? origBy.get(compId) : null;
+    const kind = issue.kind;
+    const reason = resolved => resolved;
+    if (kind === 'ground_contact') {
+      const done = !!state.draft.confirmations?.ground;
+      return { resolved: done, reason: done ? 'Ground connections confirmed.' : 'Ground connection confirmation is still required.' };
+    }
+    if (kind === 'ambiguous_pin_junction') {
+      const done = !!state.draft.confirmations?.junction;
+      return { resolved: done, reason: done ? 'Junction/pin ambiguity confirmed.' : 'Junction/pin ambiguity confirmation is still required.' };
+    }
+    if (compId && !comp) return { resolved: true, reason: 'Component removed from the corrected graph.' };
+    if (kind === 'missing_value') {
+      const done = !!comp && !['', '?'].includes(String(comp.value || '').trim());
+      return { resolved: done, reason: done ? 'Value entered.' : 'Value is still missing.' };
+    }
+    if (kind === 'missing_contact') {
+      const done = !!comp && allPinsAssigned(comp, kindInfo(comp.kind).pins.length);
+      return { resolved: done, reason: done ? 'All expected pins are connected.' : 'A pin or net is still unassigned.' };
+    }
+    if (kind === 'unsupported_active_symbol' || kind === 'uncertain_orientation') {
+      const originalSymbol = state.model.symbols.find(sym => String(sym.id).toUpperCase() === compId);
+      const req = originalSymbol ? requiredConfirmationsForSymbol(originalSymbol) : { orientation: true, pin_order: true, polarity: false };
+      const needed = ['orientation', 'pin_order', 'polarity'].filter(flag => req[flag]);
+      const done = !!comp && needed.every(flag => comp.confirmations?.[flag]);
+      return { resolved: done, reason: done ? 'Pin orientation/polarity confirmed.' : 'Pin orientation/polarity confirmation is still required.' };
+    }
+    const done = !!state.draft.confirmations?.reviewed;
+    return { resolved: done, reason: done ? 'Reviewed and confirmed.' : 'Review confirmation is still required.' };
+  }
+  function localDiff(state) {
+    const original = state.original || createDraftFromModel(state.model);
+    const edited = state.draft;
+    const origBy = new Map();
+    for (const comp of original.components || []) if (comp.originalId) origBy.set(comp.originalId.toUpperCase(), comp);
+    const editBy = new Map();
+    const added = [];
+    for (const comp of edited.components || []) {
+      const oid = comp.originalId ? comp.originalId.toUpperCase() : '';
+      if (!oid || !origBy.has(oid)) {
+        added.push({ id: comp.id, kind: comp.kind, value: comp.value, component: comp, symbolIndex: comp.symbolIndex });
+      } else editBy.set(oid, comp);
+    }
+    const deleted = [];
+    for (const [oid, comp] of origBy.entries()) {
+      if (!editBy.has(oid)) deleted.push({ id: comp.id, kind: comp.kind, value: comp.value, originalId: oid, symbolIndex: comp.symbolIndex });
+    }
+    const changedValues = [];
+    const changedConnections = [];
+    const changedTypes = [];
+    const changedIds = new Set();
+    for (const [oid, oldComp] of origBy.entries()) {
+      const newComp = editBy.get(oid);
+      if (!newComp) continue;
+      const oldValue = String(oldComp.value ?? '?').trim() || '?';
+      const newValue = String(newComp.value ?? '?').trim() || '?';
+      if (oldValue !== newValue) {
+        changedValues.push({ component: oldComp.id, originalId: oid, from: oldValue, to: newValue, symbolIndex: newComp.symbolIndex });
+        changedIds.add(newComp.symbolIndex);
+      }
+      if (String(oldComp.kind).toUpperCase() !== String(newComp.kind).toUpperCase() || String(oldComp.id).toUpperCase() !== String(newComp.id).toUpperCase()) {
+        changedTypes.push({ component: oldComp.id, originalId: oid, from: `${oldComp.id} (${oldComp.kind})`, to: `${newComp.id} (${newComp.kind})`, symbolIndex: newComp.symbolIndex });
+        changedIds.add(newComp.symbolIndex);
+      }
+      const oldPins = oldComp.pins || [], newPins = newComp.pins || [];
+      const len = Math.max(oldPins.length, newPins.length);
+      for (let index = 0; index < len; index++) {
+        const oldNet = String(oldPins[index]?.net || '').trim();
+        const newNet = String(newPins[index]?.net || '').trim();
+        if (oldNet !== newNet) {
+          changedConnections.push({ component: oldComp.id, originalId: oid, pin: newPins[index]?.label || oldPins[index]?.label || `Pin ${index + 1}`, from: oldNet, to: newNet, symbolIndex: newComp.symbolIndex });
+          changedIds.add(newComp.symbolIndex);
+        }
+      }
+    }
+    const resolved = [];
+    const remaining = [];
+    for (const issue of originalUncertaintyIssues(state)) {
+      const status = issueResolvedLocally(state, issue, editBy, origBy);
+      const entry = { ...issue, resolution: status.reason };
+      if (status.resolved) resolved.push(entry); else remaining.push(entry);
+    }
+    return {
+      added_components: added,
+      deleted_components: deleted,
+      changed_values: changedValues,
+      changed_connections: changedConnections,
+      changed_types: changedTypes,
+      resolved_uncertainties: resolved,
+      remaining_issues: remaining,
+      added_symbol_indexes: added.map(item => item.symbolIndex),
+      deleted_symbol_indexes: deleted.map(item => item.symbolIndex),
+      changed_symbol_indexes: [...changedIds],
+      counts: {
+        added: added.length, deleted: deleted.length, changed_values: changedValues.length,
+        changed_connections: changedConnections.length, changed_types: changedTypes.length,
+        resolved_uncertainties: resolved.length, remaining_issues: remaining.length,
+      },
+    };
+  }
+  function addDraftComponent(state) {
+    const used = new Set((state.draft.components || []).map(comp => String(comp.id).toUpperCase()));
+    let n = 1;
+    while (used.has(`R${n}`)) n++;
+    const id = `R${n}`;
+    const symbolIndex = state.nextLocalIndex++;
+    const box = nextSyntheticBox(state);
+    const pseudo = pseudoSymbolFor(state, symbolIndex, box, id, 'R', 'resistor');
+    state.localSymbols.set(symbolIndex, pseudo);
+    const component = {
+      symbolIndex, originalId: null, added: true, id, kind: 'R', type: 'resistor',
+      detectedClass: 'added', detectedKind: 'R', value: '?', score: null, pageBbox: null,
+      pins: kindInfo('R').pins.map(label => ({
+        label, net: '', detected: false, detectedName: '', point: null, svgPoint: null,
+        side: '', contactConfidence: null,
+      })),
+      extraContacts: [], flags: {}, issues: [], uncertain: false,
+      confirmations: { orientation: false, pin_order: false, polarity: false },
+      syntheticBox: box,
+    };
+    commitDraftEdit(state, draft => {
+      draft.components.push(component);
+      normalizeCheckConfig(draft);
+    }, { selectSymbolIndex: symbolIndex });
+    return component;
+  }
+  function deleteDraftComponent(state, symbolIndex) {
+    const component = findDraftComponent(state, symbolIndex);
+    if (!component) return;
+    if (typeof confirm === 'function' && !confirm(`Remove ${component.id} from the local draft?`)) return;
+    if (state.selection?.type === 'component' && state.selection.index === symbolIndex) state.selection = null;
+    commitDraftEdit(state, draft => {
+      draft.components = draft.components.filter(comp => comp.symbolIndex !== symbolIndex);
+      normalizeCheckConfig(draft);
+    });
+  }
+  function commitComponentConfirmation(state, symbolIndex, flag, checked) {
+    if (!['orientation', 'pin_order', 'polarity'].includes(flag)) return;
+    const component = findDraftComponent(state, symbolIndex);
+    if (!component || !!component.confirmations?.[flag] === !!checked) return;
+    commitDraftEdit(state, draft => {
+      const target = draft.components.find(comp => comp.symbolIndex === symbolIndex);
+      if (!target) return;
+      target.confirmations = { ...(target.confirmations || {}), [flag]: !!checked };
+    }, { refreshOverlay: true });
+  }
+  function commitFigureConfirmation(state, flag, checked) {
+    if (!['ground', 'junction', 'reviewed'].includes(flag)) return;
+    if (!!state.draft.confirmations?.[flag] === !!checked) return;
+    commitDraftEdit(state, draft => {
+      draft.confirmations = { ...(draft.confirmations || {}), [flag]: !!checked };
+    }, { refreshOverlay: true });
+  }
+  function currentFigureStatus(state) {
+    if (state.persistent?.id && state.persistent.status) return state.persistent.status;
+    return state.dirty ? 'editing' : 'incomplete';
+  }
+  function componentRemainingReview(state, symbol, component, remainingComponents) {
+    if (!symbol?.uncertain) return false;
+    const id = String(symbol.id || '').toUpperCase();
+    if (remainingComponents.has(id)) return true;
+    if (symbol.isGround) return false;
+    if (!component) return false;
+    const req = requiredConfirmationsForSymbol(symbol);
+    if (['orientation', 'pin_order', 'polarity'].some(flag => req[flag] && !component.confirmations?.[flag])) return true;
+    if (!allPinsAssigned(component, kindInfo(component.kind).pins.length)) return true;
+    if (!['', '?'].includes(String(component.value || '').trim())) return false;
+    return true;
+  }
+
   /* ---------- Section and figure HTML ---------- */
   function symbolOptionsHtml(state, selectedSymbolIndex) {
-    const options = state.model.symbols.map(symbol => {
-      const label = `${componentDisplayId(state, symbol)} · ${componentClassLabel(state, symbol)}${symbol.score != null ? ' · ' + componentScore(symbol) : ''}${symbol.isGround ? ' (ground)' : ''}`;
+    const options = selectableSymbols(state).map(symbol => {
+      const label = `${componentDisplayId(state, symbol)} · ${componentClassLabel(state, symbol)}${symbol.score != null ? ' · ' + componentScore(symbol) : ''}${symbol.added ? ' (added)' : ''}${symbol.isGround ? ' (ground)' : ''}`;
       return `<option value="${symbol.index}" ${selectedSymbolIndex === symbol.index ? 'selected' : ''}>${escR(label)}</option>`;
     });
     return options.length ? options.join('') : '<option value="" disabled>No components detected</option>';
@@ -682,7 +1117,8 @@
     const title = model.title || (model.figureLabel ? `Raster review · ${model.figureLabel}` : 'Incomplete raster figure');
     const pageLabel = model.page ? `Page ${model.page}` : 'Page not linked';
     const warningsId = `rasterWarnings${index}`;
-    return `<section class="card raster-review" data-raster-index="${index}" data-raster-title="${escR(title)}" aria-labelledby="rasterTitle${index}">
+    const status = currentFigureStatus(state);
+    return `<section class="card raster-review" data-raster-index="${index}" data-raster-title="${escR(title)}" aria-labelledby="rasterTitle${index}" tabindex="-1">
       <div class="spread raster-head">
         <div class="raster-head-main">
           <div class="tag">Incomplete raster figure · staff review only</div>
@@ -690,9 +1126,9 @@
           <small>${escR(pageLabel)}${model.figureLabel ? ' · ' + escR(model.figureLabel) : ''} · ${escR(model.counts.symbols)} detected symbols · ${escR(model.counts.wires)} wire segments · ${escR(model.counts.junctions)} junctions</small>
         </div>
         <div class="row raster-status-row" aria-label="Figure status">
-          <span class="pill outside">Incomplete</span>
+          <span class="pill ${statusPillClass(status)}" data-raster-header-status>${escR(statusLabel(status))}</span>
           <span class="raster-badge">Review only</span>
-          <span class="raster-badge">Not simulated</span>
+          <span class="raster-badge" data-raster-simulation-badge>${status === 'ready_for_review' || status === 'instructor_approved' ? 'Backend validated' : 'Not simulated'}</span>
           <span class="raster-badge">No auto-grading</span>
         </div>
       </div>
@@ -721,6 +1157,13 @@
             </div>
             <div class="raster-toolbar-meta"><small>${escR(page.width)} × ${escR(page.height)} pt · PDF coordinates</small></div>
           </div>
+          <div class="raster-compare-bar">
+            <span class="raster-compare-label">Graph view</span>
+            <div class="raster-compare-tabs" role="group" aria-label="Compare original, edited and differences">
+              ${[['original', 'Original'], ['edited', 'Edited'], ['differences', 'Differences']].map(([mode, label]) => `<button type="button" class="alt small raster-compare-btn ${state.compareView === mode ? 'active' : ''}" data-raster-compare-view="${mode}" aria-pressed="${state.compareView === mode}">${label}</button>`).join('')}
+            </div>
+            <small data-raster-compare-note>${state.compareView === 'original' ? 'Showing the original detected graph (read-only). Local edits are preserved in the Edited view.' : state.compareView === 'differences' ? 'Showing differences: added (+), changed (~), deleted (DEL) and remaining issues.' : 'Showing the current edited graph from the local draft.'}</small>
+          </div>
           <div class="raster-viewport" data-raster-viewport tabindex="0" role="region" aria-label="Interactive overlay for ${escR(title)}. Use plus and minus to zoom, arrow keys to pan, 0 to fit.">
             <div class="raster-canvas-fallback" data-raster-fallback>Original page preview will load locally…</div>
             <div class="raster-canvas" data-raster-canvas>
@@ -739,15 +1182,19 @@
           </div>
         </div>
         <aside class="raster-side" aria-label="Detected figure details and local correction">
+          <section class="raster-panel raster-persistent-panel" data-raster-persistent>${persistentPanelHtml(state)}</section>
+          <section class="raster-panel raster-diff-panel" data-raster-diff-panel ${state.compareView === 'differences' ? '' : 'hidden'}>${state.compareView === 'differences' ? diffPanelHtml(state) : ''}</section>
           <section class="raster-panel raster-summary-panel">
-            <div class="spread"><h3>Detected figure</h3><span class="raster-badge">Not simulated</span></div>
+            <div class="spread"><h3>Detected figure</h3><span class="raster-badge" data-raster-summary-status>${escR(statusLabel(status))}</span></div>
             <div class="raster-stats" data-raster-stats>${statsHtml(state)}</div>
             <div class="row raster-edit-actions" role="group" aria-label="Local draft history">
               <button type="button" class="alt small" data-raster-undo disabled>Undo</button>
               <button type="button" class="alt small" data-raster-redo disabled>Redo</button>
               <button type="button" class="alt small" data-raster-reset disabled>Reset changes</button>
+              <button type="button" class="alt small" data-raster-add-component>+ Add component</button>
               <span class="raster-badge" data-raster-dirty-badge>No local edits</span>
             </div>
+            <div data-raster-figure-confirms>${figureConfirmationsHtml(state)}</div>
           </section>
           <section class="raster-panel raster-inspect-panel">
             <div class="spread"><h3>Component details</h3><small>Hover or select</small></div>
@@ -762,15 +1209,15 @@
             <div class="raster-issue-list" data-raster-issues>${issuesHtml(state)}</div>
           </section>
           <section class="raster-panel raster-check-panel">
-            <div class="spread"><h3>Local draft check</h3><span class="raster-badge">Not saved</span></div>
-            <p class="sm">Corrected rows can be checked with ngspice through the existing local resolve endpoint. This does not save, approve or enable auto-grading for the figure.</p>
+            <div class="spread"><h3>Local draft check</h3><span class="raster-badge">Simulation only</span></div>
+            <p class="sm">Corrected rows can be checked with ngspice through the existing local resolve endpoint. This check does not validate, save, approve or enable auto-grading for the figure; use the persistent review draft panel for the official backend validation and approval workflow.</p>
             <div class="raster-check-config" data-raster-check-config>${checkConfigHtml(state)}</div>
             <div class="row raster-check-actions">
               <button type="button" class="small" data-raster-check>Check draft with ngspice</button>
             </div>
             <div class="raster-check-result" data-raster-check-result role="status" aria-live="polite">${checkResultHtml(state)}</div>
           </section>
-          <div class="note raster-backend-note"><b>Local draft only — not saved</b><p>The current backend has no endpoint to save or approve corrected raster drafts. Edits stay in this browser tab and trigger an unsaved-change warning before leaving.</p></div>
+          <div class="note raster-backend-note"><b>Server draft workflow</b><p>Use Save to server in the Persistent review draft panel to store this figure as a private instructor draft. Backend validation is mandatory before explicit instructor approval; nothing is published, auto-graded or added to a lab automatically.</p></div>
         </aside>
       </div>
     </section>`;
@@ -778,12 +1225,17 @@
 
   function statsHtml(state) {
     const c = state.model.counts;
+    const diff = localDiff(state);
+    const remainingIds = new Set(diff.remaining_issues.map(issue => String(issue.component || '').toUpperCase()).filter(Boolean));
+    const unresolvedCount = state.model.symbols.filter(symbol => componentRemainingReview(
+      state, symbol, symbol.isGround ? null : findDraftComponent(state, symbol.index), remainingIds
+    )).length;
     const missingPins = state.draft.components.reduce((total, comp) => total + comp.pins.filter(pin => !String(pin.net || '').trim()).length, 0);
-    return `<div class="raster-stat"><b>${c.components}</b><span>components</span></div>
+    return `<div class="raster-stat"><b>${state.draft.components.length}</b><span>components</span></div>
       <div class="raster-stat"><b>${c.grounds}</b><span>grounds</span></div>
       <div class="raster-stat"><b>${c.wires}</b><span>wires</span></div>
       <div class="raster-stat"><b>${c.junctions}</b><span>junctions</span></div>
-      <div class="raster-stat"><b>${c.uncertain}</b><span>need review</span></div>
+      <div class="raster-stat"><b>${unresolvedCount}</b><span>need review</span></div>
       <div class="raster-stat"><b>${missingPins}</b><span>unassigned pins</span></div>`;
   }
 
@@ -794,6 +1246,57 @@
     const selectedSymbol = selected.type === 'component' ? selected.index : null;
     const selectedWire = selected.type === 'wire' ? selected.index : null;
     const selectedJunction = selected.type === 'junction' ? selected.index : null;
+    const compareMode = state.compareView || 'edited';
+    const diff = localDiff(state);
+    const remainingComponents = new Set(
+      diff.remaining_issues.map(issue => String(issue.component || '').toUpperCase()).filter(Boolean)
+    );
+    const originalDraft = compareMode === 'original' || compareMode === 'differences' ? createDraftFromModel(state.model) : null;
+    const renderItems = [];
+    const addItem = (component, symbol, extra = {}) => {
+      if (!component || !symbol) return;
+      const deleted = !!extra.deleted;
+      const added = !!component.added && !deleted;
+      const changed = compareMode !== 'original' && !deleted && !added && diff.changed_symbol_indexes.includes(symbol.index);
+      const id = String(component.id || symbol.id || '');
+      const kind = String(component.kind || symbol.kind || '');
+      const clsLabel = component.added
+        ? (KIND_INFO[kind]?.label || component.type || 'Component')
+        : (symbol.isGround ? 'Ground symbol' : (KIND_INFO[kind]?.label || classLabelFor(symbol.kind, symbol.detectedClass)));
+      const uncertain = compareMode === 'original'
+        ? !!symbol.uncertain
+        : (deleted ? false : componentRemainingReview(state, symbol, component, remainingComponents));
+      const score = component.added ? null : symbol.score;
+      const box = symbol.isGround ? symbol.svgBox : (component.syntheticBox && symbol.added
+        ? { x: component.syntheticBox[0], y: component.syntheticBox[1], width: component.syntheticBox[2], height: component.syntheticBox[3] }
+        : symbol.svgBox);
+      renderItems.push({ component, symbol, deleted, added, changed, id, kind, clsLabel, uncertain, score, box });
+    };
+    if (compareMode === 'original') {
+      for (const symbol of state.model.symbols) {
+        if (symbol.isGround) continue;
+        const comp = originalDraft.components.find(item => item.symbolIndex === symbol.index);
+        if (comp) addItem(comp, symbol);
+      }
+    } else {
+      for (const component of state.draft.components) {
+        const symbol = modelSymbolFor(state, component.symbolIndex);
+        if (symbol) addItem(component, symbol);
+      }
+      if (compareMode === 'differences') {
+        for (const deleted of diff.deleted_components) {
+          const symbol = state.model.symbols.find(item => item.index === deleted.symbolIndex)
+            || state.model.symbols.find(item => String(item.id).toUpperCase() === String(deleted.id).toUpperCase());
+          if (!symbol) continue;
+          const comp = originalDraft.components.find(item => item.symbolIndex === symbol.index)
+            || { ...symbol, originalId: symbol.id, id: symbol.id, kind: symbol.kind, added: false, pins: [] };
+          addItem(comp, symbol, { deleted: true });
+        }
+      }
+    }
+    for (const ground of state.model.symbols.filter(symbol => symbol.isGround)) {
+      addItem({ id: ground.id, kind: 'G', added: false, originalId: ground.id, pins: [] }, ground);
+    }
     const parts = [];
     const wireLayer = !layers.wires ? ' style="display:none"' : '';
     if (state.model.wires.length) {
@@ -820,40 +1323,35 @@
     }
     const pinLayerStyle = !layers.pins ? ' style="display:none"' : '';
     const pinParts = [];
-    for (const symbol of state.model.symbols) {
-      if (symbol.isGround) continue;
-      const displayId = componentDisplayId(state, symbol);
-      const component = findDraftComponent(state, symbol.index);
-      const pins = component ? component.pins : [];
+    for (const item of renderItems) {
+      if (item.symbol.isGround || item.deleted) continue;
+      const { component, symbol, id, added } = item;
+      const pins = component.pins || [];
       pins.forEach((pin, pinIndex) => {
-        if (!pin.svgPoint) return;
-        const linkedPin = symbol.graphPins[pinIndex];
-        if (!linkedPin?.svgPoint) return;
-        const [x, y] = linkedPin.svgPoint;
+        const svgPoint = pin.svgPoint || symbol.graphPins?.[pinIndex]?.svgPoint;
+        if (!svgPoint) return;
+        const [x, y] = svgPoint;
         const selectedPin = selectedSymbol === symbol.index;
-        pinParts.push(`<g class="raster-pin${selectedPin ? ' is-selected' : ''}" data-pin-symbol="${symbol.index}" data-pin-index="${pinIndex}" aria-label="${escR(`${displayId} ${pin.label} · net ${pin.net || 'unassigned'}`)}"><circle class="raster-pin-dot" cx="${fmtNum(x)}" cy="${fmtNum(y)}" r="${selectedPin ? 2.3 : 1.7}"/></g>`);
+        pinParts.push(`<g class="raster-pin${selectedPin ? ' is-selected' : ''}" data-pin-symbol="${symbol.index}" data-pin-index="${pinIndex}" aria-label="${escR(`${id} ${pin.label} · net ${pin.net || 'unassigned'}`)}"><circle class="raster-pin-dot" cx="${fmtNum(x)}" cy="${fmtNum(y)}" r="${selectedPin ? 2.3 : 1.7}"/></g>`);
       });
-      const mapped = new Set(symbol.graphPins.map(pin => pin.contactIndex).filter(v => v != null));
-      for (const contact of symbol.extraContacts) {
+      if (added) continue;
+      const mapped = new Set((symbol.graphPins || []).map(pin => pin.contactIndex).filter(v => v != null));
+      for (const contact of symbol.extraContacts || []) {
         if (!contact.svgPoint || mapped.has(contact.index)) continue;
         const [x, y] = contact.svgPoint;
-        pinParts.push(`<g class="raster-extra-contact${selectedSymbol === symbol.index ? ' is-selected' : ''}" data-extra-contact-symbol="${symbol.index}" aria-label="${escR(`${displayId} extra detected contact ${contact.side || ''}`)}"><rect x="${fmtNum(x - 1.8)}" y="${fmtNum(y - 1.8)}" width="3.6" height="3.6" rx="0.6"/></g>`);
+        pinParts.push(`<g class="raster-extra-contact${selectedSymbol === symbol.index ? ' is-selected' : ''}" data-extra-contact-symbol="${symbol.index}" aria-label="${escR(`${id} extra detected contact ${contact.side || ''}`)}"><rect x="${fmtNum(x - 1.8)}" y="${fmtNum(y - 1.8)}" width="3.6" height="3.6" rx="0.6"/></g>`);
       }
     }
     if (pinParts.length) parts.push(`<g data-layer="pins"${pinLayerStyle}>${pinParts.join('')}</g>`);
 
     const componentStyle = !layers.components ? ' style="display:none"' : '';
-    const componentParts = state.model.symbols.map(symbol => {
-      const box = symbol.svgBox;
+    const componentParts = renderItems.map(item => {
+      const box = item.box;
       if (!box) return '';
-      const draft = !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
-      const id = draft?.id || symbol.id;
-      const kind = draft?.kind || symbol.kind;
-      const clsLabel = draft ? (KIND_INFO[kind]?.label || draft.type || 'Component') : (symbol.isGround ? 'Ground symbol' : classLabelFor(symbol.kind, symbol.detectedClass));
-      const uncertain = symbol.uncertain;
-      const cls = `raster-symbol${symbol.isGround ? ' is-ground' : ''}${uncertain ? ' is-uncertain' : ''}${selectedSymbol === symbol.index ? ' is-selected' : ''}`;
+      const { component, symbol, id, clsLabel, uncertain, score, added, changed, deleted } = item;
+      const cls = `raster-symbol${symbol.isGround ? ' is-ground' : ''}${uncertain ? ' is-uncertain' : ''}${selectedSymbol === symbol.index ? ' is-selected' : ''}${added ? ' is-added' : ''}${changed ? ' is-changed' : ''}${deleted ? ' is-deleted' : ''}`;
       const pad = 2.2;
-      const label = `${id} · ${clsLabel}${symbol.score != null ? ' · score ' + componentScore(symbol) : ''}${uncertain ? ' · needs review' : ''}`;
+      const label = `${deleted ? 'Deleted ' : added ? 'Added ' : ''}${id} · ${clsLabel}${score != null ? ' · score ' + componentScore(symbol) : ''}${uncertain ? ' · needs review' : ''}${changed ? ' · changed' : ''}${deleted ? ' · deleted in edited graph' : ''}`;
       return `<g class="${cls}" data-symbol-index="${symbol.index}" data-symbol-id="${escR(id)}" tabindex="0" role="button" aria-label="${escR(label)}" aria-pressed="${selectedSymbol === symbol.index}">
         <rect class="raster-symbol-hit" x="${fmtNum(box.x - pad)}" y="${fmtNum(box.y - pad)}" width="${fmtNum(box.width + pad * 2)}" height="${fmtNum(box.height + pad * 2)}" fill="transparent"/>
         <rect class="raster-symbol-box" x="${fmtNum(box.x)}" y="${fmtNum(box.y)}" width="${fmtNum(box.width)}" height="${fmtNum(box.height)}" rx="1.4"/>
@@ -863,15 +1361,17 @@
 
     const labelStyle = !layers.labels ? ' style="display:none"' : '';
     const labelParts = [];
-    for (const symbol of state.model.symbols) {
-      const box = symbol.svgBox;
+    for (const item of renderItems) {
+      const box = item.box;
       if (!box) continue;
-      const draft = !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
-      const id = draft?.id || symbol.id;
-      const kind = draft?.kind || symbol.kind;
-      const clsLabel = draft ? (KIND_INFO[kind]?.label || draft.type || 'Component') : (symbol.isGround ? 'Ground' : classLabelFor(symbol.kind, symbol.detectedClass));
-      const scoreText = symbol.score != null ? ` · ${componentScore(symbol)}` : '';
-      const textLabel = `${id}`;
+      const { symbol, id, changed, added, deleted } = item;
+      let prefix = '';
+      if (compareMode === 'differences') {
+        if (deleted) prefix = 'DEL ';
+        else if (added) prefix = '+ ';
+        else if (changed) prefix = '~ ';
+      }
+      const textLabel = `${prefix}${id}`;
       const labelY = box.y > 5 ? box.y - 1.8 : box.y + box.height + 4.2;
       labelParts.push(`<text class="raster-symbol-label${selectedSymbol === symbol.index ? ' is-selected' : ''}" data-label-symbol="${symbol.index}" x="${fmtNum(box.x)}" y="${fmtNum(labelY)}" text-anchor="start">${escR(textLabel)}</text>`);
     }
@@ -884,13 +1384,13 @@
 
     const flagStyle = !layers.flags ? ' style="display:none"' : '';
     const flagParts = [];
-    for (const symbol of state.model.symbols) {
-      if (!symbol.uncertain || !symbol.svgBox) continue;
-      const box = symbol.svgBox;
+    for (const item of renderItems) {
+      if (!item.uncertain || !item.box || item.deleted) continue;
+      const box = item.box;
       const r = 3.3;
       const cx = box.x + box.width - 1.5;
       const cy = box.y + 1.5;
-      flagParts.push(`<g class="raster-uncertain-flag" data-flag-symbol="${symbol.index}" aria-hidden="true"><circle cx="${fmtNum(cx)}" cy="${fmtNum(cy)}" r="${r}"/><text x="${fmtNum(cx)}" y="${fmtNum(cy + 1.15)}" text-anchor="middle">!</text></g>`);
+      flagParts.push(`<g class="raster-uncertain-flag" data-flag-symbol="${item.symbol.index}" aria-hidden="true"><circle cx="${fmtNum(cx)}" cy="${fmtNum(cy)}" r="${r}"/><text x="${fmtNum(cx)}" y="${fmtNum(cy + 1.15)}" text-anchor="middle">!</text></g>`);
     }
     if (flagParts.length) parts.push(`<g data-layer="flags"${flagStyle}>${flagParts.join('')}</g>`);
     return parts.join('');
@@ -966,31 +1466,32 @@
       return `<div class="raster-detail-block"><div class="spread"><b>Junction #${junction.index + 1}</b><span class="raster-badge">${escR(junction.kind)}</span></div>
         <dl class="raster-kv"><div><dt>Status</dt><dd>${junction.verified ? 'Verified dot/tee' : 'Unverified — check junction'}</dd></div><div><dt>PDF point</dt><dd>${junction.pdfPoint ? escR(`(${fmtNum(junction.pdfPoint[0])}, ${fmtNum(junction.pdfPoint[1])})`) : '—'}</dd></div></dl></div>`;
     }
-    const symbol = state.model.symbols.find(item => item.index === selection.index);
+    const symbol = modelSymbolFor(state, selection.index);
     if (!symbol) return '<p class="sm">Select a component box or choose one from the list.</p>';
     const draft = !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
     const id = draft?.id || symbol.id;
-    const kind = draft?.kind || symbol.kind;
     const classLabel = componentClassLabel(state, symbol);
-    const box = symbol.pageBbox ? `[${symbol.pageBbox.map(v => fmtNum(v, 2)).join(', ')}]` : 'not reported';
+    const box = symbol.pageBbox ? `[${symbol.pageBbox.map(v => fmtNum(v, 2)).join(', ')}]` : (draft?.syntheticBox ? `synthetic [${draft.syntheticBox.map(v => fmtNum(v, 1)).join(', ')}]` : 'not reported');
     const issueItems = (draft?.issues || symbol.issues || []).map(issue => issue.message);
     const flags = [];
     const rawFlags = draft?.flags || symbol.flags || {};
     for (const [key, value] of Object.entries(rawFlags)) if (value) flags.push(humanizeFlag(key));
     if (symbol.score != null && symbol.score < 0.7) flags.push(`Low reported score (${componentScore(symbol)})`);
+    const deletedFromDraft = !symbol.isGround && !draft;
     return `<div class="raster-detail-block">
-      <div class="spread"><b>${escR(id)}</b><span class="raster-badge">${escR(classLabel)}</span></div>
+      <div class="spread"><b>${escR(id)}</b><span class="raster-badge">${escR(classLabel)}${symbol.added ? ' · added' : ''}</span></div>
       <dl class="raster-kv">
-        <div><dt>Detected class</dt><dd>${escR(symbol.detectedClass || 'not reported')}</dd></div>
-        <div><dt>Confidence score</dt><dd>${escR(componentScore(symbol))}</dd></div>
-        <div><dt>Detected ID</dt><dd>${escR(symbol.id)}</dd></div>
+        <div><dt>Detected class</dt><dd>${escR(symbol.added ? 'added in local draft' : (symbol.detectedClass || 'not reported'))}</dd></div>
+        <div><dt>Confidence score</dt><dd>${escR(symbol.added ? 'not applicable' : componentScore(symbol))}</dd></div>
+        <div><dt>Detected ID</dt><dd>${escR(symbol.added ? '— (added)' : symbol.id)}</dd></div>
         <div><dt>Page box (pt)</dt><dd><code>${escR(box)}</code></dd></div>
       </dl>
-      ${symbol.uncertain ? `<p class="raster-review-note"><span class="raster-badge warn">Needs review</span> Detected as uncertain by the raster pass.</p>` : '<p class="sm">No component-specific uncertainty flag was reported.</p>'}
+      ${deletedFromDraft ? '<div class="note warn sm">Removed from the local draft. Use Undo or revert a revision to restore it.</div>' : ''}
+      ${!deletedFromDraft && symbol.uncertain ? `<p class="raster-review-note"><span class="raster-badge warn">Needs review</span> Detected as uncertain by the raster pass.</p>` : (!deletedFromDraft ? '<p class="sm">No component-specific uncertainty flag was reported.</p>' : '')}
       ${flags.length ? `<div class="raster-subsection"><b>Flags</b>${flagsListHtml(flags)}</div>` : ''}
       ${issueItems.length ? `<div class="raster-subsection"><b>Reported issues</b>${flagsListHtml(issueItems)}</div>` : ''}
-      ${draft ? editorHtml(state, symbol, draft) : pinsHtmlFor(state, symbol, draft)}
-      ${symbol.contacts.length ? `<div class="raster-subsection"><b>Detected contacts</b><ul class="raster-contact-list">${symbol.contacts.map(contact => `<li>${escR(contact.side || 'contact')} · score ${contact.confidence != null ? fmtNum(contact.confidence) : '—'} · page (${fmtNum(contact.pdfPoint?.[0])}, ${fmtNum(contact.pdfPoint?.[1])})${contact.index != null && symbol.extraContacts.some(extra => extra.index === contact.index) ? ' · extra contact not mapped to a pin' : ''}</li>`).join('')}</ul></div>` : ''}
+      ${draft ? editorHtml(state, symbol, draft) : (symbol.isGround ? pinsHtmlFor(state, symbol, draft) : pinsHtmlFor(state, symbol, null))}
+      ${symbol.contacts?.length ? `<div class="raster-subsection"><b>Detected contacts</b><ul class="raster-contact-list">${symbol.contacts.map(contact => `<li>${escR(contact.side || 'contact')} · score ${contact.confidence != null ? fmtNum(contact.confidence) : '—'} · page (${fmtNum(contact.pdfPoint?.[0])}, ${fmtNum(contact.pdfPoint?.[1])})${contact.index != null && symbol.extraContacts?.some(extra => extra.index === contact.index) ? ' · extra contact not mapped to a pin' : ''}</li>`).join('')}</ul></div>` : ''}
     </div>`;
   }
   function humanizeFlag(key) {
@@ -1023,6 +1524,11 @@
     }
     return nets;
   }
+  const CONFIRM_LABELS = {
+    orientation: 'Orientation verified against the handout',
+    pin_order: 'Pin order verified against the handout',
+    polarity: 'Polarity verified against the handout',
+  };
   function editorHtml(state, symbol, draft) {
     const info = kindInfo(draft.kind);
     const nets = draftNetOptions(state);
@@ -1038,6 +1544,11 @@
         ${invalid ? '<small class="raster-edit-invalid">Use 1–20 letters, digits or underscores, or 0 for ground.</small>' : ''}
       </div>`;
     }).join('');
+    const required = requiredConfirmationsForSymbol(symbol);
+    const requiredFlags = ['orientation', 'pin_order', 'polarity'].filter(flag => required[flag]);
+    const confirmHtml = requiredFlags.length
+      ? `<fieldset class="raster-confirm-set"><legend>Review confirmations</legend>${requiredFlags.map(flag => `<label class="raster-confirm"><input type="checkbox" data-raster-confirm="${flag}" ${draft.confirmations?.[flag] ? 'checked' : ''}> ${escR(CONFIRM_LABELS[flag])}</label>`).join('')}</fieldset>`
+      : '<p class="raster-editor-hint">No orientation or pin-order confirmation flag was reported for this component.</p>';
     return `<div class="raster-editor" data-raster-editor="${symbol.index}">
       <div class="spread"><b>Local correction</b><span class="raster-badge">Local draft only</span></div>
       <div class="raster-editor-grid">
@@ -1047,16 +1558,35 @@
       <label>Value or model<input data-raster-edit-field="value" value="${escR(draft.value === '?' ? '' : draft.value)}" placeholder="${escR(draft.value === '?' ? 'Missing — ' + valuePlaceholder(draft.kind) : valuePlaceholder(draft.kind))}" autocomplete="off" spellcheck="false" aria-label="Value or model for ${escR(draft.id)}"></label>
       <p class="raster-editor-hint">Press Enter or leave a field to update the local draft. Type changes update the SPICE ID prefix; values and pin nets are kept in history.</p>
       <div class="raster-edit-pins">${pinRows}</div>
+      ${confirmHtml}
+      <div class="actions raster-editor-actions">
+        <button type="button" class="alt small" data-raster-delete-component>Remove component</button>
+        ${draft.added ? '<span class="raster-badge">Added in local draft</span>' : ''}
+      </div>
       <datalist id="rasterNets${state.index}">${nets.map(net => `<option value="${escR(net)}">${net === '0' ? 'ground' : escR(net)}</option>`).join('')}</datalist>
       ${draft.extraContacts?.length ? `<p class="raster-editor-hint">${escR(draft.extraContacts.length)} extra detected contact${draft.extraContacts.length === 1 ? '' : 's'} shown as hollow squares; not assigned to a pin automatically.</p>` : ''}
+    </div>`;
+  }
+  function figureConfirmationsHtml(state) {
+    const required = figureRequirements(state);
+    const flags = ['ground', 'junction', 'reviewed'].filter(flag => required[flag]);
+    if (!flags.length) return '';
+    const labels = {
+      ground: 'Ground symbol contacts verified against the handout',
+      junction: 'Junction / ambiguous pin assignment verified',
+      reviewed: 'Remaining detection notes reviewed against the handout',
+    };
+    return `<div class="raster-figure-confirms">
+      <b>Figure confirmations</b>
+      ${flags.map(flag => `<label class="raster-confirm"><input type="checkbox" data-raster-figure-confirm="${flag}" ${state.draft.confirmations?.[flag] ? 'checked' : ''}> ${escR(labels[flag])}</label>`).join('')}
     </div>`;
   }
   function issuesHtml(state) {
     if (!state.model.issues.length) return '<p class="sm">No uncertainty entries were supplied with this payload.</p>';
     return state.model.issues.map(issue => {
       const kindLabel = humanizeKind(issue.kind);
-      const linked = issue.symbolIndex != null && state.model.symbols[issue.symbolIndex];
-      const componentLabel = linked ? componentDisplayId(state, state.model.symbols[issue.symbolIndex]) : (issue.component || '');
+      const linked = issue.symbolIndex != null && modelSymbolFor(state, issue.symbolIndex);
+      const componentLabel = linked ? componentDisplayId(state, linked) : (issue.component || '');
       const content = `<span class="raster-issue-kind">${escR(kindLabel)}</span>${componentLabel ? `<span class="raster-issue-component">${escR(componentLabel)}</span>` : '<span class="raster-issue-component is-global">Figure level</span>'}<span class="raster-issue-message">${escR(issue.message)}</span>`;
       if (linked) {
         return `<button type="button" class="raster-issue-btn" data-raster-issue="${issue.index}" aria-label="${escR(`Inspect ${componentLabel}: ${issue.message}`)}">${content}</button>`;
@@ -1228,6 +1758,7 @@
     applyLayerVisibility(state);
     applyViewMode(state);
     updateStatsDom(state);
+    refreshComparePanel(state);
   }
   function applyLayerVisibility(state) {
     const dom = state.dom;
@@ -1290,9 +1821,13 @@
     if (details) details.innerHTML = detailsHtml(state);
     const issues = root.querySelector('[data-raster-issues]');
     if (issues) issues.innerHTML = issuesHtml(state);
+    const confirms = root.querySelector('[data-raster-figure-confirms]');
+    if (confirms) confirms.innerHTML = figureConfirmationsHtml(state);
     const config = root.querySelector('[data-raster-check-config]');
     if (config) config.innerHTML = checkConfigHtml(state);
     renderCheck(state);
+    renderPersistentPanel(state);
+    refreshComparePanel(state);
     syncDirty(state);
     updateStatsDom(state);
   }
@@ -1323,7 +1858,7 @@
     if (details) details.innerHTML = detailsHtml(state);
   }
   function selectSymbol(state, index, options = {}) {
-    const symbol = state.model.symbols.find(item => item.index === index);
+    const symbol = modelSymbolFor(state, index);
     if (!symbol) return;
     state.selection = { type: 'component', index };
     updateSelectionClasses(state);
@@ -1556,7 +2091,7 @@
   function tooltipLineFor(state, info) {
     if (!info) return '';
     if (info.type === 'symbol') {
-      const symbol = state.model.symbols.find(item => item.index === info.index);
+      const symbol = modelSymbolFor(state, info.index);
       if (!symbol) return '';
       const draft = !symbol.isGround ? findDraftComponent(state, symbol.index) : null;
       const id = draft?.id || symbol.id;
@@ -1860,6 +2395,54 @@
     if (state.suppressClick) { state.suppressClick = false; return; }
     const target = event.target;
     if (!target?.closest) return;
+    const compareBtn = target.closest('[data-raster-compare-view]');
+    if (compareBtn) {
+      const mode = compareBtn.getAttribute('data-raster-compare-view');
+      if (['original', 'edited', 'differences'].includes(mode)) {
+        state.compareView = mode;
+        state.viewMode = 'overlay';
+        applyViewMode(state);
+        refreshOverlay(state);
+        refreshComparePanel(state);
+      }
+      return;
+    }
+    if (target.closest('[data-raster-add-component]')) { addDraftComponent(state); return; }
+    if (target.closest('[data-raster-delete-component]')) {
+      if (state.selection?.type === 'component') deleteDraftComponent(state, state.selection.index);
+      return;
+    }
+    if (target.closest('[data-raster-start-persistent]')) { startPersistentDraft(state); return; }
+    if (target.closest('[data-raster-retry-failed]')) { retryFailedPersistentAction(state); return; }
+    if (target.closest('[data-raster-dismiss-error]')) { dismissPersistentError(state); return; }
+    if (target.closest('[data-raster-save-now]')) { savePersistentDraft(state, { kind: 'manual' }); return; }
+    if (target.closest('[data-raster-validate]')) { validatePersistentDraft(state); return; }
+    if (target.closest('[data-raster-approve]')) {
+      const p = state.persistent;
+      if (p?.id && p.status === 'ready_for_review' && p.validationFresh && p.canApprove && !state.dirty && !p.busy) {
+        p.approvalOpen = true;
+        renderPersistentPanel(state);
+      }
+      return;
+    }
+    if (target.closest('[data-raster-approve-cancel]')) {
+      if (state.persistent) { state.persistent.approvalOpen = false; renderPersistentPanel(state); }
+      return;
+    }
+    if (target.closest('[data-raster-approve-confirm-btn]')) {
+      const confirmBox = state.dom?.root?.querySelector('[data-raster-approve-confirm]');
+      if (confirmBox?.checked) approvePersistentDraft(state);
+      return;
+    }
+    if (target.closest('[data-raster-conflict-reload]')) { reloadLatestConflict(state); return; }
+    if (target.closest('[data-raster-conflict-overwrite]')) { overwriteConflict(state); return; }
+    const revertBtn = target.closest('[data-raster-revert]');
+    if (revertBtn) { revertPersistentDraft(state, Number(revertBtn.getAttribute('data-raster-revert'))); return; }
+    if (target.closest('[data-raster-show-payload]')) {
+      if (state.persistent) { state.persistent.payloadOpen = !state.persistent.payloadOpen; renderPersistentPanel(state); }
+      return;
+    }
+    if (target.closest('[data-raster-use-approved]')) { useApprovedPayload(state); return; }
     const viewBtn = target.closest('[data-raster-view]');
     if (viewBtn) {
       const mode = viewBtn.getAttribute('data-raster-view');
@@ -1927,6 +2510,31 @@
       if (value !== '') selectSymbol(state, Number(value));
       return;
     }
+    if (target.matches?.('[data-raster-approve-confirm]')) {
+      const btn = state.dom?.root?.querySelector('[data-raster-approve-confirm-btn]');
+      if (btn) btn.disabled = !target.checked;
+      return;
+    }
+    const compConfirm = target.closest?.('[data-raster-confirm]');
+    if (compConfirm) {
+      const editor = compConfirm.closest('[data-raster-editor]');
+      if (editor) {
+        const symbolIndex = Number(editor.getAttribute('data-raster-editor'));
+        const flag = compConfirm.getAttribute('data-raster-confirm');
+        commitComponentConfirmation(state, symbolIndex, flag, target.checked);
+        const next = state.dom?.root?.querySelector(`[data-raster-editor="${symbolIndex}"] [data-raster-confirm="${flag}"]`);
+        if (next) { try { next.focus({ preventScroll: true }); } catch (_) {} }
+      }
+      return;
+    }
+    const figConfirm = target.closest?.('[data-raster-figure-confirm]');
+    if (figConfirm) {
+      const flag = figConfirm.getAttribute('data-raster-figure-confirm');
+      commitFigureConfirmation(state, flag, target.checked);
+      const next = state.dom?.root?.querySelector(`[data-raster-figure-confirm="${flag}"]`);
+      if (next) { try { next.focus({ preventScroll: true }); } catch (_) {} }
+      return;
+    }
     if (target.matches?.('[data-raster-check-field]')) {
       commitEditorControl(state, target);
       return;
@@ -1977,6 +2585,7 @@
         selectSymbol(state, Number(symbolEl.getAttribute('data-symbol-index')));
       }
     }
+    handleReviewShortcut(state.importRef, state, event);
     if (key === 'Escape' && state.fullscreen) {
       event.preventDefault();
       toggleFullscreen(state, false);
@@ -2104,6 +2713,1025 @@
     else setZoom(state, 2, event.clientX - rect.left, event.clientY - rect.top);
   }
 
+  /* ---------- Persistent server drafts, validation, approval and conflicts ---------- */
+  function formatTime(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return date.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+  function serverGraphSignature(graph) {
+    if (!graph || typeof graph !== 'object') return '';
+    const components = (Array.isArray(graph.components) ? graph.components : []).map(comp => ({
+      original_id: comp.original_id ? String(comp.original_id).toUpperCase() : null,
+      added: !!comp.added,
+      id: String(comp.id || '').toUpperCase(),
+      kind: String(comp.kind || '').toUpperCase(),
+      value: String(comp.value ?? '?').trim() || '?',
+      pins: (Array.isArray(comp.pins) ? comp.pins : []).map(pin => {
+        let net = String(pin.net ?? '').trim().toLowerCase();
+        if (net === 'gnd' || net === 'ground') net = '0';
+        return net;
+      }),
+      confirmations: {
+        orientation: !!(comp.confirmations || {}).orientation,
+        pin_order: !!(comp.confirmations || {}).pin_order,
+        polarity: !!(comp.confirmations || {}).polarity,
+      },
+      synthetic_box: Array.isArray(comp.synthetic_box) ? comp.synthetic_box.slice(0, 4) : null,
+    }));
+    components.sort((a, b) => `${a.original_id || ''}|${a.id}`.localeCompare(`${b.original_id || ''}|${b.id}`));
+    const cfg = graph.checkConfig || graph.config || {};
+    const conf = graph.confirmations || {};
+    return JSON.stringify({
+      components,
+      checkConfig: {
+        source: String(cfg.source ?? '').toUpperCase(),
+        output: String(cfg.output ?? '').toLowerCase(),
+        frequency: String(cfg.frequency ?? '1000').trim(),
+        amplitude: String(cfg.amplitude ?? '1').trim(),
+        waveform: String(cfg.waveform || 'sine').toLowerCase(),
+      },
+      confirmations: { ground: !!conf.ground, junction: !!conf.junction, reviewed: !!conf.reviewed },
+      notes: String(graph.notes || ''),
+    });
+  }
+  function draftSignature(draft) {
+    return serverGraphSignature(serializeDraftForServer(draft));
+  }
+  function persistentFromDetail(detail, previous = null) {
+    return {
+      id: detail.id,
+      revision: detail.revision,
+      status: detail.status,
+      statusLabel: detail.status_label || statusLabel(detail.status),
+      validatedRevision: detail.validated_revision ?? null,
+      validation: detail.validation && typeof detail.validation === 'object' ? detail.validation : {},
+      validationFresh: !!detail.validation_fresh,
+      canApprove: !!detail.can_approve,
+      approvedBy: detail.approved_by || null,
+      approvedAt: detail.approved_at || null,
+      approvedRevision: detail.approved_revision ?? null,
+      reviewPayload: detail.review_payload || {},
+      revisions: Array.isArray(detail.revisions) ? detail.revisions : [],
+      revisionCount: detail.revision_count || (Array.isArray(detail.revisions) ? detail.revisions.length : 1),
+      saveState: 'saved',
+      error: '',
+      errorAction: '',
+      revertTarget: null,
+      conflict: null,
+      busy: false,
+      validating: false,
+      approving: false,
+      reverting: false,
+      approvalOpen: false,
+      payloadOpen: false,
+      savedAt: Date.now(),
+      autosaveTimer: null,
+      token: previous?.token || 0,
+    };
+  }
+  function statusLabel(key) {
+    return STATUS_LABELS[key] || 'Incomplete';
+  }
+  function statusPillClass(key) {
+    return STATUS_PILL[key] || '';
+  }
+  function clearAutosave(state) {
+    if (state?.persistent?.autosaveTimer) {
+      clearTimeout(state.persistent.autosaveTimer);
+      state.persistent.autosaveTimer = null;
+    }
+  }
+  function scheduleAutosave(state) {
+    const p = state?.persistent;
+    if (!p?.id || !state.dirty || p.busy || p.validating || p.approving || p.reverting || p.conflict) return;
+    if (p.autosaveTimer) clearTimeout(p.autosaveTimer);
+    p.autosaveTimer = setTimeout(() => {
+      if (!state.persistent || state.persistent !== p) return;
+      p.autosaveTimer = null;
+      if (state.dirty && state.persistent?.id && !state.persistent.conflict && !state.persistent.busy) {
+        savePersistentDraft(state, { kind: 'auto', quiet: true });
+      }
+    }, 1000);
+  }
+  function persistentPanelHtml(state) {
+    const p = state.persistent;
+    const status = currentFigureStatus(state);
+    const server = !!(p && p.id);
+    const dirty = state.dirty;
+    const conflict = !!p?.conflict;
+    const saveText = !server
+      ? p?.saveState === 'saving'
+        ? 'Saving…'
+        : p?.saveState === 'error'
+          ? 'Save failed — retry'
+          : 'Local draft only — not saved to server'
+      : p.saveState === 'saving'
+        ? 'Saving…'
+        : p.validating
+          ? 'Validating…'
+          : p.approving
+            ? 'Approving…'
+            : p.reverting
+              ? 'Reverting…'
+              : p.saveState === 'error'
+                ? 'Request failed — retry'
+                : p.saveState === 'conflict'
+                  ? 'Conflict — server revision changed'
+                  : dirty
+                    ? 'Unsaved local changes'
+                    : `Saved · revision ${p.revision}`;
+    let html = `<div class="spread"><h3>Persistent review draft</h3><span class="pill ${statusPillClass(status)}" data-raster-server-status>${escR(statusLabel(status))}</span></div>
+      <p class="sm">${server ? `Server draft #${p.id} · revision ${p.revision}${state.importRef?.name ? ' · ' + escR(state.importRef.name) : ''}` : 'Save this figure to the server to enable autosave, backend validation, explicit approval and revision history.'}</p>
+      <div class="row raster-save-row"><span class="raster-save-indicator raster-save-${escR(p?.saveState || 'local')}" data-raster-save-indicator role="status" aria-live="polite">${escR(saveText)}</span>${dirty ? '<span class="raster-badge is-dirty">Local changes</span>' : ''}</div>
+      <div class="row raster-persistent-actions">`;
+    if (!server) {
+      html += `<button type="button" class="small" data-raster-start-persistent data-persist-focus="start" ${p?.busy || p?.saveState === 'saving' ? 'disabled' : ''}>${p?.busy || p?.saveState === 'saving' ? 'Saving…' : 'Save to server'}</button>`;
+    } else {
+      const busy = p.busy || p.saveState === 'saving';
+      const blocked = conflict;
+      html += `<button type="button" class="small" data-raster-save-now data-persist-focus="save" ${busy || blocked ? 'disabled' : ''}>${busy ? 'Saving…' : 'Save now'}</button>`;
+      html += `<button type="button" class="alt small" data-raster-validate data-persist-focus="validate" ${busy || blocked || p.validating ? 'disabled' : ''}>${p.validating ? 'Validating…' : 'Validate draft'}</button>`;
+      const canApproveNow = !blocked && p.status === 'ready_for_review' && p.validationFresh && p.canApprove && !dirty && !busy && !p.validating && !p.approving;
+      const approveTitle = blocked
+        ? 'Resolve the save conflict before validation or approval'
+        : canApproveNow
+          ? 'Open explicit instructor approval confirmation'
+          : dirty
+            ? 'Save and validate local changes first'
+            : p.status !== 'ready_for_review'
+              ? 'Backend validation must pass and status must be Ready for review'
+              : 'Run backend validation for the current revision first';
+      html += `<button type="button" class="small" data-raster-approve data-persist-focus="approve" ${canApproveNow ? '' : 'disabled'} title="${escR(approveTitle)}">${p.approving ? 'Approving…' : 'Approve…'}</button>`;
+    }
+    html += '</div>';
+    if (!server) {
+      html += '<p class="sm">Local-only drafts still support browser undo/redo and the local SPICE check. Saving to the server requires selecting the same PDF again so its SHA-256 fingerprint can be computed.</p>';
+      if (p?.error) {
+        html += `<div class="note warn raster-persist-error" role="alert"><b>Save failed</b><p>${escR(p.error)}</p><p class="sm">Your local edits are still in this browser tab and were not lost.</p><div class="row"><button type="button" class="alt small" data-raster-retry-failed data-persist-focus="retry-save">Retry save</button><button type="button" class="text small" data-raster-dismiss-error data-persist-focus="dismiss-error">Dismiss</button></div></div>`;
+      }
+    } else {
+      if (p.conflict) {
+        html += `<div class="note warn raster-conflict" role="alert"><b>Save conflict detected</b><p>${escR(p.conflict.message || 'The server draft changed in another tab or session. Your local edits were kept and were not overwritten.')}</p><p class="sm">Server revision: ${escR(p.conflict.currentRevision ?? 'unknown')}${p.conflict.currentStatus ? ' · ' + escR(statusLabel(p.conflict.currentStatus)) : ''}</p><div class="row"><button type="button" class="alt small" data-raster-conflict-reload data-persist-focus="conflict-reload">Load latest revision</button><button type="button" class="small" data-raster-conflict-overwrite data-persist-focus="conflict-overwrite">Overwrite with my edits…</button></div></div>`;
+      }
+      if (p.error && p.saveState === 'error') {
+        const errAction = p.errorAction || 'save';
+        const errTitle = { save: 'Save failed', validate: 'Backend validation request failed', approve: 'Approval request failed', revert: 'Revert request failed' }[errAction] || 'Request failed';
+        const retryLabel = { save: 'Retry save', validate: 'Retry validation', approve: 'Review and retry approval', revert: 'Retry revert' }[errAction] || 'Retry';
+        const canRetry = errAction !== 'approve' || (p.status === 'ready_for_review' && p.validationFresh && p.canApprove && !dirty && !conflict);
+        html += `<div class="note warn raster-persist-error" role="alert"><b>${escR(errTitle)}</b><p>${escR(p.error)}</p><p class="sm">Your local edits are still in this browser tab and were not lost.</p><div class="row">${canRetry ? `<button type="button" class="alt small" data-raster-retry-failed data-persist-focus="retry-failed">${escR(retryLabel)}</button>` : ''}<button type="button" class="text small" data-raster-dismiss-error data-persist-focus="dismiss-error">Dismiss</button></div></div>`;
+      }
+      if (p.status === 'instructor_approved' && dirty) {
+        html += `<div class="note warn sm">This draft was approved at revision ${escR(p.approvedRevision ?? p.revision)}. Saving local changes reopens it for validation and clears approval.</div>`;
+      }
+      if (p.approvalOpen) {
+        html += `<div class="note warn raster-approval-box" role="group" aria-label="Approval confirmation"><b>Confirm instructor approval</b><p>I reviewed the corrected graph against the handout, confirmed pin and polarity choices, and understand that a successful simulation alone does not prove electrical correctness.</p><label class="row raster-confirm"><input type="checkbox" data-raster-approve-confirm> I explicitly approve revision ${escR(p.revision)} of this corrected draft.</label><div class="row"><button type="button" class="small" data-raster-approve-confirm-btn data-persist-focus="approve-confirm" disabled>Confirm approval</button><button type="button" class="alt small" data-raster-approve-cancel data-persist-focus="approve-cancel">Cancel</button></div></div>`;
+      }
+      const validation = p.validation && typeof p.validation === 'object' ? p.validation : null;
+      if (validation && Object.keys(validation).length) {
+        if (!p.validationFresh) {
+          html += `<div class="note raster-validation-stale" data-raster-validation-result>Last backend validation was for revision ${escR(p.validatedRevision ?? '?')}; current draft revision is ${escR(p.revision)}. Validate again.</div>`;
+        } else if (validation.ok) {
+          const sim = validation.simulation_summary || {};
+          const checks = validation.checks || {};
+          html += `<div class="note raster-server-ok" data-raster-validation-result><b>Backend validation passed · revision ${escR(p.revision)}</b><p>Status: Ready for review. ${escR(validation.disclaimer || 'Simulation success does not verify electrical correctness; explicit instructor approval is still required.')}</p>${Object.keys(checks).length ? `<p class="sm">${escR(checks.components ?? 0)} components · ${escR(checks.pins_assigned ?? 0)}/${escR(checks.pins_expected ?? 0)} pins assigned · confirmations complete: ${checks.confirmations_complete ? 'yes' : 'no'}</p>` : ''}${Object.keys(sim).length ? `<div class="raster-mini-metrics">${['dc', 'vpp', 'gain', 'phase'].filter(key => sim[key] != null).map(key => `<span><small>${escR(key.toUpperCase())}</small> <b>${Number.isFinite(Number(sim[key])) ? Number(Number(sim[key]).toPrecision(5)) : '—'}</b></span>`).join('')}</div>` : ''}</div>`;
+        } else {
+          const errors = Array.isArray(validation.errors) ? validation.errors : [];
+          html += `<div class="note warn" data-raster-validation-result role="alert"><b>Backend validation found ${errors.length} issue${errors.length === 1 ? '' : 's'} · revision ${escR(p.revision)}</b><ul class="raster-validation-errors">${errors.map(err => `<li><code>${escR(err.code || 'error')}</code> ${escR(err.message || '')}</li>`).join('')}</ul><p class="sm">${escR(validation.disclaimer || '')}</p></div>`;
+        }
+      } else if (p.status !== 'incomplete') {
+        html += '<p class="sm">No fresh backend validation is available yet. Use Validate draft.</p>';
+      }
+      if (p.status === 'instructor_approved' && p.reviewPayload && p.reviewPayload.status) {
+        const rp = p.reviewPayload;
+        html += `<div class="note raster-approved" data-raster-approved><b>Instructor approved · revision ${escR(rp.revision ?? p.revision)}</b><p>Approved by ${escR(p.approvedBy || rp.approval?.approved_by || 'instructor')}${p.approvedAt || rp.approval?.approved_at ? ' at ' + escR(formatTime(p.approvedAt || rp.approval?.approved_at)) : ''}. Approval did not publish or create a lab automatically.</p><div class="row"><button type="button" class="alt small" data-raster-use-approved data-persist-focus="use-approved">Create lab draft from approved payload…</button><button type="button" class="text small" data-raster-show-payload data-persist-focus="show-payload">${p.payloadOpen ? 'Hide payload' : 'View review payload'}</button></div>${p.payloadOpen ? `<pre class="raster-payload-preview">${escR(JSON.stringify({ schema: rp.schema, draft_id: rp.draft_id, revision: rp.revision, netlist: rp.netlist, config: rp.config, approval: rp.approval }, null, 2))}</pre>` : ''}</div>`;
+      }
+      const revisions = Array.isArray(p.revisions) ? p.revisions : [];
+      if (revisions.length) {
+        html += `<details class="raster-revisions"><summary>Revision history (${escR(revisions.length)})</summary><ol class="raster-revision-list">${revisions.map(rev => `<li class="${rev.number === p.revision ? 'is-current' : ''}"><div class="spread"><span><b>r${escR(rev.number)}</b> · ${escR(rev.kind)} · ${escR(statusLabel(rev.status))}${rev.approved ? ' · approved' : ''}${rev.created ? ' · ' + escR(formatTime(rev.created)) : ''}</span>${rev.number !== p.revision ? `<button type="button" class="text small" data-raster-revert="${escR(rev.number)}" data-persist-focus="revert-${escR(rev.number)}" ${p.busy || p.reverting || conflict ? 'disabled' : ''}>Revert</button>` : '<span class="raster-badge">Current</span>'}</div>${rev.note ? `<small>${escR(rev.note)}</small>` : ''}</li>`).join('')}</ol></details>`;
+      }
+    }
+    return html;
+  }
+  function updateSavedDraftHeader(state) {
+    const saved = state.importRef?.savedRasterDraft;
+    const p = state.persistent;
+    if (!saved || !p?.id) return;
+    saved.id = p.id;
+    saved.revision = p.revision;
+    saved.status = p.status;
+    saved.status_label = statusLabel(p.status);
+    const el = typeof document !== 'undefined' ? document.getElementById('batchCount') : null;
+    if (el) el.textContent = `Saved raster review draft #${p.id} · ${saved.title || ''} · ${statusLabel(p.status)} · revision ${p.revision}`;
+  }
+  function renderPersistentPanel(state) {
+    const root = state.dom?.root;
+    const host = root?.querySelector('[data-raster-persistent]');
+    if (!host) return;
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    const focusKey = active && host.contains(active) ? active.getAttribute('data-persist-focus') : null;
+    host.innerHTML = persistentPanelHtml(state);
+    const status = currentFigureStatus(state);
+    root.dataset.rasterReviewStatus = status;
+    root.dataset.rasterSaveState = state.persistent?.id ? (state.persistent.saveState || 'saved') : (state.dirty ? 'local-dirty' : 'local');
+    updateSavedDraftHeader(state);
+    const headerStatus = root.querySelector('[data-raster-header-status]');
+    if (headerStatus) {
+      headerStatus.textContent = statusLabel(status);
+      headerStatus.className = `pill ${statusPillClass(status)}`;
+    }
+    const summaryStatus = root.querySelector('[data-raster-summary-status]');
+    if (summaryStatus) summaryStatus.textContent = statusLabel(status);
+    const simBadge = root.querySelector('[data-raster-simulation-badge]');
+    if (simBadge) simBadge.textContent = status === 'ready_for_review' || status === 'instructor_approved' ? 'Backend validated' : 'Not simulated';
+    if (focusKey) {
+      const target = [...host.querySelectorAll('[data-persist-focus]')].find(el => el.getAttribute('data-persist-focus') === focusKey);
+      if (target && !target.disabled) { try { target.focus({ preventScroll: true }); } catch (_) {} }
+    }
+  }
+  function diffPanelHtml(state) {
+    const diff = localDiff(state);
+    const validation = state.persistent?.validationFresh ? state.persistent.validation : null;
+    const serverErrors = validation && !validation.ok && Array.isArray(validation.errors) ? validation.errors : [];
+    const section = (title, rows, cls) => rows.length
+      ? `<div class="raster-diff-group ${cls}"><b>${escR(title)} (${rows.length})</b><ul>${rows.map(row => `<li>${row}</li>`).join('')}</ul></div>`
+      : '';
+    const addedRows = diff.added_components.map(item => `<span class="raster-diff-sign plus" aria-hidden="true">+</span> <b>Added</b> ${escR(item.id)} · ${escR(kindInfo(item.kind).label)} · value ${escR(item.value || '?')}`);
+    const deletedRows = diff.deleted_components.map(item => `<span class="raster-diff-sign minus" aria-hidden="true">×</span> <b>Deleted</b> ${escR(item.id)} · ${escR(kindInfo(item.kind).label)}`);
+    const valueRows = diff.changed_values.map(item => `<span class="raster-diff-sign tilde" aria-hidden="true">~</span> <b>Changed value</b> ${escR(item.component)}: ${escR(item.from)} → ${escR(item.to)}`);
+    const connRows = diff.changed_connections.map(item => `<span class="raster-diff-sign neq" aria-hidden="true">≠</span> <b>Changed pin</b> ${escR(item.component)} ${escR(item.pin)}: ${escR(item.from || 'unassigned')} → ${escR(item.to || 'unassigned')}`);
+    const typeRows = diff.changed_types.map(item => `<span class="raster-diff-sign tilde" aria-hidden="true">~</span> <b>Changed type/ID</b> ${escR(item.from)} → ${escR(item.to)}`);
+    const resolvedRows = diff.resolved_uncertainties.map(item => `<span class="raster-diff-sign ok" aria-hidden="true">✓</span> <b>Resolved</b> ${item.component ? escR(item.component) + ': ' : ''}${escR(item.message)} — ${escR(item.resolution || '')}`);
+    const remainingRows = diff.remaining_issues.map(item => `<span class="raster-diff-sign warn" aria-hidden="true">!</span> <b>Remaining</b> ${item.component ? escR(item.component) + ': ' : ''}${escR(item.message)} — ${escR(item.resolution || '')}`);
+    const serverRows = serverErrors.map(err => `<span class="raster-diff-sign warn" aria-hidden="true">!</span> <b>Backend validation</b> <code>${escR(err.code || 'error')}</code> ${escR(err.message || '')}`);
+    const all = addedRows.length + deletedRows.length + valueRows.length + connRows.length + typeRows.length + resolvedRows.length + remainingRows.length + serverRows.length;
+    return `<div class="spread"><h3>Differences · Original vs Edited</h3><span class="raster-badge">${diff.counts.added + diff.counts.deleted + diff.counts.changed_values + diff.counts.changed_connections + diff.counts.changed_types} changes</span></div>
+      <p class="sm">Signs and words are shown alongside colour for added (+), deleted (×), changed (~), connection (≠), resolved (✓) and remaining (!) items.</p>
+      ${section('Added components', addedRows, 'is-added')}
+      ${section('Deleted components', deletedRows, 'is-deleted')}
+      ${section('Changed values', valueRows, 'is-changed')}
+      ${section('Changed pin connections', connRows, 'is-changed')}
+      ${section('Changed type / ID', typeRows, 'is-changed')}
+      ${section('Resolved uncertainties', resolvedRows, 'is-resolved')}
+      ${section('Remaining problems', remainingRows.concat(serverRows), 'is-remaining')}
+      ${all === 0 ? '<p class="sm">No differences from the detected graph and no remaining uncertainty cues.</p>' : ''}`;
+  }
+  function refreshComparePanel(state) {
+    const root = state.dom?.root;
+    if (!root) return;
+    root.querySelectorAll('[data-raster-compare-view]').forEach(btn => {
+      const active = btn.getAttribute('data-raster-compare-view') === state.compareView;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    const panel = root.querySelector('[data-raster-diff-panel]');
+    if (panel) {
+      panel.hidden = state.compareView !== 'differences';
+      panel.innerHTML = state.compareView === 'differences' ? diffPanelHtml(state) : '';
+    }
+    const note = root.querySelector('[data-raster-compare-note]');
+    if (note) {
+      note.textContent = state.compareView === 'original'
+        ? 'Showing the original detected graph (read-only). Local edits are preserved in the Edited view.'
+        : state.compareView === 'differences'
+          ? 'Showing differences: added (+), changed (~), deleted (DEL) and remaining issues.'
+          : 'Showing the current edited graph from the local draft.';
+    }
+  }
+  function applyServerDetailToState(state, detail, options = {}) {
+    if (!state || !detail) return;
+    if (options.loadGraph !== false) {
+      state.draft = draftFromEditedGraph(state, detail.edited_graph || {});
+      state.history = [];
+      state.redo = [];
+      if (state.selection?.type === 'component' && !modelSymbolFor(state, state.selection.index)) state.selection = null;
+      state.check = { status: 'idle', message: '', token: (state.check.token || 0) + 1, result: null, errors: [], title: '' };
+    }
+    state.persistent = persistentFromDetail(detail, state.persistent);
+    state.serverBaselineSig = draftSignature(state.draft);
+    syncDirty(state);
+    if (state.dom?.root) {
+      refreshOverlay(state);
+      refreshSidePanels(state);
+      refreshComparePanel(state);
+      updateManagerForImport(state.importRef);
+    }
+  }
+  async function handlePersistentError(state, error, action = 'save') {
+    const p = state.persistent;
+    if (!p) return;
+    const status = error?.status;
+    const message = error?.message || 'Request failed.';
+    p.errorAction = action;
+    p.busy = false;
+    p.validating = false;
+    p.approving = false;
+    p.reverting = false;
+    if (status === 409 && /changed since|conflict/i.test(message)) {
+      p.saveState = 'conflict';
+      p.error = '';
+      p.conflict = { message, currentRevision: null, currentStatus: null, current: null };
+      try {
+        const res = await api(`raster/drafts/${p.id}`);
+        const detail = res?.draft;
+        if (detail && state.persistent === p) {
+          p.conflict.currentRevision = detail.revision;
+          p.conflict.currentStatus = detail.status;
+          p.conflict.current = detail;
+        }
+      } catch (_) {}
+    } else if (status === 409) {
+      p.saveState = 'error';
+      p.error = message;
+      try {
+        const res = await api(`raster/drafts/${p.id}`);
+        const detail = res?.draft;
+        if (detail && state.persistent === p) {
+          const merged = persistentFromDetail(detail, p);
+          merged.saveState = 'error';
+          merged.error = message;
+          merged.errorAction = action;
+          merged.revertTarget = p.revertTarget;
+          merged.conflict = p.conflict || null;
+          state.persistent = merged;
+        }
+      } catch (_) {}
+    } else {
+      p.saveState = 'error';
+      p.error = message;
+    }
+    renderPersistentPanel(state);
+    refreshComparePanel(state);
+    updateManagerForImport(state.importRef);
+  }
+  async function ensureSourceFingerprint(state) {
+    const imp = state.importRef;
+    if (imp?.rasterSourceFingerprint) return imp.rasterSourceFingerprint;
+    const file = typeof importSource !== 'undefined' ? importSource : null;
+    if (!file) throw Error('Select the same PDF document again to compute its fingerprint and save a server draft.');
+    let hex = '';
+    try {
+      const subtle = globalThis.crypto && globalThis.crypto.subtle;
+      if (subtle && typeof file.arrayBuffer === 'function') {
+        const buffer = await file.arrayBuffer();
+        const digest = await subtle.digest('SHA-256', buffer);
+        hex = Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('');
+      }
+    } catch (_) {}
+    if (!/^[0-9a-f]{64}$/.test(hex) && typeof api === 'function' && typeof formData === 'function') {
+      const response = await api('raster/fingerprint', formData(file, {}));
+      hex = String(response?.fingerprint || '').toLowerCase();
+    }
+    if (!/^[0-9a-f]{64}$/.test(hex)) throw Error('Could not compute the source PDF fingerprint.');
+    if (imp) imp.rasterSourceFingerprint = hex;
+    return hex;
+  }
+  async function startPersistentDraft(state) {
+    if (state.persistent?.busy) return false;
+    const imp = state.importRef;
+    const token = (state.persistent?.token || 0) + 1;
+    state.persistent = { ...(state.persistent || {}), id: null, busy: true, saveState: 'saving', error: '', conflict: null, token };
+    renderPersistentPanel(state);
+    updateManagerForImport(state.importRef);
+    try {
+      const fingerprint = await ensureSourceFingerprint(state);
+      if (token !== state.persistent?.token) return false;
+      const localServerGraph = serializeDraftForServer(state.draft);
+      const localSig = serverGraphSignature(localServerGraph);
+      const payload = {
+        figure: state.figure,
+        source_fingerprint: fingerprint,
+        source_name: (typeof importSource !== 'undefined' && importSource?.name) || imp?.name || 'handout.pdf',
+        page: state.model.page || Number(state.figure?.page) || 1,
+        figure_identity: state.figure?.figure || '',
+        title: state.model.title || state.figure?.title || 'Raster figure',
+        edited_graph: localServerGraph,
+      };
+      const response = await api('raster/drafts', payload);
+      if (token !== state.persistent?.token || state.importRef !== imp) return false;
+      const detail = response?.draft;
+      if (!detail) throw Error('Server did not return a draft.');
+      const serverSig = serverGraphSignature(detail.edited_graph || {});
+      state.persistent = persistentFromDetail(detail, state.persistent);
+      if (response.created || localSig === serverSig) {
+        if (!response.created) {
+          applyServerDetailToState(state, detail, { loadGraph: true });
+        } else {
+          state.serverBaselineSig = serverSig;
+          syncDirty(state);
+          refreshOverlay(state);
+          refreshSidePanels(state);
+          refreshComparePanel(state);
+          updateManagerForImport(state.importRef);
+        }
+        if (typeof toast === 'function') toast(response.created ? 'Draft saved to server · revision 1.' : 'Opened existing server draft.');
+        return true;
+      }
+      state.persistent.status = detail.status;
+      state.persistent.validatedRevision = detail.validated_revision ?? null;
+      state.persistent.validation = detail.validation || {};
+      state.persistent.validationFresh = !!detail.validation_fresh;
+      state.persistent.canApprove = !!detail.can_approve;
+      state.persistent.revisions = detail.revisions || [];
+      state.persistent.revision = detail.revision;
+      state.persistent.conflict = {
+        message: 'An existing server draft for this figure differs from your local edits. Choose which version to keep.',
+        currentRevision: detail.revision, currentStatus: detail.status, current: detail,
+      };
+      state.persistent.saveState = 'conflict';
+      state.persistent.busy = false;
+      state.persistent.token = token;
+      state.serverBaselineSig = serverSig;
+      syncDirty(state);
+      renderPersistentPanel(state);
+      updateManagerForImport(state.importRef);
+      return false;
+    } catch (error) {
+      if (token !== state.persistent?.token) return false;
+      state.persistent = { ...(state.persistent || {}), id: null, busy: false, saveState: 'error', error: error?.message || 'Could not save draft to server.', errorAction: 'save', revertTarget: null };
+      renderPersistentPanel(state);
+      updateManagerForImport(state.importRef);
+      return false;
+    }
+  }
+  async function savePersistentDraft(state, options = {}) {
+    const p = state.persistent;
+    if (!p?.id) return startPersistentDraft(state);
+    if (p.busy || p.validating || p.approving || p.reverting) return false;
+    if (p.conflict && !options.clearConflict) {
+      if (typeof toast === 'function') toast('Resolve the save conflict before saving again.');
+      return false;
+    }
+    clearAutosave(state);
+    const baseRevision = options.baseRevision != null ? options.baseRevision : p.revision;
+    const token = ++p.token;
+    p.busy = true;
+    p.saveState = 'saving';
+    p.error = '';
+    p.errorAction = '';
+    if (options.clearConflict) p.conflict = null;
+    const submittedGraph = serializeDraftForServer(state.draft);
+    const submittedSig = serverGraphSignature(submittedGraph);
+    renderPersistentPanel(state);
+    updateManagerForImport(state.importRef);
+    try {
+      const response = await api(`raster/drafts/${p.id}/save`, {
+        edited_graph: submittedGraph,
+        base_revision: baseRevision,
+        kind: options.kind === 'auto' ? 'auto' : 'manual',
+        note: options.kind === 'auto' ? 'Autosave' : (options.note || 'Manual save'),
+      });
+      if (token !== p.token || state.persistent !== p) return false;
+      const detail = response?.draft;
+      if (!detail) throw Error('Server did not return the saved draft.');
+      const next = persistentFromDetail(detail, p);
+      next.saveState = 'saved';
+      state.persistent = next;
+      state.serverBaselineSig = serverGraphSignature(detail.edited_graph || {});
+      syncDirty(state);
+      renderPersistentPanel(state);
+      refreshComparePanel(state);
+      updateManagerForImport(state.importRef);
+      if (options.kind === 'manual' && !options.quiet && typeof toast === 'function') {
+        toast(`Draft saved to server · revision ${detail.revision}.`);
+      }
+      return true;
+    } catch (error) {
+      if (token !== p.token || state.persistent !== p) return false;
+      await handlePersistentError(state, error, 'save');
+      return false;
+    }
+  }
+  async function validatePersistentDraft(state) {
+    if (!state.persistent?.id || state.persistent.busy || state.persistent.validating || state.persistent.approving || state.persistent.reverting) return false;
+    if (state.persistent.conflict) return false;
+    if (state.dirty) {
+      const saved = await savePersistentDraft(state, { kind: 'manual', quiet: true });
+      if (!saved || !state.persistent?.id || state.persistent.conflict) return false;
+    }
+    const p = state.persistent;
+    if (p.conflict) return false;
+    clearAutosave(state);
+    const token = ++p.token;
+    p.validating = true;
+    p.error = '';
+    p.errorAction = '';
+    renderPersistentPanel(state);
+    updateManagerForImport(state.importRef);
+    try {
+      const response = await api(`raster/drafts/${p.id}/validate`, { base_revision: p.revision });
+      if (token !== p.token || state.persistent !== p) return false;
+      const detail = response?.draft;
+      if (!detail) throw Error('Server did not return validation results.');
+      state.persistent = persistentFromDetail(detail, p);
+      state.serverBaselineSig = draftSignature(state.draft);
+      syncDirty(state);
+      renderPersistentPanel(state);
+      refreshComparePanel(state);
+      updateManagerForImport(state.importRef);
+      if (typeof toast === 'function') {
+        toast(detail.status === 'ready_for_review' ? 'Backend validation passed. Status: Ready for review.' : 'Backend validation requires attention.');
+      }
+      return true;
+    } catch (error) {
+      if (token !== p.token || state.persistent !== p) return false;
+      await handlePersistentError(state, error, 'validate');
+      return false;
+    }
+  }
+  async function approvePersistentDraft(state) {
+    const p = state.persistent;
+    if (!p?.id || p.busy || p.approving || p.reverting) return false;
+    if (p.conflict) return false;
+    if (state.dirty) {
+      if (typeof toast === 'function') toast('Save and validate local changes before approval.');
+      return false;
+    }
+    clearAutosave(state);
+    const token = ++p.token;
+    p.approving = true;
+    p.error = '';
+    p.errorAction = '';
+    renderPersistentPanel(state);
+    updateManagerForImport(state.importRef);
+    try {
+      const response = await api(`raster/drafts/${p.id}/approve`, {
+        approve: true, confirm_reviewed: true, base_revision: p.revision,
+      });
+      if (token !== p.token || state.persistent !== p) return false;
+      const detail = response?.draft;
+      if (!detail) throw Error('Server did not return the approved draft.');
+      const next = persistentFromDetail(detail, p);
+      next.reviewPayload = response?.review_payload || detail.review_payload || {};
+      next.approvalOpen = false;
+      state.persistent = next;
+      state.serverBaselineSig = draftSignature(state.draft);
+      syncDirty(state);
+      renderPersistentPanel(state);
+      refreshSidePanels(state);
+      refreshComparePanel(state);
+      updateManagerForImport(state.importRef);
+      if (typeof toast === 'function') toast(`Instructor approved revision ${detail.revision}. Not published; create a lab draft explicitly if needed.`);
+      return true;
+    } catch (error) {
+      if (token !== p.token || state.persistent !== p) return false;
+      await handlePersistentError(state, error, 'approve');
+      return false;
+    }
+  }
+  async function revertPersistentDraft(state, revisionNumber, options = {}) {
+    const p = state.persistent;
+    if (!p?.id || p.busy || p.reverting) return false;
+    if (p.conflict) return false;
+    if (typeof confirm === 'function' && !options.skipConfirm && !confirm(`Revert this draft to revision ${revisionNumber}? This creates a new revision and clears validation and approval.`)) return false;
+    clearAutosave(state);
+    const token = ++p.token;
+    p.reverting = true;
+    p.error = '';
+    p.errorAction = '';
+    p.revertTarget = Number(revisionNumber);
+    renderPersistentPanel(state);
+    try {
+      const response = await api(`raster/drafts/${p.id}/revert`, {
+        revision: Number(revisionNumber), base_revision: p.revision,
+      });
+      if (token !== p.token || state.persistent !== p) return false;
+      const detail = response?.draft;
+      if (!detail) throw Error('Server did not return the reverted draft.');
+      applyServerDetailToState(state, detail, { loadGraph: true });
+      if (typeof toast === 'function') toast(`Draft reverted to revision ${revisionNumber} as new revision ${detail.revision}.`);
+      return true;
+    } catch (error) {
+      if (token !== p.token || state.persistent !== p) return false;
+      await handlePersistentError(state, error, 'revert');
+      return false;
+    }
+  }
+  async function retryFailedPersistentAction(state) {
+    const p = state.persistent;
+    if (!p) return false;
+    const action = p.errorAction || 'save';
+    if (!p.id) return startPersistentDraft(state);
+    if (action === 'validate') return validatePersistentDraft(state);
+    if (action === 'revert' && p.revertTarget != null) return revertPersistentDraft(state, p.revertTarget, { skipConfirm: true });
+    if (action === 'approve') {
+      if (p.status === 'ready_for_review' && p.validationFresh && p.canApprove && !state.dirty && !p.conflict) {
+        p.error = '';
+        p.errorAction = '';
+        p.saveState = 'saved';
+        p.approvalOpen = true;
+        renderPersistentPanel(state);
+        return true;
+      }
+      return false;
+    }
+    return savePersistentDraft(state, { kind: 'manual' });
+  }
+  function dismissPersistentError(state) {
+    const p = state.persistent;
+    if (!p) return;
+    p.error = '';
+    p.errorAction = '';
+    p.saveState = p.id ? 'saved' : 'local';
+    renderPersistentPanel(state);
+    updateManagerForImport(state.importRef);
+  }
+  async function reloadLatestConflict(state) {
+    const p = state.persistent;
+    if (!p?.id) return false;
+    if (typeof confirm === 'function' && !confirm('Discard your local unsaved changes and load the latest server revision?')) return false;
+    clearAutosave(state);
+    try {
+      const response = await api(`raster/drafts/${p.id}`);
+      const detail = response?.draft;
+      if (!detail) throw Error('Could not reload the server draft.');
+      applyServerDetailToState(state, detail, { loadGraph: true });
+      if (typeof toast === 'function') toast(`Loaded latest server revision ${detail.revision}.`);
+      return true;
+    } catch (error) {
+      if (state.persistent === p) {
+        p.saveState = 'error';
+        p.error = error?.message || 'Could not reload the server draft.';
+        renderPersistentPanel(state);
+      }
+      return false;
+    }
+  }
+  async function overwriteConflict(state) {
+    const p = state.persistent;
+    if (!p?.id) return false;
+    const currentRevision = p.conflict?.currentRevision ?? p.conflict?.current?.revision ?? p.revision;
+    if (typeof confirm === 'function' && !confirm(`Overwrite server revision ${currentRevision} with your local edits? This creates a new revision and clears validation and approval.`)) return false;
+    p.conflict = null;
+    return savePersistentDraft(state, { kind: 'manual', baseRevision: currentRevision, clearConflict: true, quiet: false });
+  }
+  async function useApprovedPayload(state) {
+    const p = state.persistent;
+    const payload = p?.reviewPayload?.assignment_payload;
+    if (!payload) {
+      if (typeof toast === 'function') toast('Approved review payload is not available.');
+      return false;
+    }
+    if (typeof confirm === 'function' && !confirm('Create an unpublished lab draft from this approved payload in the normal lab creation flow?')) return false;
+    try {
+      const created = await api('assignments/create', payload);
+      if (typeof toast === 'function') toast(created?.duplicate ? 'Opened existing lab draft.' : 'Unpublished lab draft created from approved payload.');
+      if (created?.id && typeof openAssignment === 'function') {
+        await openAssignment(created.id);
+      }
+      return true;
+    } catch (error) {
+      if (state.persistent === p) {
+        p.saveState = 'error';
+        p.error = error?.message || 'Could not create lab draft from approved payload.';
+        renderPersistentPanel(state);
+      }
+      if (typeof toast === 'function') toast(error?.message || 'Could not create lab draft from approved payload.');
+      return false;
+    }
+  }
+  function attachSavedRasterDraft(detail) {
+    if (!detail || !detail.original_figure || typeof document === 'undefined') return;
+    const importedData = typeof imported !== 'undefined' ? imported : null;
+    const figure = importedData?.incomplete_figures?.[0];
+    if (!figure) return;
+    let state = null;
+    for (const candidate of allStates) {
+      if (candidate.figure === figure) { state = candidate; break; }
+    }
+    if (!state) {
+      state = getState(figure, 0, importedData);
+    }
+    applyServerDetailToState(state, detail, { loadGraph: true });
+    if (typeof toast === 'function') toast(`Opened saved raster draft #${detail.id} · revision ${detail.revision}.`);
+  }
+
+  /* ---------- Managing many incomplete figures and saved drafts ---------- */
+  function managerFor(importedData) {
+    let ms = managerStates.get(importedData);
+    if (!ms) {
+      ms = { q: '', status: '', problemsOnly: false, libraryOpen: false, serverDrafts: [], serverLoaded: false, serverLoading: false, serverError: '', current: -1, element: null };
+      managerStates.set(importedData, ms);
+    }
+    return ms;
+  }
+  function managerFigures(importedData) {
+    const figures = Array.isArray(importedData?.incomplete_figures) ? importedData.incomplete_figures.filter(fig => fig && typeof fig === 'object') : [];
+    return figures.map((figure, index) => {
+      const state = states.get(figure) || getState(figure, index, importedData);
+      const status = currentFigureStatus(state);
+      const title = state.model.title || figure.title || `Figure ${index + 1}`;
+      const figureLabel = state.model.figureLabel || figure.figure || '';
+      const page = state.model.page || figure.page || '—';
+      return {
+        index, state, figure, status, statusLabel: statusLabel(status), title, figureLabel, page,
+        source: state.model.sourceName || importedData?.name || '',
+        searchText: [title, figureLabel, page, statusLabel(status), state.model.detectedClass || '', importedData?.name || ''].join(' ').toLowerCase(),
+        dirty: state.dirty,
+      };
+    });
+  }
+  function managerProgress(entries) {
+    const counts = {};
+    for (const key of STATUS_ORDER) counts[key] = 0;
+    for (const entry of entries) counts[entry.status] = (counts[entry.status] || 0) + 1;
+    const total = entries.length;
+    const approved = counts.instructor_approved || 0;
+    const percent = total ? Math.round(100 * approved / total) : 0;
+    return { counts, total, approved, percent, needsAttention: total - approved };
+  }
+  function rasterReviewManagerHtml(importedData) {
+    const ms = managerFor(importedData);
+    const entries = managerFigures(importedData);
+    const progress = managerProgress(entries);
+    const figureCount = entries.length;
+    return `<section class="card raster-manager" data-raster-manager aria-label="Incomplete figure navigation and saved drafts">
+      <div class="spread raster-manager-head"><div><div class="tag">Raster review queue</div><h2>Incomplete figures (${figureCount})</h2></div><div class="row"><button type="button" class="alt small" data-raster-open-library aria-expanded="false">Load saved drafts</button></div></div>
+      <div class="raster-progress-row"><div class="raster-progress" role="progressbar" aria-label="Approval completion" aria-valuemin="0" aria-valuemax="${figureCount}" aria-valuenow="${progress.approved}"><div data-raster-progress-bar style="width:${progress.percent}%"></div></div><span data-raster-progress-text>${progress.approved} of ${progress.total} approved · ${progress.needsAttention} need attention</span></div>
+      <div class="raster-manager-controls row">
+        <input type="search" data-raster-search value="${escR(ms.q)}" placeholder="Search figures, titles or sources" aria-label="Search incomplete figures" autocomplete="off">
+        <select data-raster-status-filter aria-label="Filter figures by status">
+          <option value="">All statuses</option>
+          ${STATUS_ORDER.map(key => `<option value="${key}" ${ms.status === key ? 'selected' : ''}>${escR(STATUS_LABELS[key])}</option>`).join('')}
+        </select>
+        <label class="row raster-problems-toggle"><input type="checkbox" data-raster-problems-only ${ms.problemsOnly ? 'checked' : ''}>Problems only</label>
+        <div class="row raster-nav-arrows"><button type="button" class="alt small" data-raster-prev aria-label="Previous figure">↑ Previous</button><button type="button" class="alt small" data-raster-next aria-label="Next figure">Next ↓</button></div>
+        <small data-raster-manager-count>Showing ${figureCount} of ${figureCount}</small>
+      </div>
+      <div class="raster-nav-list" data-raster-nav-list role="list">${managerNavHtml(importedData, entries, ms)}</div>
+      <div class="raster-empty-filter note" data-raster-empty hidden>No figures match the current search or filter.</div>
+      <div class="raster-shortcuts-hint"><small>Keys: / search · j/k next or previous figure · Ctrl+S save to server · Ctrl+Z undo</small></div>
+      <div class="raster-library" data-raster-library hidden></div>
+    </section>`;
+  }
+  function managerNavHtml(importedData, entries, ms) {
+    return entries.map(entry => `<div class="raster-nav-row" role="listitem"><button type="button" class="raster-nav-item" data-raster-nav="${entry.index}" data-raster-nav-status="${escR(entry.status)}" data-raster-nav-search="${escR(entry.searchText)}" aria-current="${ms.current === entry.index ? 'true' : 'false'}"><span class="raster-nav-index">${entry.index + 1}</span><span class="raster-nav-main"><b>${escR(entry.title)}</b><small>Page ${escR(entry.page)}${entry.figureLabel ? ' · ' + escR(entry.figureLabel) : ''}${entry.dirty ? ' · unsaved local changes' : ''}</small></span><span class="pill ${statusPillClass(entry.status)}">${escR(entry.statusLabel)}</span></button></div>`).join('');
+  }
+  function managerMatches(entry, ms) {
+    if (!entry) return false;
+    if (ms.status && entry.status !== ms.status) return false;
+    if (ms.problemsOnly && entry.status === 'instructor_approved') return false;
+    if (ms.q && !entry.searchText.includes(ms.q)) return false;
+    return true;
+  }
+  function updateManagerForImport(importedData) {
+    if (!importedData || typeof document === 'undefined') return;
+    const ms = managerFor(importedData);
+    const manager = ms.element && ms.element.isConnected ? ms.element : document.querySelector('[data-raster-manager]');
+    if (!manager) return;
+    ms.element = manager;
+    const entries = managerFigures(importedData);
+    const progress = managerProgress(entries);
+    const progressBar = manager.querySelector('[data-raster-progress-bar]');
+    if (progressBar) progressBar.style.width = `${progress.percent}%`;
+    const progressWrap = manager.querySelector('.raster-progress');
+    if (progressWrap) progressWrap.setAttribute('aria-valuenow', String(progress.approved));
+    const progressText = manager.querySelector('[data-raster-progress-text]');
+    if (progressText) progressText.textContent = `${progress.approved} of ${progress.total} approved · ${progress.needsAttention} need attention`;
+    const navList = manager.querySelector('[data-raster-nav-list]');
+    if (navList) navList.innerHTML = managerNavHtml(importedData, entries, ms);
+    applyManagerFilter(importedData);
+    if (ms.libraryOpen) renderLibrary(importedData);
+  }
+  function applyManagerFilter(importedData) {
+    if (!importedData || typeof document === 'undefined') return;
+    const ms = managerFor(importedData);
+    const manager = ms.element && ms.element.isConnected ? ms.element : document.querySelector('[data-raster-manager]');
+    if (!manager) return;
+    ms.element = manager;
+    const query = ms.q.trim().toLowerCase();
+    ms.q = query;
+    const entries = managerFigures(importedData);
+    const map = new Map(entries.map(entry => [entry.index, entry]));
+    let visibleCount = 0;
+    const visibleIndexes = [];
+    manager.querySelectorAll('[data-raster-nav]').forEach(button => {
+      const index = Number(button.getAttribute('data-raster-nav'));
+      const match = managerMatches(map.get(index), ms);
+      const row = button.closest('.raster-nav-row') || button;
+      row.hidden = !match;
+      button.hidden = !match;
+      if (match) { visibleCount++; visibleIndexes.push(index); }
+      button.setAttribute('aria-current', ms.current === index ? 'true' : 'false');
+      button.classList.toggle('is-current', ms.current === index);
+    });
+    const host = document.getElementById('rasterReviewHost') || manager.parentElement;
+    if (host) {
+      host.querySelectorAll('.raster-review[data-raster-index]').forEach(root => {
+        const index = Number(root.getAttribute('data-raster-index'));
+        root.hidden = !managerMatches(map.get(index), ms);
+      });
+    }
+    const countEl = manager.querySelector('[data-raster-manager-count]');
+    if (countEl) countEl.textContent = `Showing ${visibleCount} of ${entries.length}`;
+    const emptyEl = manager.querySelector('[data-raster-empty]');
+    if (emptyEl) emptyEl.hidden = visibleCount > 0 || entries.length === 0;
+    const prev = manager.querySelector('[data-raster-prev]');
+    const next = manager.querySelector('[data-raster-next]');
+    if (prev) prev.disabled = visibleIndexes.length === 0;
+    if (next) next.disabled = visibleIndexes.length === 0;
+    if (ms.libraryOpen) renderLibrary(importedData);
+  }
+  function navigateFigure(importedData, direction) {
+    const ms = managerFor(importedData);
+    const manager = ms.element && ms.element.isConnected ? ms.element : document.querySelector('[data-raster-manager]');
+    if (!manager) return;
+    const visible = [...manager.querySelectorAll('[data-raster-nav]')].filter(btn => !btn.closest('.raster-nav-row, .raster-nav-item')?.hidden).map(btn => Number(btn.getAttribute('data-raster-nav')));
+    if (!visible.length) return;
+    let pos = visible.indexOf(ms.current);
+    if (pos < 0) pos = direction > 0 ? -1 : visible.length;
+    const nextPos = Math.max(0, Math.min(visible.length - 1, pos + direction));
+    const targetIndex = visible[nextPos];
+    ms.current = targetIndex;
+    manager.querySelectorAll('[data-raster-nav]').forEach(btn => {
+      const current = Number(btn.getAttribute('data-raster-nav')) === targetIndex;
+      btn.setAttribute('aria-current', current ? 'true' : 'false');
+      btn.classList.toggle('is-current', current);
+    });
+    const root = document.querySelector(`.raster-review[data-raster-index="${targetIndex}"]`);
+    if (root) {
+      root.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      root.setAttribute('tabindex', '-1');
+      try { root.focus({ preventScroll: true }); } catch (_) {}
+    }
+  }
+  function libraryItemHtml(item) {
+    const status = item.status || 'incomplete';
+    return `<li class="raster-library-row"><div class="raster-library-main"><b>${escR(item.title || 'Raster figure')}</b><small>Draft #${escR(item.id)} · page ${escR(item.page ?? '—')} · revision ${escR(item.revision ?? '—')} · ${escR(statusLabel(status))}${item.updated ? ' · ' + escR(formatTime(item.updated)) : ''}</small></div><button type="button" class="alt small" data-raster-open-saved="${escR(item.id)}">Open</button></li>`;
+  }
+  function renderLibrary(importedData) {
+    const ms = managerFor(importedData);
+    const manager = ms.element && ms.element.isConnected ? ms.element : document.querySelector('[data-raster-manager]');
+    const host = manager?.querySelector('[data-raster-library]');
+    if (!host) return;
+    host.hidden = !ms.libraryOpen;
+    const openBtn = manager?.querySelector('[data-raster-open-library]');
+    if (openBtn) {
+      openBtn.setAttribute('aria-expanded', ms.libraryOpen ? 'true' : 'false');
+      openBtn.textContent = ms.libraryOpen ? 'Hide saved drafts' : 'Load saved drafts';
+    }
+    if (!ms.libraryOpen) { host.innerHTML = ''; return; }
+    if (ms.serverLoading) {
+      host.innerHTML = `<div class="inline-loading raster-loading"><span class="spinner" aria-hidden="true"></span><span>Loading saved raster drafts…</span></div>`;
+      return;
+    }
+    if (ms.serverError) {
+      host.innerHTML = `<div class="note warn" role="alert"><b>Could not load saved drafts</b><p>${escR(ms.serverError)}</p><button type="button" class="alt small" data-raster-retry-library>Retry</button></div>`;
+      return;
+    }
+    const query = ms.q ? ms.q.toLowerCase() : '';
+    const items = (ms.serverDrafts || []).filter(item => {
+      if (ms.status && item.status !== ms.status) return false;
+      if (ms.problemsOnly && item.status === 'instructor_approved') return false;
+      if (!query) return true;
+      return [item.title, item.source_name, item.figure_identity, item.page, item.status].join(' ').toLowerCase().includes(query);
+    });
+    host.innerHTML = `<div class="raster-library-head"><b>Saved drafts on server (${items.length}${ms.serverDrafts.length !== items.length ? ' of ' + ms.serverDrafts.length : ''})</b><small>Drafts are private to your instructor account.</small></div>${items.length ? `<ul class="raster-library-list">${items.map(libraryItemHtml).join('')}</ul>` : '<p class="sm">No saved drafts match the current search/filter.</p>'}`;
+  }
+  async function loadSavedDraftLibrary(importedData, force = false) {
+    const ms = managerFor(importedData);
+    if (ms.serverLoading) return;
+    if (ms.serverLoaded && !force) { renderLibrary(importedData); return; }
+    ms.serverLoading = true;
+    ms.serverError = '';
+    renderLibrary(importedData);
+    try {
+      const response = await api('raster/drafts');
+      if (!Array.isArray(response?.items)) throw Error('Unexpected saved drafts response.');
+      ms.serverDrafts = response.items;
+      ms.serverLoaded = true;
+    } catch (error) {
+      ms.serverError = error?.message || 'Could not load saved drafts.';
+    } finally {
+      ms.serverLoading = false;
+      renderLibrary(importedData);
+    }
+  }
+  async function openSavedDraft(importedData, draftId) {
+    if (typeof hasUnsavedRasterDrafts === 'function' && hasUnsavedRasterDrafts()) {
+      if (typeof confirm === 'function' && !confirm('You have unsaved local raster draft changes. Open a saved server draft and leave these local changes?')) return;
+    }
+    const ms = managerFor(importedData);
+    ms.serverError = '';
+    try {
+      const response = await api(`raster/drafts/${draftId}`);
+      const detail = response?.draft;
+      if (!detail) throw Error('Saved draft was not found.');
+      if (typeof showSavedRasterDraft === 'function') showSavedRasterDraft(detail);
+      else if (typeof toast === 'function') toast('Saved draft loaded.');
+    } catch (error) {
+      ms.serverError = error?.message || 'Could not open saved draft.';
+      ms.libraryOpen = true;
+      renderLibrary(importedData);
+    }
+  }
+  function bindManager(importedData) {
+    if (!importedData || typeof document === 'undefined') return;
+    const manager = document.querySelector('[data-raster-manager]');
+    if (!manager) return;
+    const ms = managerFor(importedData);
+    ms.element = manager;
+    applyManagerFilter(importedData);
+    renderLibrary(importedData);
+    manager.addEventListener('click', event => {
+      const target = event.target;
+      if (!target?.closest) return;
+      const nav = target.closest('[data-raster-nav]');
+      if (nav) {
+        const index = Number(nav.getAttribute('data-raster-nav'));
+        ms.current = index;
+        applyManagerFilter(importedData);
+        const root = document.querySelector(`.raster-review[data-raster-index="${index}"]`);
+        if (root) {
+          root.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          root.setAttribute('tabindex', '-1');
+          try { root.focus({ preventScroll: true }); } catch (_) {}
+        }
+        return;
+      }
+      if (target.closest('[data-raster-prev]')) { navigateFigure(importedData, -1); return; }
+      if (target.closest('[data-raster-next]')) { navigateFigure(importedData, 1); return; }
+      if (target.closest('[data-raster-open-library]')) {
+        ms.libraryOpen = !ms.libraryOpen;
+        renderLibrary(importedData);
+        if (ms.libraryOpen && !ms.serverLoaded && !ms.serverLoading) loadSavedDraftLibrary(importedData);
+        return;
+      }
+      if (target.closest('[data-raster-retry-library]')) { loadSavedDraftLibrary(importedData, true); return; }
+      const openSaved = target.closest('[data-raster-open-saved]');
+      if (openSaved) { openSavedDraft(importedData, Number(openSaved.getAttribute('data-raster-open-saved'))); return; }
+    });
+    manager.addEventListener('input', event => {
+      const target = event.target;
+      if (target?.matches?.('[data-raster-search]')) {
+        ms.q = target.value || '';
+        applyManagerFilter(importedData);
+      }
+    });
+    manager.addEventListener('change', event => {
+      const target = event.target;
+      if (!target) return;
+      if (target.matches?.('[data-raster-status-filter]')) {
+        ms.status = target.value || '';
+        applyManagerFilter(importedData);
+      } else if (target.matches?.('[data-raster-problems-only]')) {
+        ms.problemsOnly = !!target.checked;
+        applyManagerFilter(importedData);
+      }
+    });
+    manager.addEventListener('keydown', event => {
+      const target = event.target;
+      if (target?.matches?.('[data-raster-search]') && event.key === 'Escape') {
+        target.value = '';
+        ms.q = '';
+        applyManagerFilter(importedData);
+        return;
+      }
+      const figureIndex = ms.current >= 0 ? ms.current : 0;
+      const figure = importedData?.incomplete_figures?.[figureIndex];
+      const state = figure && typeof figure === 'object' ? (states.get(figure) || getState(figure, figureIndex, importedData)) : null;
+      handleReviewShortcut(importedData, state, event);
+    });
+  }
+  function isEditableTarget(target) {
+    if (!target) return false;
+    const tag = String(target.tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!target.isContentEditable;
+  }
+  function handleReviewShortcut(importedData, state, event) {
+    const target = event.target;
+    const editable = isEditableTarget(target);
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (!editable || target?.closest?.('.raster-review, .raster-manager')) {
+        event.preventDefault();
+        const activeState = state || [...allStates].find(candidate => candidate.dom?.root?.matches?.(':hover')) || [...allStates].find(candidate => candidate.importRef === importedData);
+        if (activeState) {
+          if (activeState.persistent?.id) savePersistentDraft(activeState, { kind: 'manual' });
+          else startPersistentDraft(activeState);
+        }
+        return;
+      }
+    }
+    if (editable) return;
+    if (event.key === '/') {
+      const search = document.querySelector('[data-raster-manager] [data-raster-search]');
+      if (search) {
+        event.preventDefault();
+        search.focus();
+        search.select?.();
+      }
+      return;
+    }
+    if (event.key === 'j' || event.key === 'J') {
+      event.preventDefault();
+      navigateFigure(importedData, 1);
+    } else if (event.key === 'k' || event.key === 'K') {
+      event.preventDefault();
+      navigateFigure(importedData, -1);
+    }
+  }
+
   /* ---------- Global handlers and lifecycle ---------- */
   function installGlobalHandlers() {
     if (globalHandlersReady || typeof document === 'undefined') return;
@@ -2135,6 +3763,8 @@
       const state = getState(figure, index, importedData);
       bindRoot(state, root);
     });
+    bindManager(importedData);
+    updateManagerForImport(importedData);
     for (const state of [...allStates]) {
       if (!state.dom?.root?.isConnected) {
         if (state.resizeObserver) { try { state.resizeObserver.disconnect(); } catch (_) {} state.resizeObserver = null; }
@@ -2149,6 +3779,8 @@
   }
   function rasterReviewClearSession() {
     for (const state of [...allStates]) {
+      clearAutosave(state);
+      if (state.persistent) state.persistent.token = (state.persistent.token || 0) + 1;
       if (state.resizeObserver) { try { state.resizeObserver.disconnect(); } catch (_) {} state.resizeObserver = null; }
       if (state.windowResize && typeof window !== 'undefined') {
         try { window.removeEventListener('resize', state.windowResize); } catch (_) {}
@@ -2173,19 +3805,23 @@
     updatePinsForKind, kindInfo, classToKind, normalizeKind, messageMentionsId,
     hasUnsavedRasterDrafts, sectionHtml: rasterReviewSectionHtml, afterRender: afterRasterReviewRender,
     clearSession: rasterReviewClearSession, states, allStates,
+    serializeDraftForServer, draftFromEditedGraph, localDiff, serverGraphSignature,
+    applyDetail: applyServerDetailToState,
   };
 
   function rasterReviewSectionHtml(importedData) {
     if (!importedData || !Array.isArray(importedData.incomplete_figures) || !importedData.incomplete_figures.length) return '';
-    return importedData.incomplete_figures.map((figure, index) => {
+    const figures = importedData.incomplete_figures.map((figure, index) => {
       if (!figure || typeof figure !== 'object') return '';
       const state = getState(figure, index, importedData);
       return figureHtml(state);
     }).join('');
+    return rasterReviewManagerHtml(importedData) + figures;
   }
   window.RasterReview = RasterApi;
   window.rasterReviewSectionHtml = rasterReviewSectionHtml;
   window.afterRasterReviewRender = afterRasterReviewRender;
   window.rasterReviewClearSession = rasterReviewClearSession;
   window.hasUnsavedRasterDrafts = hasUnsavedRasterDrafts;
+  window.attachSavedRasterDraft = attachSavedRasterDraft;
 })();
