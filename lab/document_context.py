@@ -395,13 +395,13 @@ _IMPERATIVE_STARTS = {
 }
 
 
-def _title_like_heading(title):
+def _title_like_heading(title, *, use_known=True):
     text = str(title or "").strip(" .:-–—")
     if not text:
         return False
     folded_title = re.sub(r"[^a-z ]+", " ", _fold(text))
     folded_title = re.sub(r"\s+", " ", folded_title).strip()
-    if any(
+    if use_known and any(
         folded_title == keyword or folded_title.startswith(keyword + " ")
         for keyword in _KNOWN_HEADING_WORDS
         if len(keyword) > 2
@@ -519,7 +519,13 @@ def _heading_info(text):
             if remainder and not re.match(
                 r"^(?:are|is|were|was|can|should|must|will|be|to|of|in|on|with|and|or)\b", remainder
             ):
-                if len(remainder.split()) <= 8:
+                # A sentence that merely starts with a keyword such as
+                # "Giriş empedansını ... hesaplayın." is body text, not a
+                # section heading.  Multi-word keyword headings still need a
+                # title-like remainder (Title Case / ALL CAPS).
+                if len(remainder.split()) <= 8 and _title_like_heading(
+                    raw, use_known=False
+                ):
                     return {
                         "number": None,
                         "title": raw.strip(" .:-"),
