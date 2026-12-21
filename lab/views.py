@@ -16,7 +16,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import AccessToken
 
-from . import assignments, assistant, policy, signals
+from . import assignments, assistant, policy, showcase, signals
 from .analytics import latest, stats, weekly
 from .exchange import read_circuit
 from .experiment_cases import run_variants
@@ -108,6 +108,7 @@ def summary(lab, user=None):
         archived=lab.config.get("archived", False),
         frequency=lab.simulation["frequency"],
         updated=lab.updated,
+        showcase_key=showcase.key_for(lab),
     )
 
 

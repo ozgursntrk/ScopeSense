@@ -92,6 +92,26 @@ EXAMPLES = [
 ]
 
 
+def same_canonical_content(record, desired):
+    """Match seeded content without requiring mutable flags or extra config keys."""
+    if any(
+        getattr(record, field) != desired[field]
+        for field in ("title", "summary", "netlist", "readings", "questions", "source", "pages")
+    ):
+        return False
+    if not isinstance(record.config, dict):
+        return False
+    return all(record.config.get(key) == value for key, value in desired["config"].items())
+
+
+def find_canonical(teacher, desired):
+    records = Experiment.objects.filter(author=teacher, title=desired["title"]).order_by("pk")
+    for record in records:
+        if same_canonical_content(record, desired):
+            return record
+    return None
+
+
 class Command(BaseCommand):
     help = "Create local demo accounts and simulate the reviewed examples once."
 
@@ -106,7 +126,26 @@ class Command(BaseCommand):
         teacher = User.objects.get(username="instructor")
         for title, summary, net, amp, fields, questions, source in EXAMPLES:
             cfg = {"amplitude": amp, "frequency": 1000, "source": "V1", "output": "out"}
-            existing = Experiment.objects.filter(title=title, author=teacher).first()
+            readings = [
+                dict(
+                    metric=k,
+                    label=v,
+                    tolerance=5 if k != "frequency" else 2,
+                    absolute=0.02 if k in ("offset", "dc") else 0,
+                )
+                for k, v in fields
+            ]
+            desired = dict(
+                title=title,
+                summary=summary,
+                netlist=net,
+                config=cfg,
+                readings=readings,
+                questions=questions,
+                source=source,
+                pages=[source],
+            )
+            existing = find_canonical(teacher, desired)
             if existing:
                 # Add display data without changing any previously approved scalar or trace.
                 if (
@@ -120,15 +159,6 @@ class Command(BaseCommand):
                     )
                     existing.save(update_fields=["simulation"])
                 continue
-            readings = [
-                dict(
-                    metric=k,
-                    label=v,
-                    tolerance=5 if k != "frequency" else 2,
-                    absolute=0.02 if k in ("offset", "dc") else 0,
-                )
-                for k, v in fields
-            ]
             Experiment.objects.create(
                 author=teacher,
                 title=title,
@@ -146,9 +176,19 @@ class Command(BaseCommand):
         from lab.catalog import LIBRARY
 
         for item in LIBRARY.values():
-            if Experiment.objects.filter(title=item["title"], author=teacher).exists():
-                continue
             cfg = {**item["config"], "course": item["course"]}
+            desired = {
+                "title": item["title"],
+                "summary": item["summary"],
+                "netlist": item["netlist"],
+                "config": cfg,
+                "readings": item["readings"],
+                "questions": item["questions"],
+                "source": item["source"],
+                "pages": item["pages"],
+            }
+            if find_canonical(teacher, desired):
+                continue
             Experiment.objects.create(
                 author=teacher,
                 published=True,
