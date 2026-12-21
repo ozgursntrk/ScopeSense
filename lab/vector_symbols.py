@@ -821,14 +821,26 @@ def _box_resistor(rect, strokes, *, confidence):
 # Triangles: shared decomposition and context evidence
 
 
-def _triangle_candidates(active, excluded):
+def _triangle_candidates(active, excluded, fills=()):
     candidates = []
-    seen = set()
+    seen = {}
     for stroke in active:
         sid = stroke["id"]
-        if sid in excluded or not stroke.get("closed") or stroke.get("curved"):
+        if sid in excluded or stroke.get("curved"):
             continue
-        pts = _remove_collinear(stroke["points"], closed=True, angle_tol=0.08)
+        raw_points = list(stroke.get("points") or ())
+        geometrically_closed = bool(stroke.get("closed"))
+        if (
+            not geometrically_closed
+            and len(raw_points) >= 4
+            and _dist(raw_points[0], raw_points[-1]) <= 0.6
+        ):
+            # Some PDF exporters emit a filled+stroked polygon without a close
+            # operator even though it returns to its first vertex.
+            geometrically_closed = True
+        if not geometrically_closed:
+            continue
+        pts = _remove_collinear(raw_points, closed=True, angle_tol=0.08)
         if len(pts) != 3:
             continue
         area = abs(_cross(_sub(pts[1], pts[0]), _sub(pts[2], pts[0]))) / 2.0
@@ -836,16 +848,46 @@ def _triangle_candidates(active, excluded):
             continue
         key = tuple(sorted((round(p[0], 1), round(p[1], 1)) for p in pts))
         if key in seen:
+            # Overlapping duplicate redraws belong to the same candidate;
+            # otherwise they look like extra terminal contacts to the shape
+            # analyser.
+            seen[key]["strokes"].add(sid)
             continue
-        seen.add(key)
-        candidates.append(
-            {
-                "vertices": pts,
-                "strokes": {sid},
-                "bbox": stroke["bbox"],
-                "source": "closed",
-            }
-        )
+        candidate = {
+            "vertices": pts,
+            "strokes": {sid},
+            "bbox": stroke["bbox"],
+            "source": "closed",
+        }
+        seen[key] = candidate
+        candidates.append(candidate)
+    # Filled-only triangles (no stroked outline) are common in exported
+    # schematics for diodes, ground and op-amp bodies.
+    for fill in fills:
+        sid = fill.get("id")
+        if sid in excluded or fill.get("stroked"):
+            continue
+        pts = [tuple(point) for point in fill.get("points", ())]
+        if len(pts) < 3:
+            continue
+        pts = _remove_collinear(pts, closed=True, angle_tol=0.08)
+        if len(pts) != 3:
+            continue
+        area = abs(_cross(_sub(pts[1], pts[0]), _sub(pts[2], pts[0]))) / 2.0
+        if area < 1.5:
+            continue
+        key = tuple(sorted((round(p[0], 1), round(p[1], 1)) for p in pts))
+        if key in seen:
+            seen[key]["strokes"].add(sid)
+            continue
+        candidate = {
+            "vertices": pts,
+            "strokes": {sid},
+            "bbox": fill["bbox"],
+            "source": "filled",
+        }
+        seen[key] = candidate
+        candidates.append(candidate)
     for cycle in _line_segment_cycles(active, excluded, 3):
         corners = _remove_collinear(cycle["corners"], closed=True, angle_tol=0.08)
         if len(corners) != 3:
@@ -855,21 +897,21 @@ def _triangle_candidates(active, excluded):
             continue
         key = tuple(sorted((round(p[0], 1), round(p[1], 1)) for p in corners))
         if key in seen:
+            seen[key]["strokes"].update(cycle["strokes"])
             continue
-        seen.add(key)
         boxes = [
             stroke["bbox"]
             for stroke in active
             if stroke["id"] in cycle["strokes"]
         ]
-        candidates.append(
-            {
-                "vertices": corners,
-                "strokes": set(cycle["strokes"]),
-                "bbox": _bbox_union(boxes),
-                "source": "split",
-            }
-        )
+        candidate = {
+            "vertices": corners,
+            "strokes": set(cycle["strokes"]),
+            "bbox": _bbox_union(boxes),
+            "source": "split",
+        }
+        seen[key] = candidate
+        candidates.append(candidate)
     return candidates
 
 
@@ -978,7 +1020,11 @@ def _triangle_analysis(active, candidate, option, blocked_ids):
 
     merged_bars = _merge_intervals(bar_intervals, gap=max(0.9, 0.055 * base_len))
     best_bar = None
-    for lo, hi, sids, span in merged_bars:
+    for lo, hi, sids, merged_len in merged_bars:
+        # Overlapping duplicate strokes are common in exported figures (and
+        # split bar pieces may sum longer than the span); measure the actual
+        # bar extent so duplicate redraws do not inflate it out of range.
+        span = hi - lo
         center = (lo + hi) / 2.0
         if not (0.55 * base_len <= span <= 1.8 * base_len):
             continue
@@ -1360,12 +1406,23 @@ def find_grounds(active, fills):
 
     # Open triangle ground: one stem at the base midpoint, a free apex and no
     # cathode bar / input attachments belonging to a diode or op-amp.
-    for candidate in _triangle_candidates(active, used_ids):
+    for candidate in _triangle_candidates(active, used_ids, fills):
         if candidate["strokes"] & used_ids:
+            continue
+        cbox = candidate.get("bbox")
+        if not cbox or max(cbox[2] - cbox[0], cbox[3] - cbox[1]) < 8.0:
+            # Tiny filled arrowheads and glyph triangles are not ground symbols.
             continue
         blocked = used_ids | candidate["strokes"]
         accepted = False
         for option in _triangle_options(candidate["vertices"]):
+            # Narrow filled arrowheads (e.g. probe pointers) are not ground
+            # triangles; stroked ground triangles can be flatter but still
+            # retain a reasonable base-to-height proportion.
+            ratio = option["height"] / max(option["base_len"], 1e-9)
+            min_ratio = 0.55 if candidate.get("source") == "filled" else 0.25
+            if not min_ratio <= ratio <= 2.2:
+                continue
             analysis = _triangle_analysis(active, candidate, option, blocked)
             if not analysis["looks_ground"]:
                 continue
@@ -1400,11 +1457,248 @@ def find_grounds(active, fills):
 # Diodes
 
 
+# ---------------------------------------------------------------------------
+# Inductors
+
+
+def _arc_profile(points, tol):
+    """Return baseline endpoints, peak count and peak side for a curved arc."""
+    if len(points) < 3:
+        return None
+    a, b = points[0], points[-1]
+    chord = _sub(b, a)
+    length = _length(chord)
+    if length < 3.0:
+        return None
+    u = _unit(chord)
+    n = (-u[1], u[0])
+    ts = [_dot(_sub(point, a), u) for point in points]
+    ds = [_dot(_sub(point, a), n) for point in points]
+    if min(ts) < -0.35 * length or max(ts) > 1.35 * length:
+        return None
+    max_abs = max(abs(value) for value in ds)
+    if max_abs < 1.2 or max_abs > 2.4 * length:
+        return None
+    if min(ds) < -tol and max(ds) > tol:
+        # Inflected or S-shaped stroke is not a one-sided coil hump.
+        return None
+    sign = 1 if sum(ds) >= 0 else -1
+    signed = [value * sign for value in ds]
+    threshold = 0.45 * max_abs
+    bumps = 0
+    inside = False
+    for value in signed:
+        if value >= threshold and not inside:
+            bumps += 1
+            inside = True
+        elif value < threshold * 0.65:
+            inside = False
+    peak_index = max(range(len(points)), key=lambda index: abs(ds[index]))
+    return {
+        "a": a,
+        "b": b,
+        "length": length,
+        "peak": points[peak_index],
+        "bumps": bumps,
+        "max_height": max_abs,
+        "direction": u,
+        "side": sign,
+    }
+
+
+def find_inductors(active, used):
+    """Recognise coil inductors drawn as 3-6 consecutive curved humps."""
+    inductors = []
+    used_ids = set()
+    arcs = []
+    direct = []
+    for stroke in active:
+        if stroke["id"] in used or stroke["id"] in used_ids:
+            continue
+        if not stroke.get("curved") or stroke.get("closed"):
+            continue
+        points = [tuple(point) for point in stroke["points"]]
+        if not 4 <= len(points) <= 90:
+            continue
+        profile = _arc_profile(
+            points, tol=max(0.35, 0.04 * _dist(points[0], points[-1]))
+        )
+        if profile is None:
+            continue
+        # Multi-bump continuous path (a single curved polyline for the coil).
+        if profile["bumps"] >= 3:
+            length = profile["length"]
+            if 6.0 <= length <= 140.0:
+                direct.append((stroke, profile, points))
+        elif profile["bumps"] == 1:
+            # A single arch is a coil candidate only when it is chained with
+            # neighbours.  Skip near-circles that are flattened source curves.
+            if 4.0 <= profile["length"] <= 36.0:
+                profile["stroke"] = stroke
+                profile["points"] = points
+                arcs.append(profile)
+
+    for stroke, profile, points in direct:
+        pins = [profile["a"], profile["b"]]
+        inductors.append(
+            {
+                "kind": "L",
+                "pins": [
+                    {"name": "a", "point": pins[0]},
+                    {"name": "b", "point": pins[1]},
+                ],
+                "bbox": stroke["bbox"],
+                "orientation": math.degrees(
+                    math.atan2(
+                        pins[1][1] - pins[0][1],
+                        pins[1][0] - pins[0][0],
+                    )
+                ),
+                "strokes": [stroke["id"]],
+                "subtype": "coil",
+                "confidence": 0.86,
+                "evidence": [
+                    {"kind": "inductor-coil", "bumps": profile["bumps"]}
+                ],
+            }
+        )
+        used_ids.add(stroke["id"])
+
+    # Chain separate single-hump strokes into a 3-6 arc coil.  The seed arc can
+    # be any stroke in the drawn order, so extend at both ends of the chain.
+    remaining = [arc for arc in arcs if arc["stroke"]["id"] not in used_ids]
+    while remaining:
+        seed = remaining.pop(0)
+        chain = [seed]
+        chain_start = seed["a"]
+        chain_end = seed["b"]
+        chain_dir = _unit(_sub(chain_end, chain_start))
+        chain_side = seed["side"]
+        reference_len = seed["length"]
+        while len(chain) < 6:
+            best = None
+            for index, arc in enumerate(remaining):
+                tol = max(1.8, 0.28 * min(reference_len, arc["length"]))
+                if not 0.55 <= arc["length"] / max(reference_len, 0.1) <= 1.8:
+                    continue
+                # Append at the end of the growing chain.
+                for first, second in (
+                    (arc["a"], arc["b"]),
+                    (arc["b"], arc["a"]),
+                ):
+                    touch = _dist(chain_end, first)
+                    if touch > tol:
+                        continue
+                    direction = _unit(_sub(second, chain_end))
+                    if _dot(direction, chain_dir) < 0.65:
+                        continue
+                    side = (
+                        1
+                        if _cross(chain_dir, _sub(arc["peak"], chain_end)) >= 0
+                        else -1
+                    )
+                    if side != chain_side:
+                        continue
+                    new_delta = abs(
+                        _cross(chain_dir, _sub(second, chain_start))
+                    )
+                    if new_delta > max(
+                        2.2, 0.12 * reference_len * (len(chain) + 1)
+                    ):
+                        continue
+                    score = touch + abs(arc["length"] - reference_len) * 0.25
+                    if best is None or score < best[0]:
+                        best = (score, index, arc, second, "append")
+                # Prepend at the start of the growing chain.
+                for first, second in (
+                    (arc["a"], arc["b"]),
+                    (arc["b"], arc["a"]),
+                ):
+                    touch = _dist(chain_start, first)
+                    if touch > tol:
+                        continue
+                    direction = _unit(_sub(second, chain_start))
+                    if _dot(direction, _mul(chain_dir, -1)) < 0.65:
+                        continue
+                    side = (
+                        1
+                        if _cross(
+                            chain_dir, _sub(arc["peak"], chain_start)
+                        )
+                        >= 0
+                        else -1
+                    )
+                    if side != chain_side:
+                        continue
+                    new_delta = abs(
+                        _cross(chain_dir, _sub(second, chain_start))
+                    )
+                    if new_delta > max(
+                        2.2, 0.12 * reference_len * (len(chain) + 1)
+                    ):
+                        continue
+                    score = touch + abs(arc["length"] - reference_len) * 0.25
+                    if best is None or score < best[0]:
+                        best = (score, index, arc, second, "prepend")
+            if best is None:
+                break
+            _, index, arc, second, mode = best
+            remaining.pop(index)
+            if mode == "append":
+                chain.append(arc)
+                chain_end = second
+            else:
+                chain.insert(0, arc)
+                chain_start = second
+        if len(chain) < 3:
+            continue
+        # Validate a common baseline and one consistent coil side.
+        span = _dist(chain_start, chain_end)
+        if span < 6.0:
+            continue
+        axis = _unit(_sub(chain_end, chain_start))
+        max_drift = max(
+            abs(_cross(axis, _sub(arc["peak"], chain_start)))
+            for arc in chain
+        )
+        heights = [arc["max_height"] for arc in chain]
+        if max_drift > max(2.5, 0.22 * span):
+            continue
+        if max(heights) > 3.0 * max(min(heights), 0.2):
+            continue
+        stroke_ids = sorted(arc["stroke"]["id"] for arc in chain)
+        boxes = [arc["stroke"]["bbox"] for arc in chain]
+        inductors.append(
+            {
+                "kind": "L",
+                "pins": [
+                    {"name": "a", "point": chain_start},
+                    {"name": "b", "point": chain_end},
+                ],
+                "bbox": _bbox_union(boxes),
+                "orientation": math.degrees(
+                    math.atan2(
+                        chain_end[1] - chain_start[1],
+                        chain_end[0] - chain_start[0],
+                    )
+                ),
+                "strokes": stroke_ids,
+                "subtype": "coil",
+                "confidence": 0.84,
+                "evidence": [
+                    {"kind": "inductor-coil", "bumps": len(chain)}
+                ],
+            }
+        )
+        used_ids.update(stroke_ids)
+    return inductors, used_ids
+
+
 def find_diodes(active, fills, used):
     used_ids = set()
     diodes = []
     leftovers = []
-    for candidate in _triangle_candidates(active, used | used_ids):
+    for candidate in _triangle_candidates(active, used | used_ids, fills):
         if candidate["strokes"] & used_ids:
             continue
         accepted = False
