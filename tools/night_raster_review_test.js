@@ -11,8 +11,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
+const net = require('node:net');
+const os = require('node:os');
 
 const ROOT = path.resolve(__dirname, '..');
 const INPUT_DIR = path.join(ROOT, 'tmp', 'input');
@@ -28,6 +30,8 @@ const RASTER_5_PDF = path.join(INPUT_DIR, 'raster-5.pdf');
 
 let passed = 0;
 let failed = 0;
+let integrationSkipped = '';
+const realPreviews = {};
 const failures = [];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -215,7 +219,9 @@ function buildHarness(dir) {
  window.__errors=[];
  window.addEventListener('error',event=>window.__errors.push('error: '+event.message));
  window.addEventListener('unhandledrejection',event=>window.__errors.push('rejection: '+((event.reason&&event.reason.message)||event.reason)));
- window.confirm=()=>true;
+ window.__confirmResult=true;
+ window.__confirmCalls=[];
+ window.confirm=message=>{window.__confirmCalls.push(String(message));return window.__confirmResult;};
 })();
 </script>
 <script>${APP_JS}</script>
@@ -367,17 +373,133 @@ async function launchBrowser(dir, harness) {
   return { send, evaluate, setViewport, screenshot, cleanup };
 }
 
+function findPython() {
+  const candidates = [
+    process.env.SCOPE_PYTHON,
+    path.join(os.homedir(), 'AppData', 'Local', 'ScopeSense', 'venv', 'Scripts', 'python.exe'),
+    path.join(ROOT, '.venv', 'Scripts', 'python.exe'),
+    path.join(ROOT, '.venv', 'bin', 'python'),
+    'python',
+    'python3',
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (candidate === 'python' || candidate === 'python3' || fs.existsSync(candidate)) return candidate;
+  }
+  return '';
+}
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+async function integrationTest() {
+  if (process.env.NIGHT_RASTER_SKIP_INTEGRATION) { integrationSkipped = 'disabled by env'; return; }
+  const python = findPython();
+  if (!python) { integrationSkipped = 'Python environment not found'; return; }
+  const dir = path.join(ROOT, 'tmp', 'night-raster-integration-' + process.pid);
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+  fs.mkdirSync(dir, { recursive: true });
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  env.SCOPE_HOME = dir;
+  env.DJANGO_SECRET_KEY = 'phase2-isolated-integration-secret';
+  env.PYTHONUTF8 = '1';
+  env.DJANGO_SUPERUSER_USERNAME = 'instructor';
+  env.DJANGO_SUPERUSER_PASSWORD = 'Scope471!';
+  env.DJANGO_SUPERUSER_EMAIL = 'instructor@example.local';
+  const migrate = spawnSync(python, ['manage.py', 'migrate', '--noinput'], { cwd: ROOT, env, encoding: 'utf8', timeout: 60000 });
+  if (migrate.status !== 0) throw new Error('isolated migrate failed: ' + (migrate.stderr || migrate.stdout || '').slice(0, 400));
+  const user = spawnSync(python, ['manage.py', 'createsuperuser', '--noinput'], { cwd: ROOT, env, encoding: 'utf8', timeout: 30000 });
+  if (user.status !== 0) throw new Error('isolated user creation failed: ' + (user.stderr || user.stdout || '').slice(0, 400));
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const server = spawn(python, ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
+    cwd: ROOT, env, stdio: 'ignore', windowsHide: true,
+  });
+  let serverDone = false;
+  const stopServer = async () => {
+    if (serverDone) return;
+    serverDone = true;
+    try { server.kill(); } catch (_) {}
+    await new Promise(resolve => {
+      if (server.exitCode != null) return resolve();
+      const timer = setTimeout(() => { try { server.kill('SIGKILL'); } catch (_) {} resolve(); }, 1500);
+      server.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+    await sleep(250);
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }); } catch (_) {}
+  };
+  try {
+    let ready = false;
+    for (let i = 0; i < 80 && !ready; i++) {
+      try {
+        const res = await fetch(base + '/');
+        if (res.status === 200) ready = true;
+      } catch (_) {}
+      if (!ready) await sleep(200);
+    }
+    if (!ready) throw new Error('isolated localhost server did not become ready on 127.0.0.1:' + port);
+    const loginRes = await fetch(base + '/api/login/', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'instructor', password: 'Scope471!' }),
+    });
+    assert.equal(loginRes.status, 200, 'isolated staff login failed');
+    const login = await loginRes.json();
+    assert.equal(login.staff, true);
+    const auth = { Authorization: 'Bearer ' + login.token };
+    for (const [number, pdfPath] of [[3, RASTER_3_PDF], [5, RASTER_5_PDF]]) {
+      const form = new FormData();
+      form.append('file', new Blob([fs.readFileSync(pdfPath)], { type: 'application/pdf' }), path.basename(pdfPath));
+      form.append('page', '1');
+      const res = await fetch(base + '/api/studio/preview/', { method: 'POST', headers: auth, body: form });
+      assert.equal(res.status, 200, `real studio/preview failed for raster-${number}.pdf`);
+      const data = await res.json();
+      assert.equal(typeof data.preview, 'string');
+      assert.ok(data.preview.length > 2000, 'preview PNG should be a real rendered page');
+      realPreviews[number] = data.preview;
+    }
+    const resolveRes = await fetch(base + '/api/studio/resolve/', {
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        input: {
+          title: 'Phase 2 integration draft', figure: 'compact', page: 1,
+          netlist: 'V1 in 0 5\nR1 in out 1k\nR2 out 0 2k',
+          config: { source: 'V1', output: 'out', frequency: 1000, amplitude: 1, waveform: 'sine' },
+          readings: [], questions: [], uncertainties: [],
+        },
+        values: {}, recheck: true,
+      }),
+    });
+    assert.equal(resolveRes.status, 200, 'real studio/resolve failed');
+    const resolved = await resolveRes.json();
+    assert.equal(resolved.ok, true);
+    assert.ok(resolved.simulation && Number.isFinite(Number(resolved.simulation.vpp)));
+    assert.equal(resolveRes.status, 200);
+    console.log(`   real preview PNGs: raster-3 ${realPreviews[3].length} b64 chars, raster-5 ${realPreviews[5].length} b64 chars; resolve Vpp ${resolved.simulation.vpp}`);
+  } finally {
+    await stopServer();
+  }
+}
+
 function browserTests(browser) {
   const ev = expression => browser.evaluate(expression);
   const render = (payload, options = {}) => ev(`window.__renderRaster(${JSON.stringify(payload)},${JSON.stringify(options)})`);
   const queue = items => ev(`window.__queue(${JSON.stringify(items)})`);
+  const deferred = flag => ev(`window.__setDeferred(${!!flag})`);
   const calls = () => ev('window.__apiCalls');
   const errors = () => ev('window.__errors');
   const text = selector => ev(`document.querySelector(${JSON.stringify(selector)})?.textContent||''`);
   const reset = async width => {
     await browser.setViewport(width || 1365, 900);
-    await ev('window.__closeDialogs(); if(typeof timer!=="undefined")clearTimeout(timer); document.getElementById("toast").textContent=""; document.getElementById("busy").hidden=true; true');
+    await ev('window.__closeDialogs(); if(typeof timer!=="undefined")clearTimeout(timer); document.getElementById("toast").textContent=""; document.getElementById("busy").hidden=true; window.__confirmResult=true; window.__confirmCalls=[]; true');
   };
+  const setField = async (selector, value) => ev(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el)throw Error('missing field '+${JSON.stringify(selector)});el.value=${JSON.stringify(value)};el.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+  const stateText = selector => text(selector);
   const alignmentAt = selectorBox => ev(`(()=>{
     const page=[612,792];
     const img=document.querySelector('[data-raster-image]');
@@ -529,7 +651,7 @@ function browserTests(browser) {
     });
 
     await test('raster browser: overlay stays aligned at 390/768/1365/1920 px, zoom, pan, resize and fullscreen', async () => {
-      const pagePreview = await ev('window.__dummyPng');
+      const pagePreview = realPreviews[3] || await ev('window.__dummyPng');
       await reset();
       const payload = samplePayloadFrom(RASTER_3);
       await render(payload, { pagePreviews: { 1: pagePreview } });
@@ -540,11 +662,24 @@ function browserTests(browser) {
         const diff = await alignmentAt(box);
         assert.ok(diff.imgW > 100, `image should be laid out at ${width}px`);
         assert.ok(Math.max(diff.dl, diff.dt, diff.dw, diff.dh) <= 1.2, `overlay misaligned at ${width}px: ${JSON.stringify(diff)}`);
+        const centered = await ev(`(()=>{
+          const vp=document.querySelector('[data-raster-viewport]').getBoundingClientRect();
+          const img=document.querySelector('[data-raster-image]').getBoundingClientRect();
+          const fig=RASTER_FIGURE_CENTER;
+          const cx=img.left+fig[0]/612*img.width;
+          const cy=img.top+fig[1]/792*img.height;
+          return {dx:Math.abs(cx-(vp.left+vp.width/2)),dy:Math.abs(cy-(vp.top+vp.height/2))};
+        })()`.replace('RASTER_FIGURE_CENTER', '[306, 262.13]'));
+        assert.ok(centered.dx <= 3 && centered.dy <= 3, `figure center shifted after resize at ${width}px: ${JSON.stringify(centered)}`);
         const layout = await ev(`(()=>{const overflow=document.documentElement.scrollWidth-window.innerWidth;const card=document.querySelector('.raster-review').getBoundingClientRect();const side=document.querySelector('.raster-side').getBoundingClientRect();return {overflow,cardLeft:card.left,cardRight:card.right,sideLeft:side.left,sideRight:side.right,innerWidth:window.innerWidth}})()`);
         assert.ok(layout.overflow <= 1, `horizontal overflow at ${width}px: ${layout.overflow}`);
         assert.ok(layout.cardLeft >= -1 && layout.cardRight <= width + 1, `card out of bounds at ${width}px`);
         assert.ok(layout.sideLeft >= -1 && layout.sideRight <= width + 1, `side panel out of bounds at ${width}px`);
         await browser.screenshot(`raster-3-${width}.png`);
+        await ev(`document.querySelector('.raster-viewport').scrollIntoView({block:'center'}); true`);
+        await sleep(80);
+        await browser.screenshot(`raster-3-overlay-${width}.png`);
+        await ev('window.scrollTo(0,0); true');
       }
       // Zoom + pan keep the overlay locked to the transformed image.
       await browser.setViewport(1365, 900);
@@ -603,6 +738,212 @@ function browserTests(browser) {
       assert.deepEqual(await errors(), []);
     });
 
+    await test('raster browser: real raster-5 figure renders, selects ground uncertainty and stays aligned', async () => {
+      await reset();
+      await render(samplePayloadFrom(RASTER_5), { pagePreviews: { 1: realPreviews[5] || await ev('window.__dummyPng') } });
+      assert.equal(await ev('document.querySelectorAll(".raster-review [data-symbol-index]").length'), 9);
+      assert.equal(await ev('document.querySelectorAll(".raster-review [data-wire-index]").length'), 126);
+      assert.equal(await ev('document.querySelectorAll(".raster-review [data-junction-index]").length'), 13);
+      assert.equal(await ev('document.querySelectorAll(".raster-review .raster-uncertain-flag").length'), 9);
+      assert.equal(await ev('document.querySelectorAll(".raster-review .raster-extra-contact").length'), 1);
+      assert.equal(await ev('document.querySelectorAll(".raster-review .raster-issue-btn,.raster-review .raster-issue-row").length'), 21);
+      const box = RASTER_5.incomplete_figures[0].symbols[0].page_bbox;
+      const diff = await alignmentAt(box);
+      assert.ok(Math.max(diff.dl, diff.dt, diff.dw, diff.dh) <= 1.2, `raster-5 overlay misaligned: ${JSON.stringify(diff)}`);
+      await ev(`(()=>{const buttons=[...document.querySelectorAll('[data-raster-issue]')];const ground=buttons.find(b=>b.textContent.includes('Ground contact')&&b.textContent.includes('G1'));if(!ground)throw Error('ground issue missing');ground.click();return true})()`);
+      assert.match(await text('[data-raster-details]'), /G1/);
+      assert.match(await text('[data-raster-details]'), /Ground symbol only/);
+      assert.equal(await ev('document.querySelector("[data-raster-component-select]").value'), '6');
+      await browser.screenshot('raster-5-1365.png');
+      await ev(`document.querySelector('.raster-viewport').scrollIntoView({block:'center'}); true`);
+      await sleep(80);
+      await browser.screenshot('raster-5-overlay-1365.png');
+      await browser.setViewport(390, 900);
+      await sleep(150);
+      const diffNarrow = await alignmentAt(box);
+      assert.ok(Math.max(diffNarrow.dl, diffNarrow.dt, diffNarrow.dw, diffNarrow.dh) <= 1.2, `raster-5 mobile overlay misaligned: ${JSON.stringify(diffNarrow)}`);
+      await browser.screenshot('raster-5-390.png');
+      await ev(`document.querySelector('.raster-viewport').scrollIntoView({block:'center'}); true`);
+      await sleep(80);
+      await browser.screenshot('raster-5-overlay-390.png');
+      for (const width of [768, 1920]) {
+        await browser.setViewport(width, 900);
+        await sleep(150);
+        const d = await alignmentAt(box);
+        assert.ok(Math.max(d.dl, d.dt, d.dw, d.dh) <= 1.2, `raster-5 overlay misaligned at ${width}px: ${JSON.stringify(d)}`);
+        const overflow = await ev('document.documentElement.scrollWidth - window.innerWidth');
+        assert.ok(overflow <= 1, `raster-5 horizontal overflow at ${width}px: ${overflow}`);
+        await ev(`document.querySelector('.raster-viewport').scrollIntoView({block:'center'}); true`);
+        await sleep(80);
+        await browser.screenshot(`raster-5-overlay-${width}.png`);
+      }
+      assert.deepEqual(await errors(), []);
+    });
+
+    await test('raster browser: manual type, value and pin edits support undo, redo, reset and focused Enter commit', async () => {
+      await reset();
+      await render(samplePayloadFrom(RASTER_3), { pagePreviews: { 1: realPreviews[3] || await ev('window.__dummyPng') } });
+      // Select R1 and correct its type; ID prefix updates automatically.
+      await ev(`document.querySelector('[data-symbol-index="0"]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+      assert.equal(await ev('document.querySelector("[data-raster-edit-field=kind]").value'), 'R');
+      assert.equal(await ev('document.querySelector("[data-raster-editor] input[readonly]").value'), 'R1');
+      await setField('[data-raster-edit-field="kind"]', 'C');
+      assert.equal(await ev('document.querySelector("[data-raster-editor] input[readonly]").value'), 'C1');
+      assert.equal(await ev('document.querySelectorAll("[data-raster-edit-field=pin]").length'), 2);
+      assert.equal(await ev('document.querySelector(\'[data-raster-edit-field="pin"][data-raster-pin-index="0"]\').value'), 'n0');
+      assert.equal(await ev('document.querySelector(\'[data-raster-edit-field="pin"][data-raster-pin-index="1"]\').value'), '');
+      assert.match(await text('[data-label-symbol="0"]'), /^C1$/);
+      assert.match(await text('[data-raster-component-select] option'), /C1 · Capacitor · 0\.89/);
+      assert.match(await text('[data-raster-details]'), /Detected class\s*resistor/);
+      assert.equal(await text('[data-raster-dirty-badge]'), 'Unsaved local draft');
+      assert.equal(await ev('RasterReview.hasUnsavedRasterDrafts()'), true);
+      assert.equal(await ev('document.querySelector("[data-raster-undo]").disabled'), false);
+      // Undo and redo restore the previous component kind/ID and pins.
+      await ev(`document.querySelector('[data-raster-undo]').click()`);
+      assert.equal(await ev('document.querySelector("[data-raster-editor] input[readonly]").value'), 'R1');
+      assert.equal(await ev('document.querySelector("[data-raster-edit-field=pin]").getAttribute("aria-label")'), 'Terminal A net for R1');
+      assert.equal(await text('[data-raster-dirty-badge]'), 'No local edits');
+      assert.equal(await ev('document.querySelector("[data-raster-redo]").disabled'), false);
+      await ev(`document.querySelector('[data-raster-redo]').click()`);
+      assert.equal(await ev('document.querySelector("[data-raster-editor] input[readonly]").value'), 'C1');
+      // Reset is confirmed; cancel keeps edits, confirm restores the detected draft.
+      await ev(`window.__confirmResult=false; document.querySelector('[data-raster-reset]').click()`);
+      assert.equal(await ev('document.querySelector("[data-raster-editor] input[readonly]").value'), 'C1');
+      assert.equal((await ev('window.__confirmCalls')).length, 1);
+      await ev(`window.__confirmResult=true; document.querySelector('[data-raster-reset]').click()`);
+      assert.equal(await ev('document.querySelector("[data-raster-editor] input[readonly]").value'), 'R1');
+      assert.equal(await ev('RasterReview.hasUnsavedRasterDrafts()'), false);
+      assert.equal(await ev('document.querySelector("[data-raster-undo]").disabled'), true);
+      assert.equal(await ev('document.querySelector("[data-raster-redo]").disabled'), true);
+      // Value edit with Enter stays focused after the local draft rerender.
+      await setField('[data-raster-component-select]', '1');
+      await ev(`(()=>{const input=document.querySelector('[data-raster-edit-field="value"]');input.focus();input.value='4.7k';input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));return true})()`);
+      assert.equal(await ev('document.activeElement && document.activeElement.getAttribute("data-raster-edit-field")'), 'value');
+      assert.equal(await ev('document.activeElement.value'), '4.7k');
+      // Pin names validate visibly; changing type again creates a unique C id when needed.
+      await setField('[data-raster-component-select]', '3');
+      assert.equal(await ev('document.querySelectorAll("[data-raster-edit-field=pin]").length'), 2);
+      await setField('[data-raster-edit-field="value"]', 'DGEN');
+      await setField('[data-raster-edit-field="pin"][data-raster-pin-index="0"]', 'bad net');
+      assert.equal(await ev('document.querySelector("[data-raster-edit-field=pin]").getAttribute("aria-invalid")'), 'true');
+      assert.match(await text('.raster-edit-invalid'), /letters, digits or underscores/);
+      await setField('[data-raster-edit-field="pin"][data-raster-pin-index="0"]', '0');
+      await setField('[data-raster-edit-field="pin"][data-raster-pin-index="1"]', 'out');
+      assert.equal(await ev('document.querySelector(".raster-edit-pin input[aria-invalid=true]")'), null);
+      // Unsaved warning fires on beforeunload and on leaving the review.
+      const unloadPrevented = await ev(`(()=>{const event=new Event('beforeunload',{cancelable:true});window.dispatchEvent(event);return event.defaultPrevented})()`);
+      assert.equal(unloadPrevented, true);
+      const confirmCountBefore = (await ev('window.__confirmCalls')).length;
+      await ev(`window.__confirmResult=false; document.querySelector("main > button.text").click()`);
+      const confirmCalls = await ev('window.__confirmCalls');
+      assert.equal(confirmCalls.length, confirmCountBefore + 1);
+      assert.match(confirmCalls[confirmCalls.length - 1], /unsaved local raster draft/i);
+      assert.equal(await ev('typeof imported !== "undefined" && imported !== null'), true);
+      await browser.screenshot('raster-3-editor-1365.png');
+      await browser.setViewport(390, 900);
+      await sleep(150);
+      await ev(`document.querySelector('.raster-inspect-panel').scrollIntoView({block:'start'}); true`);
+      await sleep(80);
+      await browser.screenshot('raster-3-editor-390.png');
+      await browser.setViewport(1365, 900);
+      await sleep(120);
+      assert.deepEqual(await errors(), []);
+    });
+
+    await test('raster browser: corrected draft uses real resolve API honestly with retry, cancel and stale guard', async () => {
+      await reset();
+      const crop = clone(RASTER_3.incomplete_figures[0].crop);
+      const source = clone(RASTER_3.incomplete_figures[0].graph.source);
+      const bboxV = [215, 690, 245, 730], bboxR = [285, 690, 315, 730];
+      const compact = {
+        page: 1, figure: 'Compact figure', title: 'Compact raster review', status: 'incomplete',
+        staff_only: true, review_only: true, auto_grade: false, draft_emitted: false,
+        reason: 'Detected contacts need manual verification.',
+        warnings: [], graph_issues: [],
+        crop,
+        symbols: [
+          { id: 'V1', class: 'voltage_source', box: [0.1, 0.1, 0.2, 0.2], score: 0.91, page_bbox: bboxV },
+          { id: 'R1', class: 'resistor', box: [0.5, 0.1, 0.6, 0.2], score: 0.87, page_bbox: bboxR },
+        ],
+        wiring: { segments: [], junctions: [], contacts: [], warnings: [] },
+        graph: {
+          schema: 'scopesense.circuit_graph/1', page: 1, source,
+          figure: { id: 'page-1-raster-1', bbox: crop.bbox_points },
+          components: [
+            { id: 'V1', kind: 'V', type: 'voltage_source', value: '?', bbox: bboxV, pins: [], confidence: 0.91, evidence: [], partial_contacts: true, orientation_uncertain: true },
+            { id: 'R1', kind: 'R', type: 'resistor', value: '?', bbox: bboxR, pins: [], confidence: 0.87, evidence: [], partial_contacts: true, orientation_uncertain: true },
+          ],
+          wires: [], junctions: [], labels: [], ports: [], nets: [], unknowns: [], warnings: [], graph_issues: [],
+        },
+      };
+      const payload = samplePayloadFrom(RASTER_3, { figures: [compact], name: 'compact.pdf' });
+      await render(payload, { pagePreviews: { 1: await ev('window.__dummyPng') } });
+      assert.equal(await ev('document.querySelectorAll(".raster-review [data-symbol-index]").length'), 2);
+      // Complete the two components through the editor fields.
+      await setField('[data-raster-component-select]', '0');
+      await setField('[data-raster-edit-field="value"]', '5');
+      await setField('[data-raster-edit-field="pin"][data-raster-pin-index="0"]', 'in');
+      await setField('[data-raster-edit-field="pin"][data-raster-pin-index="1"]', '0');
+      await setField('[data-raster-component-select]', '1');
+      await setField('[data-raster-edit-field="value"]', '1k');
+      await setField('[data-raster-edit-field="pin"][data-raster-pin-index="0"]', 'in');
+      await setField('[data-raster-edit-field="pin"][data-raster-pin-index="1"]', 'out');
+      assert.equal(await ev('document.querySelector("[data-raster-check-field=source]").value'), 'V1');
+      await setField('[data-raster-check-field="output"]', 'out');
+      await queue([{ response: { ok: true, check: false, missing: [], warnings: ['Wiring note from backend'], simulation: { dc: 2.5, vpp: 1.25, gain: 6.02, phase: 180 } } }]);
+      await ev(`document.querySelector('[data-raster-check]').click()`);
+      await sleep(50);
+      const checkCalls = (await calls()).filter(call => call.route === 'studio/resolve');
+      assert.equal(checkCalls.length, 1);
+      assert.equal(checkCalls[0].body.recheck, true);
+      assert.equal(checkCalls[0].body.input.netlist, 'V1 in 0 5\nR1 in out 1k');
+      assert.deepEqual(checkCalls[0].body.input.config, { source: 'V1', output: 'out', frequency: '1000', amplitude: '1', waveform: 'sine' });
+      const resultText = await text('[data-raster-check-result]');
+      assert.match(resultText, /Local draft check: simulated by ngspice/);
+      assert.match(resultText, /Draft only — not saved or approved/);
+      assert.match(resultText, /auto-grading remains unavailable/);
+      assert.match(resultText, /simulation does not verify the wiring/);
+      assert.match(resultText, /Wiring note from backend/);
+      assert.match(resultText, /2\.5/);
+      assert.equal(await ev('document.querySelectorAll(".raster-check-ok").length'), 1);
+      assert.equal((await calls()).some(call => call.route === 'studio/save' || call.route === 'assignments/create'), false);
+      // Draft change invalidates the previous result instead of leaving stale success on screen.
+      await setField('[data-raster-edit-field="value"]', '2k');
+      assert.match(await text('[data-raster-check-result]'), /Draft changed since the last local check/);
+      assert.equal(await ev('document.querySelectorAll(".raster-check-ok").length'), 0);
+      // Cancel a deferred check and ignore its late response.
+      await deferred(true);
+      await ev(`document.querySelector('[data-raster-check]').click()`);
+      await sleep(30);
+      assert.match(await text('[data-raster-check-result]'), /Checking the local draft/);
+      assert.equal(await ev('document.querySelectorAll("[data-raster-check-result] [data-raster-check-cancel]").length'), 1);
+      await ev(`document.querySelector('[data-raster-check-cancel]').click()`);
+      assert.match(await text('[data-raster-check-result]'), /Local check cancelled/);
+      await ev(`window.__resolveDeferred(0,{ok:true,simulation:{dc:9,vpp:9,gain:9,phase:9},warnings:[]}); true`);
+      await sleep(50);
+      assert.match(await text('[data-raster-check-result]'), /Local check cancelled/);
+      assert.equal(await ev('document.querySelectorAll(".raster-check-ok").length'), 0);
+      await deferred(false);
+      // Backend error exposes Retry without losing draft edits.
+      await queue([{ error: 'Backend rejected <b>rows</b>' }]);
+      await ev(`document.querySelector('[data-raster-check]').click()`);
+      await sleep(40);
+      const errorText = await text('[data-raster-check-result]');
+      assert.match(errorText, /Local draft check failed/);
+      assert.match(errorText, /Backend rejected <b>rows<\/b>/);
+      assert.equal(await ev('document.querySelector("[data-raster-check-result]").innerHTML.includes("<b>rows</b>")'), false);
+      assert.equal(await ev('document.querySelector("[data-raster-edit-field=value]").value'), '2k');
+      // Missing/negative backend result is shown honestly without a simulation success state.
+      await queue([{ response: { ok: false, missing: ['R1'], warnings: ['Value missing'] } }]);
+      await ev(`document.querySelector('[data-raster-check-result] [data-raster-check]').click()`);
+      await sleep(40);
+      const missingText = await text('[data-raster-check-result]');
+      assert.match(missingText, /Backend still needs values/);
+      assert.match(missingText, /Not simulated/);
+      assert.equal(await ev('document.querySelectorAll(".raster-check-ok").length'), 0);
+      assert.deepEqual(await errors(), []);
+    });
+
     await test('raster browser: invalid local draft check stays honest and does not call backend', async () => {
       await reset();
       await render(samplePayloadFrom(RASTER_3));
@@ -621,6 +962,10 @@ function browserTests(browser) {
 
 async function main() {
   await unitTests();
+  await test('integration: isolated SQLite + localhost server serves real PDF previews and resolve endpoint', async () => {
+    await integrationTest();
+  });
+  if (integrationSkipped) console.log(`SKIP integration - ${integrationSkipped}`);
   const browser = findBrowser();
   if (!browser || typeof WebSocket !== 'function' || typeof fetch !== 'function') {
     console.log('SKIP browser checks - no local Chrome/Edge or Node WebSocket/fetch');
@@ -649,7 +994,7 @@ main().catch(error => {
   failures.push({ name: 'runner', error });
   console.error(error);
 }).finally(() => {
-  console.log(`\n${passed} passed, ${failed} failed`);
+  console.log(`\n${passed} passed, ${failed} failed${integrationSkipped ? `, integration skipped: ${integrationSkipped}` : ''}`);
   if (failed) {
     for (const failure of failures) console.error(`- ${failure.name}`);
     process.exitCode = 1;

@@ -546,6 +546,7 @@
         viewMode: 'overlay',
         layers: { components: true, wires: true, junctions: true, pins: true, labels: true, flags: true },
         zoom: 1, tx: 0, ty: 0, base: { w: 0, h: 0 }, layoutPending: false, viewInitialized: false,
+        autoFit: model.figureBox ? 'figure' : 'page',
         fullscreen: false,
         preview: { status: 'idle', message: '', token: 0, src: '' },
         check: { status: 'idle', message: '', token: 0, result: null, errors: [], title: '' },
@@ -576,7 +577,7 @@
       root.classList.toggle('is-dirty', state.dirty);
       const badge = root.querySelector('[data-raster-dirty-badge]');
       if (badge) {
-        badge.textContent = state.dirty ? `${state.history.length ? 'Unsaved local draft' : 'Unsaved local draft'}` : 'No local edits';
+        badge.textContent = state.dirty ? 'Unsaved local draft' : 'No local edits';
         badge.className = 'raster-badge' + (state.dirty ? ' is-dirty' : '');
       }
     }
@@ -721,9 +722,9 @@
             <div class="raster-toolbar-meta"><small>${escR(page.width)} × ${escR(page.height)} pt · PDF coordinates</small></div>
           </div>
           <div class="raster-viewport" data-raster-viewport tabindex="0" role="region" aria-label="Interactive overlay for ${escR(title)}. Use plus and minus to zoom, arrow keys to pan, 0 to fit.">
+            <div class="raster-canvas-fallback" data-raster-fallback>Original page preview will load locally…</div>
             <div class="raster-canvas" data-raster-canvas>
               <img class="raster-page-img" data-raster-image alt="" hidden draggable="false">
-              <div class="raster-canvas-fallback" data-raster-fallback>Original page preview will load locally…</div>
               <svg class="raster-overlay" data-raster-overlay viewBox="0 0 ${escR(page.width)} ${escR(page.height)}" preserveAspectRatio="none" role="group" aria-label="Detected components, wires, junctions and review flags">${overlayContentHtml(state)}</svg>
             </div>
             <div class="raster-tooltip" data-raster-tooltip hidden></div>
@@ -871,8 +872,8 @@
       const clsLabel = draft ? (KIND_INFO[kind]?.label || draft.type || 'Component') : (symbol.isGround ? 'Ground' : classLabelFor(symbol.kind, symbol.detectedClass));
       const scoreText = symbol.score != null ? ` · ${componentScore(symbol)}` : '';
       const textLabel = `${id}`;
-      const labelY = box.y + box.height / 2;
-      labelParts.push(`<text class="raster-symbol-label${selectedSymbol === symbol.index ? ' is-selected' : ''}" data-label-symbol="${symbol.index}" x="${fmtNum(box.x + box.width / 2)}" y="${fmtNum(labelY)}" text-anchor="middle" dominant-baseline="central">${escR(textLabel)}</text>`);
+      const labelY = box.y > 5 ? box.y - 1.8 : box.y + box.height + 4.2;
+      labelParts.push(`<text class="raster-symbol-label${selectedSymbol === symbol.index ? ' is-selected' : ''}" data-label-symbol="${symbol.index}" x="${fmtNum(box.x)}" y="${fmtNum(labelY)}" text-anchor="start">${escR(textLabel)}</text>`);
     }
     for (const graphLabel of state.model.labels) {
       if (!graphLabel.bbox) continue;
@@ -902,13 +903,13 @@
       return `<div class="inline-loading raster-loading"><span class="spinner" aria-hidden="true"></span><span>${escR(preview.message || `Rendering original page ${page ?? ''} locally…`)}</span><button type="button" class="alt small review-cancel" data-raster-preview-cancel>Cancel</button></div>`;
     }
     if (preview.status === 'error') {
-      return `<div class="note warn raster-missing" role="alert"><b>Original page preview failed</b><p>${escR(preview.message || 'Could not render the original page.')}</p><div class="row review-missing-actions">${typeof importSource !== 'undefined' && importSource && page ? '<button type="button" class="alt small" data-raster-preview-retry>Try again</button>' : ''}${page ? `<label class="review-file-label">Choose the same PDF<input class="review-file-input" type="file" accept=".pdf,image/*" aria-label="Choose the same handout PDF to preview the original page" data-raster-preview-file></label>` : ''}</div></div>`;
+      return `<div class="note warn raster-missing" role="alert"><b>Original page preview failed</b><p>${escR(preview.message || 'Could not render the original page.')}</p><div class="row review-missing-actions">${typeof importSource !== 'undefined' && importSource && page ? '<button type="button" class="alt small" data-raster-preview-retry>Try again</button>' : ''}${page ? `<label class="raster-file-button">Choose same PDF<input type="file" accept=".pdf,image/*" aria-label="Choose the same handout PDF to preview the original page" data-raster-preview-file></label>` : ''}</div></div>`;
     }
     if (preview.status === 'cancelled') {
-      return `<div class="note raster-missing"><b>Preview loading cancelled</b><p>${escR(preview.message || 'Original preview was cancelled. The interactive overlay is still available.')}</p><div class="row review-missing-actions">${typeof importSource !== 'undefined' && importSource && page ? '<button type="button" class="alt small" data-raster-preview-retry>Try again</button>' : ''}${page ? `<label class="review-file-label">Choose the same PDF<input class="review-file-input" type="file" accept=".pdf,image/*" aria-label="Choose the same handout PDF to preview the original page" data-raster-preview-file></label>` : ''}</div></div>`;
+      return `<div class="note raster-missing"><b>Preview loading cancelled</b><p>${escR(preview.message || 'Original preview was cancelled. The interactive overlay is still available.')}</p><div class="row review-missing-actions">${typeof importSource !== 'undefined' && importSource && page ? '<button type="button" class="alt small" data-raster-preview-retry>Try again</button>' : ''}${page ? `<label class="raster-file-button">Choose same PDF<input type="file" accept=".pdf,image/*" aria-label="Choose the same handout PDF to preview the original page" data-raster-preview-file></label>` : ''}</div></div>`;
     }
     if (preview.status === 'missing') {
-      return `<div class="note warn raster-missing" role="status"><b>Original page preview unavailable</b><p>${escR(preview.message || 'Select the same PDF document again to load the original page preview.')}</p>${page ? `<div class="row review-missing-actions"><label class="review-file-label">Choose the same PDF<input class="review-file-input" type="file" accept=".pdf,image/*" aria-label="Choose the same handout PDF to preview the original page" data-raster-preview-file></label></div>` : ''}</div>`;
+      return `<div class="note warn raster-missing" role="status"><b>Original page preview unavailable</b><p>${escR(preview.message || 'Select the same PDF document again to load the original page preview.')}</p>${page ? `<div class="row review-missing-actions"><label class="raster-file-button">Choose same PDF<input type="file" accept=".pdf,image/*" aria-label="Choose the same handout PDF to preview the original page" data-raster-preview-file></label></div>` : ''}</div>`;
     }
     if (preview.status === 'ready') {
       return `<small>Original handout page ${escR(page ?? '—')} preview loaded locally. Overlay uses PDF page coordinates (${escR(model.pageInfo.width)} × ${escR(model.pageInfo.height)} pt).</small>`;
@@ -917,11 +918,11 @@
   }
   function fallbackText(state) {
     const preview = state.preview;
-    if (preview.status === 'loading') return `Loading original page preview for page ${state.model.page ?? '—'}…`;
-    if (preview.status === 'error') return 'Original preview unavailable — overlay is shown on a blank page. Use Try again or choose the PDF locally.';
-    if (preview.status === 'cancelled') return 'Preview cancelled — overlay is shown on a blank page.';
-    if (preview.status === 'missing') return 'Original preview unavailable — overlay is shown on a blank page.';
-    return 'Original page preview will load locally…';
+    if (preview.status === 'loading') return `Loading page ${state.model.page ?? ''} preview…`;
+    if (preview.status === 'error') return 'Preview unavailable — overlay on blank page';
+    if (preview.status === 'cancelled') return 'Preview cancelled — overlay on blank page';
+    if (preview.status === 'missing') return 'Preview unavailable — overlay on blank page';
+    return 'Preview will load locally…';
   }
 
   function pinsHtmlFor(state, symbol, draft) {
@@ -982,13 +983,13 @@
       <dl class="raster-kv">
         <div><dt>Detected class</dt><dd>${escR(symbol.detectedClass || 'not reported')}</dd></div>
         <div><dt>Confidence score</dt><dd>${escR(componentScore(symbol))}</dd></div>
-        <div><dt>Kind</dt><dd>${escR(kindInfo(kind).label)}</dd></div>
+        <div><dt>Detected ID</dt><dd>${escR(symbol.id)}</dd></div>
         <div><dt>Page box (pt)</dt><dd><code>${escR(box)}</code></dd></div>
       </dl>
       ${symbol.uncertain ? `<p class="raster-review-note"><span class="raster-badge warn">Needs review</span> Detected as uncertain by the raster pass.</p>` : '<p class="sm">No component-specific uncertainty flag was reported.</p>'}
       ${flags.length ? `<div class="raster-subsection"><b>Flags</b>${flagsListHtml(flags)}</div>` : ''}
       ${issueItems.length ? `<div class="raster-subsection"><b>Reported issues</b>${flagsListHtml(issueItems)}</div>` : ''}
-      <div class="raster-subsection"><b>Pins</b>${pinsHtmlFor(state, symbol, draft)}</div>
+      ${draft ? editorHtml(state, symbol, draft) : pinsHtmlFor(state, symbol, draft)}
       ${symbol.contacts.length ? `<div class="raster-subsection"><b>Detected contacts</b><ul class="raster-contact-list">${symbol.contacts.map(contact => `<li>${escR(contact.side || 'contact')} · score ${contact.confidence != null ? fmtNum(contact.confidence) : '—'} · page (${fmtNum(contact.pdfPoint?.[0])}, ${fmtNum(contact.pdfPoint?.[1])})${contact.index != null && symbol.extraContacts.some(extra => extra.index === contact.index) ? ' · extra contact not mapped to a pin' : ''}</li>`).join('')}</ul></div>` : ''}
     </div>`;
   }
@@ -999,6 +1000,56 @@
       inferred: 'Inferred symbol',
     };
     return map[key] || humanizeKind(key);
+  }
+  const KIND_ORDER = ['R', 'C', 'L', 'D', 'V', 'I', 'Q', 'M', 'E'];
+  function valuePlaceholder(kind) {
+    const map = {
+      R: 'e.g. 1k, 4.7k, 220', C: 'e.g. 10u, 100n', L: 'e.g. 10m',
+      V: 'DC value e.g. 5', I: 'e.g. 1m', D: 'model e.g. DGEN or D1N4148',
+      Q: 'model e.g. QNPN or QPNP', M: 'model e.g. MN or MP', E: 'gain e.g. 100k',
+    };
+    return map[kind] || 'value or model';
+  }
+  function draftNetOptions(state) {
+    const seen = new Set(['0']);
+    const nets = ['0'];
+    for (const component of state.draft.components) {
+      for (const pin of component.pins) {
+        const net = String(pin.net || '').trim();
+        if (!net) continue;
+        const key = /^(gnd|ground)$/i.test(net) ? '0' : net;
+        if (!seen.has(key) && /^[A-Za-z0-9_]{1,20}$/.test(key)) { seen.add(key); nets.push(key); }
+      }
+    }
+    return nets;
+  }
+  function editorHtml(state, symbol, draft) {
+    const info = kindInfo(draft.kind);
+    const nets = draftNetOptions(state);
+    const pinRows = draft.pins.map((pin, pinIndex) => {
+      const label = info.pins[pinIndex] || pin.label || `Pin ${pinIndex + 1}`;
+      const detectedMeta = pin.detected
+        ? `Detected${pin.side ? ' · ' + pin.side : ''}${pin.contactConfidence != null ? ' · score ' + fmtNum(pin.contactConfidence) : ''}`
+        : 'Missing pin — assign a net';
+      const invalid = pin.net && !/^(gnd|ground|[A-Za-z0-9_]{1,20})$/i.test(pin.net);
+      return `<div class="raster-edit-pin">
+        <div class="raster-edit-pin-head"><b>${escR(label)}</b><span class="raster-pin-state ${pin.detected ? 'is-detected' : 'is-missing'}">${escR(detectedMeta)}</span></div>
+        <label>Net / connection<input data-raster-edit-field="pin" data-raster-pin-index="${pinIndex}" list="rasterNets${state.index}" value="${escR(pin.net || '')}" placeholder="e.g. out, n1 or 0" autocomplete="off" spellcheck="false" aria-label="${escR(`${label} net for ${draft.id}`)}" ${invalid ? 'aria-invalid="true"' : ''}></label>
+        ${invalid ? '<small class="raster-edit-invalid">Use 1–20 letters, digits or underscores, or 0 for ground.</small>' : ''}
+      </div>`;
+    }).join('');
+    return `<div class="raster-editor" data-raster-editor="${symbol.index}">
+      <div class="spread"><b>Local correction</b><span class="raster-badge">Local draft only</span></div>
+      <div class="raster-editor-grid">
+        <label>Component ID<input value="${escR(draft.id)}" readonly aria-label="Current SPICE component ID"></label>
+        <label>Type<select data-raster-edit-field="kind" aria-label="Component type for ${escR(draft.id)}">${KIND_ORDER.map(kind => `<option value="${kind}" ${kind === draft.kind ? 'selected' : ''}>${escR(kind)} · ${escR(kindInfo(kind).label)}</option>`).join('')}</select></label>
+      </div>
+      <label>Value or model<input data-raster-edit-field="value" value="${escR(draft.value === '?' ? '' : draft.value)}" placeholder="${escR(draft.value === '?' ? 'Missing — ' + valuePlaceholder(draft.kind) : valuePlaceholder(draft.kind))}" autocomplete="off" spellcheck="false" aria-label="Value or model for ${escR(draft.id)}"></label>
+      <p class="raster-editor-hint">Press Enter or leave a field to update the local draft. Type changes update the SPICE ID prefix; values and pin nets are kept in history.</p>
+      <div class="raster-edit-pins">${pinRows}</div>
+      <datalist id="rasterNets${state.index}">${nets.map(net => `<option value="${escR(net)}">${net === '0' ? 'ground' : escR(net)}</option>`).join('')}</datalist>
+      ${draft.extraContacts?.length ? `<p class="raster-editor-hint">${escR(draft.extraContacts.length)} extra detected contact${draft.extraContacts.length === 1 ? '' : 's'} shown as hollow squares; not assigned to a pin automatically.</p>` : ''}
+    </div>`;
   }
   function issuesHtml(state) {
     if (!state.model.issues.length) return '<p class="sm">No uncertainty entries were supplied with this payload.</p>';
@@ -1324,6 +1375,12 @@
     dom.canvas.style.transform = `translate(${fmtNum(state.tx, 3)}px, ${fmtNum(state.ty, 3)}px) scale(${fmtNum(state.zoom, 4)})`;
     if (dom.zoomLabel) dom.zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`;
     if (dom.viewport) dom.viewport.classList.toggle('is-zoomed', state.zoom > 1.001);
+    if (dom.overlay && state.base?.w > 0 && state.model?.pageInfo) {
+      const desired = 11 * Math.min(1.6, Math.pow(Math.max(1, state.zoom), 0.22));
+      const units = desired * state.model.pageInfo.width / (state.base.w * state.zoom);
+      dom.overlay.style.setProperty('--raster-label-size', `${fmtNum(Math.max(2.2, units), 3)}px`);
+      dom.overlay.style.setProperty('--raster-flag-size', `${fmtNum(Math.max(1.2, units * 0.42), 3)}px`);
+    }
   }
   function layoutViewport(state, options = {}) {
     const viewport = state.dom?.viewport;
@@ -1332,35 +1389,34 @@
     if (vw <= 0 || vh <= 0) return;
     const page = state.model.pageInfo;
     const oldBase = state.base && state.base.w > 0 ? { ...state.base } : null;
+    const oldViewport = state.viewportSize ? { ...state.viewportSize } : { w: vw, h: vh };
     let cx = 0.5, cy = 0.5;
     if (oldBase && state.zoom > 1.001 && state.base.w > 0 && state.base.h > 0) {
-      cx = ((vw / 2 - state.tx) / state.base.w) / state.zoom;
-      cy = ((vh / 2 - state.ty) / state.base.h) / state.zoom;
+      cx = ((oldViewport.w / 2 - state.tx) / state.base.w) / state.zoom;
+      cy = ((oldViewport.h / 2 - state.ty) / state.base.h) / state.zoom;
     }
     const padding = 12;
     const fitScale = Math.max(0.01, Math.min((vw - padding * 2) / page.width, (vh - padding * 2) / page.height));
     const baseW = Math.max(40, page.width * fitScale);
     const baseH = Math.max(40, page.height * fitScale);
     state.base = { w: baseW, h: baseH };
+    state.viewportSize = { w: vw, h: vh };
     if (state.dom?.canvas) {
       state.dom.canvas.style.width = `${fmtNum(baseW, 2)}px`;
       state.dom.canvas.style.height = `${fmtNum(baseH, 2)}px`;
     }
-    if (state.dom?.overlay) {
-      const fontUnits = Math.max(8, Math.min(22, (10.5 * page.width) / baseW));
-      state.dom.overlay.style.setProperty('--raster-label-size', `${fmtNum(fontUnits, 2)}px`);
-      state.dom.overlay.style.setProperty('--raster-flag-size', `${fmtNum(Math.max(3, fontUnits * 0.42), 2)}px`);
-    }
-    if (!state.viewInitialized) {
+    if (state.autoFit === 'figure' && state.model.figureBox) {
       state.viewInitialized = true;
-      if (state.model.figureBox) fitFigure(state);
-      else {
-        state.zoom = 1;
-        state.tx = (vw - baseW) / 2;
-        state.ty = (vh - baseH) / 2;
-        clampPan(state);
-        applyTransform(state);
-      }
+      fitFigure(state);
+      return;
+    }
+    if (state.autoFit === 'page' || !state.viewInitialized) {
+      state.viewInitialized = true;
+      state.zoom = 1;
+      state.tx = (vw - baseW) / 2;
+      state.ty = (vh - baseH) / 2;
+      clampPan(state);
+      applyTransform(state);
       return;
     }
     if (state.zoom <= 1.001) {
@@ -1387,6 +1443,7 @@
   }
   function fitView(state) {
     if (!state.base || state.base.w <= 0) layoutViewport(state);
+    state.autoFit = 'page';
     const { w, h } = viewportSize(state);
     state.zoom = 1;
     if (state.base.w > 0 && w > 0) {
@@ -1401,6 +1458,7 @@
     const viewport = state.dom?.viewport;
     const box = state.model.figureBox;
     if (!viewport || !box || state.base.w <= 0) { fitView(state); return; }
+    state.autoFit = 'figure';
     const vw = viewport.clientWidth || 0, vh = viewport.clientHeight || 0;
     if (vw <= 0 || vh <= 0) return;
     const page = state.model.pageInfo;
@@ -1424,6 +1482,7 @@
     if (Math.abs(next - previous) < 0.0001) return;
     if (!state.base || state.base.w <= 0) layoutViewport(state);
     if (!state.base || state.base.w <= 0) return;
+    state.autoFit = null;
     const ax = anchorX == null ? vw / 2 : anchorX;
     const ay = anchorY == null ? vh / 2 : anchorY;
     const pointX = (ax - state.tx) / previous;
@@ -1436,6 +1495,7 @@
   }
   function panBy(state, dx, dy) {
     if (state.zoom <= 1.001) return;
+    state.autoFit = null;
     state.tx += dx;
     state.ty += dy;
     clampPan(state);
@@ -1611,6 +1671,7 @@
     }, { refreshOverlay: false });
   }
   function runLocalCheck(state) {
+    if (state.check.status === 'loading') return;
     const composed = composeDraftNetlist(state.draft);
     if (!composed.ok) {
       state.check.token = (state.check.token || 0) + 1;
@@ -1637,12 +1698,13 @@
     const request = (typeof api === 'function')
       ? api('studio/resolve', { input, values: {}, recheck: true })
       : Promise.reject(new Error('Local resolve API is not available.'));
+    const importRef = state.importRef;
     request.then(result => {
-      if (token !== state.check.token) return;
+      if (token !== state.check.token || state.importRef !== importRef) return;
       state.check = { status: 'result', message: '', token, result, errors: [], title: '' };
       renderCheck(state);
     }).catch(error => {
-      if (token !== state.check.token) return;
+      if (token !== state.check.token || state.importRef !== importRef) return;
       state.check = { status: 'error', title: 'Local draft check failed', message: error?.message || 'Could not complete the local check. Your draft edits were kept.', token, result: null, errors: [] };
       renderCheck(state);
     });
@@ -1742,6 +1804,58 @@
     });
   }
 
+  function captureEditFocus(target) {
+    return {
+      editor: target?.closest?.('[data-raster-editor]')?.getAttribute('data-raster-editor') ?? null,
+      field: target?.getAttribute?.('data-raster-edit-field') || null,
+      pinIndex: target?.getAttribute?.('data-raster-pin-index') || null,
+      checkField: target?.getAttribute?.('data-raster-check-field') || null,
+    };
+  }
+  function restoreEditFocus(state, info) {
+    const root = state.dom?.root;
+    if (!root || !info) return;
+    let target = null;
+    if (info.checkField) {
+      target = [...root.querySelectorAll('[data-raster-check-field]')].find(el => el.getAttribute('data-raster-check-field') === info.checkField) || null;
+    } else if (info.editor != null && info.field) {
+      const editor = [...root.querySelectorAll('[data-raster-editor]')].find(el => el.getAttribute('data-raster-editor') === String(info.editor));
+      if (editor) {
+        if (info.field === 'pin') {
+          target = [...editor.querySelectorAll('[data-raster-edit-field="pin"]')].find(el => el.getAttribute('data-raster-pin-index') === String(info.pinIndex)) || null;
+        } else {
+          target = [...editor.querySelectorAll('[data-raster-edit-field]')].find(el => el.getAttribute('data-raster-edit-field') === info.field) || null;
+        }
+      }
+    }
+    if (target && !target.disabled) {
+      try { target.focus({ preventScroll: true }); } catch (_) {}
+    }
+  }
+  function commitEditorControl(state, target) {
+    const focusInfo = captureEditFocus(target);
+    const hadFocus = typeof document !== 'undefined' && document.activeElement === target;
+    const editor = target.closest?.('[data-raster-editor]');
+    if (editor) {
+      const symbolIndex = Number(editor.getAttribute('data-raster-editor'));
+      const component = findDraftComponent(state, symbolIndex);
+      if (!component) return;
+      const field = target.getAttribute('data-raster-edit-field');
+      if (field === 'kind') commitComponentField(state, symbolIndex, 'kind', target.value);
+      else if (field === 'value') commitComponentField(state, symbolIndex, 'value', target.value);
+      else if (field === 'pin') {
+        const pinIndex = Number(target.getAttribute('data-raster-pin-index'));
+        commitComponentField(state, symbolIndex, 'pin', { index: pinIndex, net: target.value });
+      }
+      if (hadFocus) restoreEditFocus(state, focusInfo);
+      return;
+    }
+    const checkField = target.getAttribute('data-raster-check-field');
+    if (checkField) {
+      commitCheckConfigField(state, checkField, target.value);
+      if (hadFocus) restoreEditFocus(state, focusInfo);
+    }
+  }
   function handleClick(state, event) {
     if (state.suppressClick) { state.suppressClick = false; return; }
     const target = event.target;
@@ -1814,24 +1928,13 @@
       return;
     }
     if (target.matches?.('[data-raster-check-field]')) {
-      commitCheckConfigField(state, target.getAttribute('data-raster-check-field'), target.value);
+      commitEditorControl(state, target);
       return;
     }
     const componentSelect = target.closest?.('[data-raster-component-select]');
     if (componentSelect) return;
     const editor = target.closest?.('[data-raster-editor]');
-    if (editor) {
-      const symbolIndex = Number(editor.getAttribute('data-raster-editor'));
-      const component = findDraftComponent(state, symbolIndex);
-      if (!component) return;
-      const field = target.getAttribute('data-raster-edit-field');
-      if (field === 'kind') commitComponentField(state, symbolIndex, 'kind', target.value);
-      else if (field === 'value') commitComponentField(state, symbolIndex, 'value', target.value);
-      else if (field === 'pin') {
-        const pinIndex = Number(target.getAttribute('data-raster-pin-index'));
-        commitComponentField(state, symbolIndex, 'pin', { index: pinIndex, net: target.value });
-      }
-    }
+    if (editor) commitEditorControl(state, target);
   }
   function handleInput(state, event) {
     const target = event.target;
@@ -1847,6 +1950,11 @@
   function handleKeydown(state, event) {
     const target = event.target;
     const key = event.key;
+    if (key === 'Enter' && target?.matches?.('[data-raster-edit-field="value"],[data-raster-edit-field="pin"],[data-raster-check-field="frequency"],[data-raster-check-field="amplitude"]')) {
+      event.preventDefault();
+      commitEditorControl(state, target);
+      return;
+    }
     const editor = target?.closest?.('[data-raster-editor],[data-raster-check-field],[data-raster-check-config]');
     if ((event.ctrlKey || event.metaKey) && !editor && !target?.matches?.('input,textarea,select')) {
       const lower = key.toLowerCase();
@@ -1928,6 +2036,7 @@
       const rect = viewport.getBoundingClientRect();
       const midX = (a.x + b.x) / 2 - rect.left, midY = (a.y + b.y) / 2 - rect.top;
       const nextZoom = Math.max(0.75, Math.min(6, drag.startZoom * dist / drag.startDistance));
+      state.autoFit = null;
       const startPointX = (drag.startMidX - rect.left - drag.startTx) / drag.startZoom;
       const startPointY = (drag.startMidY - rect.top - drag.startTy) / drag.startZoom;
       state.zoom = nextZoom;
@@ -1946,6 +2055,7 @@
       }
       if (drag.moved && state.zoom > 1.001) {
         event.preventDefault();
+        state.autoFit = null;
         state.dom?.viewport?.classList.add('is-panning');
         state.tx = drag.startTx + dx;
         state.ty = drag.startTy + dy;
@@ -2079,4 +2189,3 @@
   window.rasterReviewClearSession = rasterReviewClearSession;
   window.hasUnsavedRasterDrafts = hasUnsavedRasterDrafts;
 })();
-

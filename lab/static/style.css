@@ -233,7 +233,7 @@ body.raster-fullscreen-open{overflow:hidden}
 .raster-canvas{position:absolute;top:0;left:0;transform-origin:0 0;background:white;box-shadow:0 2px 12px #0e2a3a1f;overflow:hidden}
 .raster-page-img{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:fill;pointer-events:none;user-select:none;-webkit-user-drag:none}
 .raster-page-img[hidden],.raster-canvas-fallback[hidden],.raster-tooltip[hidden]{display:none}
-.raster-canvas-fallback{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center;color:var(--muted);font-size:13px;background:white}
+.raster-canvas-fallback{position:absolute;top:10px;left:10px;z-index:2;max-width:min(320px,calc(100% - 20px));padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:#fffffff2;color:var(--muted);font-size:11.5px;line-height:1.35;pointer-events:none;overflow-wrap:anywhere}
 .raster-overlay{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible;font-family:"Segoe UI",Arial,sans-serif;--raster-label-size:10px;--raster-flag-size:4px}
 .raster-wire{fill:none;stroke:#0b6e8a;stroke-width:1.15;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;pointer-events:none}
 .raster-wire-hit{fill:none;stroke:transparent;stroke-width:7;pointer-events:stroke;cursor:pointer;vector-effect:non-scaling-stroke}
@@ -266,8 +266,10 @@ body.raster-fullscreen-open{overflow:hidden}
 .raster-preview-bar .raster-missing,.raster-preview-bar .review-missing{margin-top:0;padding:9px 11px;font-size:12.5px}
 .raster-missing p{margin:4px 0 6px;color:inherit}
 .raster-preview-bar .review-missing-actions{margin-top:4px;gap:8px}
-.raster-preview-bar .review-file-label{font-size:11.5px;margin:0}
-.raster-preview-bar .review-file-input{max-width:220px;padding:4px 6px;font-size:11.5px}
+.raster-file-button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;margin:0;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:white;color:var(--ink);font-size:12px;font-weight:600;cursor:pointer;line-height:1.2}
+.raster-file-button:hover{background:#edf5f6}
+.raster-file-button:focus-within{outline:3px solid #68c6ba;outline-offset:2px}
+.raster-file-button input{position:absolute;width:1px;height:1px;margin:0;padding:0;opacity:0;overflow:hidden;clip:rect(0 0 0 0);border:0}
 .raster-loading{margin:0}
 .raster-legend{display:flex;flex-wrap:wrap;gap:5px 12px;margin-top:8px;font-size:11.5px;color:var(--muted)}
 .raster-legend span{display:inline-flex;align-items:center;gap:5px}
@@ -388,3 +390,6 @@ body.raster-fullscreen-open{overflow:hidden}
  .raster-issue-list{max-height:260px}
  .raster-legend{gap:5px 9px;font-size:11px}
 }
+.raster-editor input[readonly]{background:#eef3f5;color:var(--muted)}
+.raster-edit-invalid{display:block;margin-top:3px;font-size:11px;color:#8a3f00;font-weight:600}
+.raster-editor .raster-edit-pin label{margin:0}
