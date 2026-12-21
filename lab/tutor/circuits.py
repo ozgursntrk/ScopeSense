@@ -1,4 +1,4 @@
-"""The three showcase circuits. Every number shown to a student comes from here, via ngspice."""
+"""The five bench circuits. Every number shown to a student comes from here, via ngspice."""
 
 import math
 from dataclasses import dataclass
@@ -26,7 +26,7 @@ class Param:
         value = float(value)
         if not math.isfinite(value):
             raise ValueError(f"{self.label} must be a number.")
-        return min(self.high, max(self.low, value))
+        return float(f"{min(self.high, max(self.low, value)):.6g}")
 
 
 class Circuit:
@@ -37,6 +37,10 @@ class Circuit:
     parts: dict = {}
     volts = 1.0  # half of the voltage range drawn on the paper
     drive = "in"
+    target = "output_vpp"  # the fact a student's reading is compared with
+    unit = "Vpp"
+    ask = "Output on your scope"
+    reading = 0  # which reading of the course record it is saved to
 
     def settings(self, values=None):
         values = values or {}
@@ -67,6 +71,9 @@ class Circuit:
             "summary": self.summary,
             "volts": self.volts,
             "drive": self.drive,
+            "unit": self.unit,
+            "ask": self.ask,
+            "reading": self.reading,
             "params": [vars(p) for p in self.params],
             "parts": self.parts,
         }
@@ -186,6 +193,7 @@ class BjtBias(Circuit):
     summary = "Set the resting point of an amplifier."
     volts = 10.0
     drive = "base"
+    target, unit, ask = "collector_v", "V", "Collector voltage on your meter"
     params = (
         Param("r2", "R2", "Ω", 5000, 150000, 51000, "R2", 100),
         Param("rc", "RC", "Ω", 1000, 10000, 4700, "RC", 10),
@@ -262,7 +270,115 @@ class BjtBias(Circuit):
         return {"in": (base - rest).round(4).tolist(), "out": (out - mid).round(4).tolist()}
 
 
-CIRCUITS = {c.key: c for c in (RcLowPass(), DiodeHalfWave(), BjtBias())}
+class BridgeReservoir(Circuit):
+    key = "bridge-reservoir"
+    title = "Bridge with a reservoir"
+    question = "How do you get steady power from a wave?"
+    summary = "Both halves count, and a capacitor fills the gaps."
+    volts = 10.0
+    ask = "Ripple on your scope"
+    params = (
+        Param("c", "C1", "F", 2.2e-6, 220e-6, 22e-6, "C1", 1e-7),
+        Param("rl", "RL", "Ω", 330, 10000, 1200, "RL", 10),
+    )
+    parts = {
+        "V1": {"name": "AC source", "is": "It swings 9 V each way, 50 times a second."},
+        "D1": {"name": "Diode D1", "is": "It opens when the left side is high."},
+        "D2": {"name": "Diode D2", "is": "It opens when the right side is high."},
+        "D3": {"name": "Diode D3", "is": "It brings the current home when the right side is high."},
+        "D4": {"name": "Diode D4", "is": "It brings the current home when the left side is high."},
+        "C1": {"name": "Reservoir C1", "is": "It fills at every peak and feeds the load in between."},
+        "RL": {"name": "Load RL", "is": "Whatever you power. A smaller resistor takes more current."},
+        "out": {"name": "Output", "is": "The voltage across the reservoir and the load."},
+    }
+
+    def net(self, s):
+        return (
+            "V1 a b 0\nD1 a out DRECT\nD2 b out DRECT\nD3 0 a DRECT\nD4 0 b DRECT\n"
+            f"RL out 0 {s['rl']!r}\nC1 out 0 {s['c']!r}"
+        )
+
+    def simulate(self, s):
+        sim = SpiceRunner().run(
+            self.net(s), {"source": "V1", "output": "out", "amplitude": 9, "frequency": 50}
+        )
+        vin, out = _period(sim["drive"]), _period(sim["wave"])
+        load = out / s["rl"] * 1000
+        slope = (np.roll(out, -1) - np.roll(out, 1)) * POINTS * 50 / 2
+        charge = np.clip(load + slope * s["c"] * 1000, 0, None)
+        return {
+            "period": 0.02,
+            "in": vin.round(5).tolist(),
+            "out": out.round(5).tolist(),
+            "i": charge.round(4).tolist(),
+            "facts": {
+                "input_peak": 9.0,
+                "input_vpp": 18.0,
+                "output_vpp": _r(sim["vpp"]),
+                "output_peak": _r(out.max()),
+                "output_low": _r(out.min()),
+                "output_mean": _r(sim["offset"]),
+                "two_diode_drops": _r(9 - out.max(), 3),
+                "load_current_ma": _r(sim["offset"] / s["rl"] * 1000, 3),
+                "charging_percent": _r(np.mean(charge > 0.05 * charge.max()) * 100, 2),
+            },
+            "headline": {"label": "Ripple", "value": _r(sim["vpp"], 3), "unit": "Vpp"},
+        }
+
+
+class OpampIntegrator(Circuit):
+    key = "opamp-integrator"
+    title = "Op-amp integrator"
+    question = "Can a circuit add things up?"
+    summary = "A square wave in, a ramp out."
+    volts = 10.0
+    reading = 2
+    params = (
+        Param("f", "Frequency", "Hz", 400, 5000, 500, "V1"),
+        Param("rf", "RF", "Ω", 1000, 22000, 10000, "RF", 10),
+    )
+    parts = {
+        "V1": {"name": "Signal source", "is": "A square wave. 2 V up, then 2 V down."},
+        "RI": {"name": "Input resistor RI", "is": "It turns the input voltage into a steady current."},
+        "CF": {"name": "Capacitor CF", "is": "It collects that current. Its voltage is the output."},
+        "RF": {"name": "Feedback resistor RF", "is": "A slow leak, so the output can't drift away."},
+        "U1": {"name": "Op-amp", "is": "It moves its output until its two inputs match."},
+        "in": {"name": "Input", "is": "The square wave."},
+        "inv": {"name": "Virtual ground", "is": "The op-amp holds this point at zero volts."},
+        "out": {"name": "Output", "is": "The sum so far, upside down."},
+    }
+    AMP = "\nEGAIN raw 0 0 inv 100k\nRP raw pole 1k\nCP pole 0 15.915u\nEBUF out 0 pole 0 1"
+
+    def net(self, s, ri="1k", cf="100n"):
+        return f"V1 in 0 0\nRI in inv {ri}\nRF out inv {s['rf']!r}\nCF out inv {cf}{self.AMP}"
+
+    def simulate(self, s):
+        cfg = {"source": "V1", "amplitude": 2, "frequency": s["f"], "waveform": "square"}
+        sim = SpiceRunner().run(self.net(s), {**cfg, "output": "out"})
+        vin, out = _period(sim["drive"]), _period(sim["wave"])
+        slope = np.gradient(out, 1 / s["f"] / POINTS)
+        return {
+            "period": 1 / s["f"],
+            "in": vin.round(5).tolist(),
+            "out": out.round(5).tolist(),
+            "i": vin.round(5).tolist(),  # 1 V across 1 kΩ is 1 mA
+            "facts": {
+                "input_vpp": 4.0,
+                "input_peak": 2.0,
+                "output_vpp": _r(sim["vpp"]),
+                "output_peak": _r(sim["vpp"] / 2),
+                "output_rms": _r(sim["rms"]),
+                "input_current_ma": 2.0,
+                "leak_time_ms": _r(s["rf"] * 1e-7 * 1000, 3),
+                "steepest_v_per_ms": _r(np.abs(slope[4:-4]).max() / 1000, 3),
+            },
+            "headline": {"label": "Output", "value": _r(sim["vpp"], 3), "unit": "Vpp"},
+        }
+
+
+CIRCUITS = {
+    c.key: c for c in (RcLowPass(), DiodeHalfWave(), BridgeReservoir(), BjtBias(), OpampIntegrator())
+}
 
 
 @lru_cache(maxsize=512)

@@ -67,6 +67,10 @@ export class SoundBench {
       const k = Math.tan(Math.PI * Math.min(0.49, 1 / (2 * Math.PI * v.r * 1e-7) / c.sampleRate));
       this.chain = [c.createIIRFilter([k / (1 + k), k / (1 + k)], [1, (k - 1) / (k + 1)])];
       this.shape = { scaleIn: 1, scaleOut: 1 };
+    } else if (key === 'opamp-integrator') { // the same first-order leak, upside down
+      const k = Math.tan(Math.PI * Math.min(0.49, 1 / (2 * Math.PI * v.rf * 1e-7) / c.sampleRate)), g = -2;
+      this.chain = [c.createIIRFilter([(g * k) / (1 + k), (g * k) / (1 + k)], [1, (k - 1) / (k + 1)])];
+      this.shape = { scaleIn: 0.8, scaleOut: (0.8 * v.rf) / 1000 / -g };
     } else {
       const w = c.createWaveShaper(), n = 1025, curve = new Float32Array(n);
       if (key === 'diode-halfwave') {

@@ -19,6 +19,7 @@ const shots = process.argv.includes('--shots') ? process.argv[process.argv.index
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-'));
 const env = { ...process.env, SCOPE_HOME: home, SCOPE_LIVE_STATIC: '1', ENABLE_GEMINI: '0', ENABLE_AZURE: '0', TUTOR_LOCAL_MODEL: '0' };
 if (!env.NGSPICE && WIN) env.NGSPICE = path.join(local, 'ngspice_fftw.exe');
+const KEYS = ['rc-lowpass', 'diode-halfwave', 'bridge-reservoir', 'bjt-bias', 'opamp-integrator'];
 let failed = 0;
 
 const ok = (cond, text) => { if (!cond) throw Error(text); };
@@ -49,7 +50,7 @@ async function check(name, run) {
   const snap = async (n) => { if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, `${n}.png`) }); } };
   const count = async () => { const r = spawnSync(python, ['manage.py', 'shell', '-c', 'from lab.models import Measurement; print("n", Measurement.objects.count())'], { cwd: ROOT, env, encoding: 'utf8' }); return Number(/n (\d+)/.exec(r.stdout)[1]); };
 
-  await check('a wrong password is explained, the right one opens three labs', async () => {
+  await check('a wrong password is explained, the right one opens five labs', async () => {
     await page.goto(url);
     await page.fill('[name=password]', 'nope');
     await page.click('button[type=submit]');
@@ -57,7 +58,7 @@ async function check(name, run) {
     await page.fill('[name=password]', 'Scope471!');
     await page.click('button[type=submit]');
     await page.waitForSelector('.strip');
-    ok(await page.locator('.strip').count() === 3, 'expected three strips');
+    ok(await page.locator('.strip').count() === 5, 'expected five strips');
     trouble.length = 0; // the refused sign-in logs one 401 or 400
     await page.click('[aria-label="Turn the voice off"]');
     await snap('home');
@@ -69,11 +70,11 @@ async function check(name, run) {
     await until(/a diode, a resistor/);
   });
 
-  for (const key of ['rc-lowpass', 'diode-halfwave', 'bjt-bias']) {
+  for (const key of KEYS) {
     await check(`${key}: the whole lesson plays, asks, and ends`, async () => {
       await go(`${key}/learn`);
       await page.click('[data-play]');
-      const right = { 'rc-lowpass': 'It shrinks', 'diode-halfwave': 'A little below 5 V', 'bjt-bias': 'It falls' }[key];
+      const right = { 'rc-lowpass': 'It shrinks', 'diode-halfwave': 'A little below 5 V', 'bjt-bias': 'It falls', 'bridge-reservoir': 'It grows', 'opamp-integrator': 'They shrink' }[key];
       await page.locator('.chips button', { hasText: right }).click({ timeout: 45000 });
       await until(/exactly|yes|right/);
       await page.locator('.chips button', { hasText: 'Be the signal' }).waitFor({ timeout: 45000 });
@@ -137,8 +138,79 @@ async function check(name, run) {
     ok(/0\.00 V/.test(await head()), await head());
   });
 
+  await check('the reservoir drains when the hand stops, the integrator keeps adding', async () => {
+    await go('bridge-reservoir/try');
+    await page.click('[data-source=hand]');
+    const box = await page.locator('.stage').boundingBox(), mid = box.y + box.height / 2 - 3, volts = async () => parseFloat(await page.locator('.head b').innerText());
+    await page.mouse.move(900, mid - 200, { steps: 4 });
+    await page.waitForTimeout(700);
+    const full = await volts();
+    await page.mouse.move(900, mid, { steps: 3 });
+    await page.waitForTimeout(1500);
+    const drained = await volts();
+    ok(full > 5 && drained > 0.2 && drained < 0.8 * full, `full ${full}, drained ${drained}`);
+    await go('opamp-integrator/try');
+    await page.click('[data-source=hand]');
+    await page.mouse.move(900, mid - 60, { steps: 3 });
+    await page.waitForTimeout(500);
+    const soon = await volts();
+    await page.waitForTimeout(1500);
+    ok(await volts() > soon + 0.5, 'the output did not keep growing');
+    await snap('integrator-hand');
+  });
+
+  await check('draw a guess: a wrong one is named, a right one is praised', async () => {
+    await go('rc-lowpass/play');
+    await page.click('[data-guess]');
+    await page.waitForSelector('.round');
+    await page.waitForTimeout(500);
+    const draw = async (f) => {
+      const a = await page.evaluate(() => { const r = document.querySelector('.paper').getBoundingClientRect(), x = document.querySelector('.paper').parentElement.style.getPropertyValue('--x0'); return { x0: r.left + parseFloat(x), x1: r.right - 84, top: r.top + 52, bottom: r.bottom - 58 }; });
+      const y = (v) => a.bottom - ((v + 1.25) / 2.5) * (a.bottom - a.top);
+      for (let k = 0; k <= 90; k++) { await page.mouse.move(a.x0 + ((a.x1 - a.x0 - 1) * k) / 90, y(f(k / 45))); if (!k) await page.mouse.down(); }
+      await page.mouse.up();
+      await page.click('[data-show]');
+    };
+    await draw((t) => Math.sin(2 * Math.PI * t));
+    await until(/not that big/);
+    await page.waitForTimeout(1500);
+    await snap('guess');
+    await page.locator('.chips button', { hasText: 'Try this one again' }).click();
+    await until(/three times faster/);
+    await page.waitForTimeout(300);
+    await draw((t) => 0.469 * Math.sin(2 * Math.PI * t - 1.083));
+    await until(/spot on|very close/);
+    await page.locator('.round .main').click();
+    await until(/almost five times bigger/);
+    await page.locator('.chips button', { hasText: 'Leave' }).click();
+    await page.waitForFunction(() => /1\.69/.test(document.querySelector('.head').innerText));
+  });
+
+  await check('find the fault: measure twice, accuse, and learn if it was proof', async () => {
+    for (const key of KEYS) {
+      await go(`${key}/play`);
+      await page.click('[data-fault]');
+      await page.waitForSelector('.hunt');
+      await page.locator('[data-suspect]').first().click();
+      await until(/measure first/);
+      await page.click('[data-pin=out]');
+      await until(/^(collector|output)/);
+      await page.click(key === 'bjt-bias' ? '[data-at=e]' : '[data-at=i]');
+      await until(/^(current|load|emitter)/);
+      ok(await page.locator('[data-at]:disabled').count() === 1, 'a third measurement is still possible');
+      await page.waitForTimeout(700);
+      await snap(`${key}-fault`);
+      await page.locator('[data-suspect]').first().click();
+      await until(/case closed|lucky|could have been|not this one/);
+      ok(await page.locator('.hunt .right').count() === 1, 'the answer is not shown');
+      await page.locator('.chips button', { hasText: 'Done' }).click();
+      await page.waitForSelector('.play');
+      ok(await page.locator('.pin').count() === 0, 'pins stay behind');
+    }
+  });
+
   await check('a voice goes through every circuit', async () => {
-    for (const key of ['rc-lowpass', 'diode-halfwave', 'bjt-bias']) {
+    for (const key of KEYS.filter((k) => k !== 'bridge-reservoir')) {
       await go(`${key}/try`);
       await page.click('[data-source=voice]');
       await page.waitForFunction(() => /Real speed/.test(document.querySelector('.pace').innerText));
@@ -207,7 +279,7 @@ async function check(name, run) {
 
   if (await page.evaluate(async () => { const a = JSON.parse(sessionStorage.account); return (await (await fetch('/api/tutor/', { headers: { Authorization: `Bearer ${a.token}` } })).json()).game; })) {
     await check('student against the network, five rounds', async () => {
-      await go('rc-lowpass/check');
+      await go('rc-lowpass/play');
       await page.click('[data-net]');
       for (let k = 0; k < 5; k++) {
         await page.locator('.choices button').first().click();
@@ -222,7 +294,7 @@ async function check(name, run) {
   } else console.log('skip  the network game (PyTorch is not installed)');
 
   await check('every part answers a click, the math agrees with ngspice', async () => {
-    for (const key of ['rc-lowpass', 'diode-halfwave', 'bjt-bias']) {
+    for (const key of KEYS) {
       await go(`${key}/try`);
       for (const id of await page.locator('[data-part][role]').evaluateAll((a) => a.map((n) => n.dataset.part))) {
         await page.locator(`[data-part="${id}"] .hit`).click();
@@ -245,7 +317,7 @@ async function check(name, run) {
   await check('nothing scrolls or spills at 1280, 1366, 1536 and 1920', async () => {
     for (const [width, height] of [[1280, 720], [1366, 768], [1536, 864], [1920, 1080]]) {
       await page.setViewportSize({ width, height });
-      for (const h of ['', 'rc-lowpass/learn', 'bjt-bias/try', 'diode-halfwave/check']) {
+      for (const h of ['', 'rc-lowpass/learn', 'bjt-bias/try', 'bridge-reservoir/play', 'diode-halfwave/check']) {
         if (h) await go(h); else { await page.goto(`${url}#/`); await page.waitForSelector('.strip'); }
         const r = await page.evaluate(() => ({ x: document.documentElement.scrollWidth - innerWidth, y: document.documentElement.scrollHeight - innerHeight, stage: document.querySelector('.stage')?.clientHeight ?? 999 }));
         ok(r.x <= 0 && r.y <= 0 && r.stage >= 300, `${width} ${h} ${JSON.stringify(r)}`);
@@ -253,7 +325,7 @@ async function check(name, run) {
       }
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const h of ['rc-lowpass/learn', 'bjt-bias/try', 'diode-halfwave/check']) { await go(h); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `390 ${h}`); await snap(`390-${h.replace('/', '-')}`); }
+    for (const h of ['rc-lowpass/learn', 'bjt-bias/try', 'opamp-integrator/play', 'diode-halfwave/check']) { await go(h); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `390 ${h}`); await snap(`390-${h.replace('/', '-')}`); }
     await page.setViewportSize({ width: 1366, height: 768 });
   });
 

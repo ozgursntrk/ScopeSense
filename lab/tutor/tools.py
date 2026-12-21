@@ -31,6 +31,8 @@ class Context:
 
 
 def nice(value, unit):
+    if unit == "F":
+        return f"{value * 1e6:.3g} µF"
     for size, prefix in ((1e6, "M"), (1e3, "k"), (1, "")):
         if abs(value) >= size and unit in ("Ω", "Hz"):
             return f"{value / size:.3g} {prefix}{unit}"
@@ -159,14 +161,14 @@ class Show(Tool):
 
 class OpenLab(Tool):
     name = "open_lab"
-    what = "Open a lab. query is rc-lowpass, diode-halfwave or bjt-bias."
+    what = f"Open a lab. query is one of {', '.join(CIRCUITS)}."
     uses = ("query",)
     needs_lab = False
 
     def run(self, ctx, call):
         circuit = CIRCUITS.get(call.get("query"))
         if circuit is None:
-            raise ValueError("Choose rc-lowpass, diode-halfwave or bjt-bias.")
+            raise ValueError(f"Choose one of {', '.join(CIRCUITS)}.")
         ctx.circuit, ctx.values = circuit, circuit.settings()
         return Step(f"Opened {circuit.title}", {}, [{"lab": circuit.key}])
 
@@ -186,6 +188,8 @@ TOOLS = {
         Show("hand_signal", "Let the student be the signal with mouse or hand.", "Handed you the signal", {"source": "hand"}),
         Show("hear_it", "Play sound through the circuit.", "Opened the sound test", {"source": "voice"}),
         Show("quiz_me", "Start the spoken exam.", "Started the spoken exam", {"oral": True}),
+        Show("draw_a_guess", "Let the student draw the output they expect, then compare.", "Handed you the pen", {"guess": True}),
+        Show("find_the_fault", "Start the fault hunt: one hidden fault, two measurements.", "Hid a fault", {"fault": True}),
         Show("beat_the_net", "Start the student versus neural network game.", "Opened the waveform game", {"net": True}),
         Show("reset", "Put every part back to the reviewed value.", "Reset the circuit", {"reset": True}),
         Show("freeze", "Freeze the signal on screen.", "Froze the signal", {"hold": "here"}),

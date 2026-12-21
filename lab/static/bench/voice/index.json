@@ -39,6 +39,14 @@
 "seconds": 3.54,
 "text": "8b55580794"
 },
+"bjt-bias-guess0": {
+"seconds": 2.86,
+"text": "9f11f7fd56"
+},
+"bjt-bias-guess1": {
+"seconds": 3.48,
+"text": "ba0945bf8b"
+},
 "bjt-bias-hand": {
 "seconds": 4.03,
 "text": "157d6415cd"
@@ -135,6 +143,154 @@
 "seconds": 4.01,
 "text": "f83e49f9d2"
 },
+"bridge-reservoir-ask-engineer": {
+"seconds": 4.03,
+"text": "1e826ef362"
+},
+"bridge-reservoir-ask-no": {
+"seconds": 3.54,
+"text": "b15548e711"
+},
+"bridge-reservoir-ask-simple": {
+"seconds": 3.86,
+"text": "986fff541c"
+},
+"bridge-reservoir-ask-yes": {
+"seconds": 2.73,
+"text": "e4cbb815c2"
+},
+"bridge-reservoir-build-engineer": {
+"seconds": 4.05,
+"text": "48352bc372"
+},
+"bridge-reservoir-build-simple": {
+"seconds": 2.9,
+"text": "096486b253"
+},
+"bridge-reservoir-bumps-engineer": {
+"seconds": 4.31,
+"text": "8940c5edf7"
+},
+"bridge-reservoir-bumps-simple": {
+"seconds": 5.25,
+"text": "c5b6414f25"
+},
+"bridge-reservoir-guess0": {
+"seconds": 5.08,
+"text": "31f8898232"
+},
+"bridge-reservoir-guess1": {
+"seconds": 3.2,
+"text": "cfb964bea5"
+},
+"bridge-reservoir-guess2": {
+"seconds": 2.58,
+"text": "a30af60c94"
+},
+"bridge-reservoir-hand": {
+"seconds": 4.44,
+"text": "1eafff36a1"
+},
+"bridge-reservoir-heavy-engineer": {
+"seconds": 4.52,
+"text": "49bb322038"
+},
+"bridge-reservoir-heavy-simple": {
+"seconds": 1.98,
+"text": "28575f3fbb"
+},
+"bridge-reservoir-left-engineer": {
+"seconds": 5.59,
+"text": "bfa92407af"
+},
+"bridge-reservoir-left-simple": {
+"seconds": 4.46,
+"text": "92b6e26ce3"
+},
+"bridge-reservoir-life-engineer": {
+"seconds": 4.42,
+"text": "4242cad8b2"
+},
+"bridge-reservoir-life-simple": {
+"seconds": 4.89,
+"text": "4f1c9451e7"
+},
+"bridge-reservoir-oral-pairs": {
+"seconds": 3.63,
+"text": "f157aa5b32"
+},
+"bridge-reservoir-oral-reading": {
+"seconds": 4.84,
+"text": "7efbff21e5"
+},
+"bridge-reservoir-oral-ripple": {
+"seconds": 2.65,
+"text": "8e5409086f"
+},
+"bridge-reservoir-right-engineer": {
+"seconds": 3.48,
+"text": "d28e4f345b"
+},
+"bridge-reservoir-right-simple": {
+"seconds": 3.24,
+"text": "5d8e72367d"
+},
+"bridge-reservoir-talk0": {
+"seconds": 3.78,
+"text": "0bfa822b01"
+},
+"bridge-reservoir-talk1": {
+"seconds": 2.77,
+"text": "29fbbf4337"
+},
+"bridge-reservoir-talk10": {
+"seconds": 2.07,
+"text": "1cf9635df3"
+},
+"bridge-reservoir-talk11": {
+"seconds": 5.67,
+"text": "0f40a262d0"
+},
+"bridge-reservoir-talk2": {
+"seconds": 2.01,
+"text": "57f6b5f80d"
+},
+"bridge-reservoir-talk3": {
+"seconds": 3.88,
+"text": "5e0372ee94"
+},
+"bridge-reservoir-talk4": {
+"seconds": 2.07,
+"text": "12e9582b36"
+},
+"bridge-reservoir-talk5": {
+"seconds": 4.61,
+"text": "1b7d11e14f"
+},
+"bridge-reservoir-talk6": {
+"seconds": 2.6,
+"text": "013f106322"
+},
+"bridge-reservoir-talk7": {
+"seconds": 4.54,
+"text": "79b72fa168"
+},
+"bridge-reservoir-talk8": {
+"seconds": 2.2,
+"text": "a333026337"
+},
+"bridge-reservoir-talk9": {
+"seconds": 5.01,
+"text": "18ea23d980"
+},
+"bridge-reservoir-tank-engineer": {
+"seconds": 5.95,
+"text": "5a64310487"
+},
+"bridge-reservoir-tank-simple": {
+"seconds": 5.48,
+"text": "d92b32fe49"
+},
 "check": {
 "seconds": 2.73,
 "text": "0268813da5"
@@ -170,6 +326,18 @@
 "diode-halfwave-gap-simple": {
 "seconds": 4.2,
 "text": "8f4c32d371"
+},
+"diode-halfwave-guess0": {
+"seconds": 4.91,
+"text": "f4a7a6a16b"
+},
+"diode-halfwave-guess1": {
+"seconds": 3.14,
+"text": "3599431379"
+},
+"diode-halfwave-guess2": {
+"seconds": 2.15,
+"text": "d4c8c8e31c"
 },
 "diode-halfwave-hand": {
 "seconds": 3.35,
@@ -263,13 +431,173 @@
 "seconds": 3.24,
 "text": "61ee7fa3ef"
 },
+"fault": {
+"seconds": 4.2,
+"text": "6944e74770"
+},
 "game": {
 "seconds": 2.88,
 "text": "7559bc068c"
 },
+"opamp-integrator-ask-engineer": {
+"seconds": 4.2,
+"text": "7498582902"
+},
+"opamp-integrator-ask-no": {
+"seconds": 3.54,
+"text": "8876e6a67c"
+},
+"opamp-integrator-ask-simple": {
+"seconds": 4.16,
+"text": "510a1a4547"
+},
+"opamp-integrator-ask-yes": {
+"seconds": 2.99,
+"text": "08fde0254c"
+},
+"opamp-integrator-build-engineer": {
+"seconds": 3.75,
+"text": "a022876435"
+},
+"opamp-integrator-build-simple": {
+"seconds": 3.97,
+"text": "9441055f9d"
+},
+"opamp-integrator-current-engineer": {
+"seconds": 5.25,
+"text": "068f3f6323"
+},
+"opamp-integrator-current-simple": {
+"seconds": 4.71,
+"text": "d05dbb20bd"
+},
+"opamp-integrator-faster-engineer": {
+"seconds": 3.67,
+"text": "87fda6e845"
+},
+"opamp-integrator-faster-simple": {
+"seconds": 3.48,
+"text": "5173b54270"
+},
+"opamp-integrator-ground-engineer": {
+"seconds": 4.8,
+"text": "4cc7b02931"
+},
+"opamp-integrator-ground-simple": {
+"seconds": 4.52,
+"text": "3e80f7bb42"
+},
+"opamp-integrator-guess0": {
+"seconds": 3.18,
+"text": "19b015f89d"
+},
+"opamp-integrator-guess1": {
+"seconds": 3.37,
+"text": "bbf46604e4"
+},
+"opamp-integrator-guess2": {
+"seconds": 3.93,
+"text": "a2149dcc80"
+},
+"opamp-integrator-hand": {
+"seconds": 4.74,
+"text": "c38d853b85"
+},
+"opamp-integrator-leak-engineer": {
+"seconds": 6.49,
+"text": "e033cb1ed4"
+},
+"opamp-integrator-leak-simple": {
+"seconds": 5.55,
+"text": "d0908c417c"
+},
+"opamp-integrator-life-engineer": {
+"seconds": 7.47,
+"text": "af324cfd4d"
+},
+"opamp-integrator-life-simple": {
+"seconds": 6.44,
+"text": "fe02ac81e9"
+},
+"opamp-integrator-oral-ground": {
+"seconds": 3.14,
+"text": "d8557c96b6"
+},
+"opamp-integrator-oral-leak": {
+"seconds": 2.35,
+"text": "71886e23a2"
+},
+"opamp-integrator-oral-ramp": {
+"seconds": 2.05,
+"text": "1f98012996"
+},
+"opamp-integrator-ramp-engineer": {
+"seconds": 5.25,
+"text": "b92ae06122"
+},
+"opamp-integrator-ramp-simple": {
+"seconds": 4.82,
+"text": "c9e0899490"
+},
+"opamp-integrator-talk0": {
+"seconds": 3.33,
+"text": "4d1d066f3f"
+},
+"opamp-integrator-talk1": {
+"seconds": 3.99,
+"text": "595dcdf5dd"
+},
+"opamp-integrator-talk10": {
+"seconds": 1.64,
+"text": "86a55cec4a"
+},
+"opamp-integrator-talk11": {
+"seconds": 4.1,
+"text": "7bb5669bc2"
+},
+"opamp-integrator-talk2": {
+"seconds": 1.64,
+"text": "b264872bbc"
+},
+"opamp-integrator-talk3": {
+"seconds": 5.06,
+"text": "949fb47056"
+},
+"opamp-integrator-talk4": {
+"seconds": 3.18,
+"text": "607d7a0d05"
+},
+"opamp-integrator-talk5": {
+"seconds": 4.91,
+"text": "2c74fb270f"
+},
+"opamp-integrator-talk6": {
+"seconds": 1.32,
+"text": "40528ed1f5"
+},
+"opamp-integrator-talk7": {
+"seconds": 3.56,
+"text": "b351a6f43e"
+},
+"opamp-integrator-talk8": {
+"seconds": 1.92,
+"text": "31179c8d8f"
+},
+"opamp-integrator-talk9": {
+"seconds": 5.8,
+"text": "a95baf82a3"
+},
+"opamp-integrator-voice": {
+"seconds": 4.25,
+"text": "56a6d21601"
+},
 "oral": {
 "seconds": 4.18,
 "text": "1e43c4aefe"
+},
+"play": {
+"seconds": 2.26,
+"text": "393809b90c"
 },
 "rc-lowpass-ask-engineer": {
 "seconds": 4.59,
@@ -318,6 +646,18 @@
 "rc-lowpass-fast-simple": {
 "seconds": 4.42,
 "text": "6e049027d3"
+},
+"rc-lowpass-guess0": {
+"seconds": 4.01,
+"text": "c949a805a2"
+},
+"rc-lowpass-guess1": {
+"seconds": 3.54,
+"text": "0487339b1f"
+},
+"rc-lowpass-guess2": {
+"seconds": 2.56,
+"text": "546f74b182"
 },
 "rc-lowpass-hand": {
 "seconds": 4.25,

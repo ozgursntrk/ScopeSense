@@ -35,6 +35,33 @@ export function math(key, v, f) {
       formula: `${n((f.output_peak / v.r) * 1000)} mA`, sim: `${n(f.peak_current_ma)} mA` },
     ];
   }
+  if (key === 'bridge-reservoir') {
+    const load = f.output_mean / v.rl;
+    return [
+      { title: 'The highest point', lines: [
+        eq(sub('V', 'peak'), mo('='), sub('V', 'in'), mo('−'), mn(2), sub('V', 'D'), mo('='), mn(9), mo('−'), mn(n(f.two_diode_drops)), mo('='), mn(n(f.output_peak)), mt(' V'))],
+      note: 'The current passes two diodes on every trip. The drop comes from ngspice.' },
+      { title: 'What the load takes', lines: [
+        eq(sub('I', 'L'), mo('='), frac(sub('V', 'mean'), sub('R', 'L')), mo('='), frac(`${mn(n(f.output_mean))}${mt(' V')}`, `${mn(n(v.rl))}${mt(' Ω')}`), mo('='), mn(n(load * 1000)), mt(' mA'))],
+      formula: `${n(load * 1000)} mA`, sim: `${n(f.load_current_ma)} mA` },
+      { title: 'A quick estimate of the ripple', lines: [
+        eq(sub('V', 'ripple'), mo('≈'), frac(sub('I', 'L'), mn(2) + mi('f') + sub('C', '1')), mo('='), mn(n(load / (100 * v.c))), mt(' V'))],
+      note: `ngspice says ${n(f.output_vpp)} V. The estimate is higher, because it pretends the tank drains for the whole half cycle.` },
+    ];
+  }
+  if (key === 'opamp-integrator') {
+    const tau = v.rf * 1e-7, half = 0.5 / v.f, vpp = 4 * (v.rf / 1000) * Math.tanh(half / (2 * tau));
+    return [
+      { title: 'A steady current', lines: [
+        eq(sub('I', 'in'), mo('='), frac(sub('V', 'in'), sub('R', 'I')), mo('='), frac(`${mn(2)}${mt(' V')}`, `${mn(1000)}${mt(' Ω')}`), mo('='), mn(2), mt(' mA'))],
+      note: 'It works because the other end of RI sits at zero volts.' },
+      { title: 'It adds up on CF', lines: [
+        eq(sub('V', 'out'), mo('='), mo('−'), frac(mn(1), sub('R', 'I') + sub('C', 'F')), mo('∫'), sub('V', 'in'), mi('d'), mi('t'))] },
+      { title: 'With the leak through RF', lines: [
+        eq(sub('V', 'pp'), mo('='), mn(2), sub('V', 'in'), frac(sub('R', 'F'), sub('R', 'I')), mi('tanh'), mo('('), frac(mi('T'), mn(4) + sub('R', 'F') + sub('C', 'F')), mo(')'))],
+      formula: `${n(vpp)} Vpp`, sim: `${n(f.output_vpp)} Vpp`, note: 'Here Vin is the 2 V peak of the square wave, so it swings 4 V.' },
+    ];
+  }
   const vb = (10 * v.r2) / (220000 + v.r2);
   return [
     { title: 'The base, if it took no current', lines: [

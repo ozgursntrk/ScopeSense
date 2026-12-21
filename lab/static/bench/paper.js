@@ -6,6 +6,7 @@ import { calm, clamp } from './net.js';
 
 const INK = '#16242b', SOFT = '#73857f', GRID = '#d3dfcf', GRID2 = '#bccdb8';
 const HOT = [222, 62, 34], COLD = [38, 84, 214], ZERO = [70, 88, 92];
+const BINS = 512; // two cycles of a drawn guess
 const SPEED = 132; // pixels of paper per second
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -75,7 +76,7 @@ export class Paper {
     if (this.draw.fill) html = `<rect class="charge" x="${this.draw.fill.x}" width="${this.draw.fill.w}" y="220" height="0"/>` + html;
     this.front.innerHTML = html;
     this.charge = this.front.querySelector('.charge');
-    this.gate = this.front.querySelector('.gate');
+    this.gates = Object.fromEntries([...this.front.querySelectorAll('.gate')].map((g) => [g.closest('.part').dataset.part, g]));
     this.front.addEventListener('click', (e) => this.pick(e));
     this.front.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); this.pick(e); }
@@ -130,10 +131,11 @@ export class Paper {
   }
 
   get cycle() { // seconds on screen for one real period
-    return this.lab.key === 'rc-lowpass' ? 1.8 * (1000 / this.values.f) ** 0.45 : 1.9;
+    if (this.lab.key === 'rc-lowpass') return 1.8 * (1000 / this.values.f) ** 0.45;
+    return { 'opamp-integrator': 2.2 * (500 / this.values.f) ** 0.45, 'bridge-reservoir': 2.4 }[this.lab.key] || 1.9;
   }
 
-  get slowed() { return this.mode === 'generator' ? this.cycle / this.sim.period : 1000; }
+  get slowed() { return this.mode === 'generator' ? this.cycle / this.sim.period : this.draw.slow || 1000; }
 
   sample(sim, phase) {
     const n = sim.in.length, x = phase * n, i = Math.floor(x) % n, j = (i + 1) % n, k = x - Math.floor(x);
@@ -151,6 +153,17 @@ export class Paper {
     if (this.lab.key === 'diode-halfwave') {
       const out = look(this.curve, vin);
       return { in: vin, out, i: (out / v.r) * 1000, e: 0 };
+    }
+    if (this.lab.key === 'bridge-reservoir') {
+      const top = Math.abs(vin) - (this.sim.facts?.two_diode_drops ?? 1.3), was = this.y, load = (was / v.rl) * 1000;
+      if (top > was) this.y += (top - was) * (1 - Math.exp(-dt / 0.03));
+      else this.y *= Math.exp(-dt / (v.rl * v.c * 100));
+      return { in: vin, out: this.y, i: top > was ? load + ((this.y - was) / dt) * v.c * 1e5 : 0, e: 0 };
+    }
+    if (this.lab.key === 'opamp-integrator') {
+      this.y += ((-vin * v.rf) / 1000 - this.y) * (1 - Math.exp(-dt / (v.rf * 1e-4)));
+      this.y = clamp(this.y, -12, 12);
+      return { in: vin, out: this.y, i: vin, e: 0 };
     }
     const t = this.transfer;
     if (!t) return { in: vin, out: 10, i: 0, e: 0 };
@@ -177,6 +190,11 @@ export class Paper {
     } else if (this.mode === 'wiggle') {
       this.hand = this.sim.in[0] + 0.3 * Math.sin((2 * Math.PI * this.t) / 1.9);
       s = this.live(this.hand, dt);
+    } else if (this.mode === 'mystery') {
+      this.phase = (this.phase + dt / this.cycle) % 1;
+      const m = this.probing;
+      s = { in: undefined, out: undefined, i: 0, e: 0 };
+      if (m) { const q = this.sample({ in: m.healthy, out: m.wave, i: m.wave }, this.phase); s.in = q.in / m.gain; s.out = q.out / m.gain; }
     } else return;
     s.t = this.t;
     this.push(s, dt);
@@ -185,7 +203,7 @@ export class Paper {
   push(s, dt = 1 / 60) {
     this.history.push(s);
     if (this.history.length > 6000) this.history.splice(0, 2000);
-    this.draw.loops.forEach((l, k) => { this.travel[k] += clamp(l.flow(s), -1.6, 1.6) * 88 * dt; });
+    this.draw.loops.forEach((l, k) => { this.travel[k] += clamp(l.flow(s, this.values), -1.6, 1.6) * 88 * dt; });
   }
 
   sound(points, dt) { // audio frames arrive as [in, out] pairs
@@ -222,6 +240,47 @@ export class Paper {
 
   forget() { this.old = null; }
 
+  // ---- playing: a broken circuit that only shows what you measured, and a sheet to draw on
+
+  probe(m) { // m = { probe, wave, healthy, unit }
+    const most = Math.max(...m.wave.map(Math.abs), ...m.healthy.map(Math.abs)), room = Math.max(...this.draw.range(this.values)) * 0.92;
+    this.probing = { ...m, gain: [1, 2, 5, 10].find((g) => most / g <= room) || 20 };
+    this.known = { ...this.known, [m.probe]: true };
+    this.history = [];
+  }
+
+  startMystery() { this.setMode('mystery'); this.probing = null; this.known = {}; this.history = []; }
+
+  startGuess(input) {
+    this.setMode('guess');
+    this.guess = { input, pen: new Float32Array(BINS).fill(NaN), truth: null, at: 0 };
+  }
+
+  penned() { // both cycles folded into one, gaps filled in
+    const n = 256, got = Array.from({ length: n }, (_, k) => {
+      const v = [this.guess.pen[k], this.guess.pen[k + n]].filter((q) => !Number.isNaN(q));
+      return v.length ? v.reduce((a, b) => a + b) / v.length : NaN;
+    });
+    const seen = got.flatMap((v, k) => (Number.isNaN(v) ? [] : [k]));
+    if (seen.length < n * 0.7) return null;
+    return got.map((v, k) => {
+      if (!Number.isNaN(v)) return v;
+      const after = seen.find((q) => q > k) ?? seen[0] + n, before = seen.findLast((q) => q < k) ?? seen.at(-1) - n;
+      const f = (k - before) / (after - before);
+      return got[(before + n) % n] * (1 - f) + got[after % n] * f;
+    });
+  }
+
+  reveal(truth) { this.guess.truth = truth; this.guess.at = performance.now(); }
+
+  stroke(x, y, from) {
+    const k = clamp(Math.floor(((x - this.x0) / (this.x1 - this.x0)) * BINS), 0, BINS - 1);
+    const [lo, hi] = this.limits, v = lo + ((this.bottom - clamp(y, this.top, this.bottom)) / (this.bottom - this.top)) * (hi - lo);
+    const a = from || { k, v }, step = Math.sign(k - a.k) || 1;
+    for (let q = a.k; q !== k + step; q += step) this.guess.pen[q] = k === a.k ? v : a.v + ((v - a.v) * (q - a.k)) / (k - a.k);
+    return { k, v };
+  }
+
   setMode(mode) {
     if (mode === this.mode) return;
     this.mode = mode; this.old = null; this.release();
@@ -233,7 +292,7 @@ export class Paper {
 
   setHand(f) { // -1 (bottom) to 1 (top)
     if (this.lab.key === 'bjt-bias') this.want = clamp((f + 1) / 2, 0, 1) * 3.4;
-    else this.want = clamp(f, -1, 1) * (this.lab.key === 'rc-lowpass' ? 1 : this.values.a);
+    else this.want = clamp(f, -1, 1) * this.draw.hand(this.values);
   }
 
   hold(at = 'here') {
@@ -244,7 +303,8 @@ export class Paper {
 
   peakPhase(at) {
     const a = this.sim.in, want = at === 'up' ? Math.max(...a) : Math.min(...a);
-    return a.indexOf(want) / a.length;
+    const there = a.flatMap((v, k) => (Math.abs(v - want) < 1e-3 * Math.abs(want) ? [k] : []));
+    return (there[there.length >> 1] / a.length - (this.draw.early || 0) + 1) % 1;
   }
 
   release() { this.held = false; this.back = 0; this.holdAt = null; this.onHold?.(false); }
@@ -252,7 +312,16 @@ export class Paper {
   drag() {
     let from = null;
     const c = this.host;
+    let pen = null;
+    const here = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     c.addEventListener('pointerdown', (e) => {
+      if (this.mode === 'guess' && !this.guess.truth) {
+        const [x, y] = here(e);
+        if (x < this.x0 - 12 || y < this.top - 24) return;
+        c.setPointerCapture(e.pointerId);
+        pen = this.stroke(x, y);
+        return;
+      }
       if (this.mode !== 'generator' || e.target.closest('.part[role]')) return;
       const r = c.getBoundingClientRect();
       if (this.narrow ? e.clientY - r.top < this.top - 30 : e.clientX - r.left < this.x0 - 10) return;
@@ -261,6 +330,7 @@ export class Paper {
       this.hold();
     });
     c.addEventListener('pointermove', (e) => {
+      if (pen) { pen = this.stroke(...here(e), pen); return; }
       if (from) this.back = clamp(from.back + (e.clientX - from.x) / SPEED, 0, 5);
       else if (this.mode === 'hand' && !this.camera) {
         const r = c.getBoundingClientRect(), y = e.clientY - r.top;
@@ -268,7 +338,7 @@ export class Paper {
         this.setHand((mid - y) / half);
       }
     });
-    const stop = () => { from = null; };
+    const stop = () => { from = null; if (pen) { pen = null; this.onPen?.(this.penned()); } };
     c.addEventListener('pointerup', stop);
     c.addEventListener('pointercancel', stop);
   }
@@ -347,7 +417,8 @@ export class Paper {
   }
 
   paint() {
-    const c = this.ctx, { W, H, x0 } = this, [lo, hi] = this.limits, now = this.t - this.back;
+    const c = this.ctx, { W, H, x0 } = this, [lo, hi] = this.limits, still = this.mode === 'guess', now = still ? 0 : this.t - this.back;
+    const dark = still ? !this.guess.truth : this.mode === 'mystery', gain = (this.mode === 'mystery' && this.probing?.gain) || 1;
     const s = (this.state = this.current()), top = Math.max(Math.abs(lo), Math.abs(hi)) / 1.2;
     c.clearRect(0, 0, W, H);
 
@@ -364,7 +435,7 @@ export class Paper {
     }
     c.strokeStyle = SOFT; c.lineWidth = 1; c.beginPath(); c.moveTo(x0, this.Y(0)); c.lineTo(x1, this.Y(0)); c.stroke();
     c.font = '500 14px Bricolage, sans-serif'; c.fillStyle = SOFT; c.textAlign = 'left'; c.textBaseline = 'middle';
-    for (const v of this.draw.ticks || [-this.values.a, 0, this.values.a]) c.fillText(`${v > 0 && lo < -0.7 ? '+' : v < 0 ? '−' : ''}${+Math.abs(v).toPrecision(3)}${this.narrow ? '' : ' V'}`, x1 + 18, this.Y(v));
+    for (const v of this.draw.ticks || [-this.values.a, 0, this.values.a]) c.fillText(`${v > 0 && lo < -0.7 ? '+' : v < 0 ? '−' : ''}${+Math.abs(v * gain).toPrecision(3)}${this.narrow ? '' : ` ${(this.mode === 'mystery' && this.probing?.unit) || 'V'}`}`, x1 + 18, this.Y(v));
 
     // traces, newest at the pens
     const h = this.history;
@@ -379,8 +450,9 @@ export class Paper {
         if (x < x0) break;
       }
     };
+    if (still) this.paintGuess(c);
     c.save();
-    c.beginPath(); c.rect(x0, 0, x1 - x0 + 6, H); c.clip();
+    c.beginPath(); c.rect(x0, 0, still ? 0 : x1 - x0 + 6, H); c.clip();
     c.lineJoin = 'round'; c.lineCap = 'round';
     const wash = c.createLinearGradient(0, this.Y(top), 0, this.Y(-top));
     for (const k of [1, 0.5, 0.15, 0, -0.15, -0.5, -1]) wash.addColorStop((1 - k) / 2, voltColor(k));
@@ -388,7 +460,7 @@ export class Paper {
     trace((q) => q.in); c.strokeStyle = SOFT; c.lineWidth = 1.75; c.stroke();
     trace((q) => q.out); c.strokeStyle = wash; c.lineWidth = 4.5; c.stroke();
     c.restore();
-    if (!this.narrow) { // the old end of the paper fades away
+    if (!this.narrow && !still) { // the old end of the paper fades away
       const fade = c.createLinearGradient(x0, 0, x0 + 70, 0);
       fade.addColorStop(0, '#f6f9f3'); fade.addColorStop(1, 'rgba(246,249,243,0)');
       c.fillStyle = fade; c.fillRect(x0 - 1, this.top - 8, 72, this.bottom - this.top + 16);
@@ -397,7 +469,8 @@ export class Paper {
 
     // wires, colored by their voltage right now
     const P = ([x, y]) => [this.ox + x * this.s, this.oy + y * this.s];
-    const volts = this.draw.volts(s), grow = this.built;
+    const volts = dark ? {} : this.draw.volts(still ? { in: 0, out: 0, i: 0, e: 0 } : s), grow = this.built;
+    if (dark && s.out !== undefined && this.probing && ['in', 'out', 'e'].includes(this.probing.probe)) volts[this.probing.probe] = s.out * gain;
     const wire = (pts, style, width, part = 1) => {
       c.beginPath(); pts.forEach((p, k) => (k ? c.lineTo(...P(p)) : c.moveTo(...P(p))));
       if (part < 1) { const l = along(pts).total * this.s; c.setLineDash([l * part, l + 9]); }
@@ -406,16 +479,23 @@ export class Paper {
     const names = Object.keys(this.draw.nets);
     names.forEach((n, k) => {
       const part = clamp(grow * names.length * 1.15 - k, 0, 1);
-      if (part) for (const pts of this.draw.nets[n]) wire(pts, voltColor(volts[n] / top), 3.5, part);
+      if (part) for (const pts of this.draw.nets[n]) wire(pts, voltColor((volts[n] || 0) / top), 3.5, part);
     });
     if (grow < 1) return;
+
+    if (this.mode === 'mystery' || still) {
+      if (s.out !== undefined && !still) { c.fillStyle = voltColor(s.out / top); c.beginPath(); c.arc(x1, this.Y(s.out), 7.5, 0, 7); c.fill(); }
+      for (const g of Object.values(this.gates)) { if (this.lab.key !== 'bjt-bias') g.style.fill = 'none'; else g.style.stroke = INK; }
+      if (this.charge) this.charge.setAttribute('height', 0);
+      return;
+    }
 
     // charge moving through the parts
     this.draw.loops.forEach((l, k) => {
       const path = this.loops[k];
       c.fillStyle = INK;
       for (let q = 0; q < l.n; q++) {
-        const [x, y] = P(path.at(this.travel[k] - this.back * l.flow(s) * 88 + (q * path.total) / l.n));
+        const [x, y] = P(path.at(this.travel[k] - this.back * l.flow(s, this.values) * 88 + (q * path.total) / l.n));
         c.beginPath(); c.arc(x, y, l.small ? 2 : 3.1, 0, 7); c.fill();
       }
     });
@@ -442,14 +522,43 @@ export class Paper {
 
     // parts that show their state
     if (this.charge) {
-      const { y0, y1 } = this.draw.fill, f = clamp(Math.abs(s.out) / 1, 0, 1) * (y0 - y1);
+      const { y0, y1 } = this.draw.fill, f = clamp(Math.abs(s.out) / (this.draw.fill.top || 1), 0, 1) * (y0 - y1);
       this.charge.setAttribute('y', y0 - f); this.charge.setAttribute('height', f);
-      this.charge.setAttribute('fill', voltColor(s.out, 0.85));
+      this.charge.setAttribute('fill', voltColor(s.out / (this.draw.fill.top || 1), 0.85));
     }
-    if (this.gate) {
-      const on = clamp(s.i / (this.lab.key === 'bjt-bias' ? 1.6 : 1), 0, 1);
-      this.gate.style.fill = this.lab.key === 'bjt-bias' ? 'none' : `rgba(${HOT.join()},${on * 0.9})`;
-      if (this.lab.key === 'bjt-bias') this.gate.style.stroke = voltColor(on);
+    const lit = this.draw.gates?.(s) || {};
+    for (const [id, g] of Object.entries(this.gates)) {
+      const on = clamp(lit[id] || 0, 0, 1);
+      if (id === 'Q1') g.style.stroke = voltColor(on);
+      else g.style.fill = `rgba(${HOT.join()},${on * 0.9})`;
+    }
+  }
+
+  paintGuess(c) { // two cycles, standing still
+    const { x0, x1 } = this, g = this.guess, X = (k) => x0 + ((x1 - x0) * k) / BINS, [lo, hi] = this.limits, top = Math.max(-lo, hi) / 1.2;
+    c.lineJoin = 'round'; c.lineCap = 'round';
+    c.strokeStyle = SOFT; c.lineWidth = 1.75; c.beginPath();
+    for (let k = 0; k < BINS; k++) c.lineTo(X(k), this.Y(g.input[k % 256]));
+    c.stroke();
+    if (g.truth) {
+      const upto = Math.min(1, (performance.now() - g.at) / 1300) * BINS, wash = c.createLinearGradient(0, this.Y(top), 0, this.Y(-top));
+      for (const k of [1, 0.5, 0.15, 0, -0.15, -0.5, -1]) wash.addColorStop((1 - k) / 2, voltColor(k));
+      c.strokeStyle = wash; c.lineWidth = 5; c.beginPath();
+      for (let k = 0; k < upto; k++) c.lineTo(X(k), this.Y(g.truth[k % 256]));
+      c.stroke();
+    }
+    c.strokeStyle = INK; c.lineWidth = g.truth ? 2 : 4; c.setLineDash(g.truth ? [2, 7] : []); c.beginPath();
+    let on = false, any = false;
+    for (let k = 0; k < BINS; k++) {
+      if (Number.isNaN(g.pen[k])) { on = false; continue; }
+      any = true;
+      if (on) c.lineTo(X(k), this.Y(g.pen[k])); else c.moveTo(X(k), this.Y(g.pen[k]));
+      on = true;
+    }
+    c.stroke(); c.setLineDash([]);
+    if (!any) {
+      c.font = '700 30px Shantell, cursive'; c.fillStyle = INK; c.textAlign = 'center';
+      c.fillText('Draw the output here', (x0 + x1) / 2, this.top + 26); c.textAlign = 'left';
     }
   }
 }

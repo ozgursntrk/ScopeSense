@@ -12,6 +12,7 @@ export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function nice(v, unit = '') {
+  if (unit === 'F') return `${+(v * 1e6).toPrecision(3)} µF`;
   if ((unit === 'Ω' || unit === 'Hz') && Math.abs(v) >= 1000) return `${+(v / 1000).toPrecision(3)} k${unit}`;
   return `${+Number(v).toPrecision(3)} ${unit}`.trim();
 }

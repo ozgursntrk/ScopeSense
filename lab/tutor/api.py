@@ -13,10 +13,11 @@ from rest_framework.response import Response
 from .. import policy, showcase
 from ..models import Measurement, Session
 from ..views import allowed
-from . import agent, brains, evidence, game, lessons, oral, photo, speech
+from . import agent, brains, evidence, faults, game, guess, lessons, oral, photo, speech
 from .circuits import CIRCUITS
 from .tools import Context
 
+PHOTO_LABS = ("rc-lowpass", "diode-halfwave")
 VOICE_INDEX = Path(__file__).resolve().parent.parent / "static/bench/voice/index.json"
 
 
@@ -39,7 +40,7 @@ def open_labs(user):
     for lab in allowed(user):
         if lab.pk in done or lab.section_links.exists():
             continue
-        key = showcase.key_for(lab)
+        key = showcase.key_for(lab, showcase.BENCH_KEYS)
         if key in CIRCUITS:
             pol = policy.effective_policy(lab)
             if pol["allow_exploration"] and pol["results_released"]:
@@ -148,7 +149,7 @@ def lab(request, key, action):
         return Response(evidence.check(circuit, _settings(circuit, d), reading))
     if action == "photo":
         file = request.FILES.get("file")
-        if key == "bjt-bias" or file is None:
+        if key not in PHOTO_LABS or file is None:
             raise ValueError("Choose a photo of a scope screen, for the filter or the rectifier.")
         if file.size > 12_000_000:
             raise ValueError("Use a photo under 12 MB.")
@@ -163,6 +164,17 @@ def lab(request, key, action):
         if d.get("question"):
             return Response(oral.listen(key, d["question"], d.get("text", "")))
         return Response({"questions": oral.public(key)})
+    if action == "guess":
+        if d.get("points") is None:
+            return Response(guess.deal(key, d.get("number", 0)))
+        return Response(guess.compare(key, d.get("number", 0), d["points"]))
+    if action == "fault":
+        token = str(d.get("token") or "")
+        if not token:
+            return Response(faults.deal(key))
+        if d.get("suspect"):
+            return Response(faults.accuse(key, token, d["suspect"], d.get("done")))
+        return Response(faults.probe(key, token, d.get("probe")))
     raise ValueError("Unknown action.")
 
 

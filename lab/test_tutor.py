@@ -3,20 +3,25 @@
 import io
 import json
 import wave
+from itertools import combinations
 from unittest.mock import patch
 
+import numpy as np
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.test import SimpleTestCase
 from rest_framework.test import APITestCase
 
 from . import showcase
+from .catalog import LIBRARY
 from .models import Experiment, Measurement, Session
-from .tutor import agent, brains, evidence, lessons, oral, rules
+from .spice import SpiceRunner
+from .tutor import agent, brains, evidence, faults, guess, lessons, oral, rules
 from .tutor.circuits import CIRCUITS, solve
 from .tutor.tools import Context
 
 RC, DIODE, BJT = (CIRCUITS[k] for k in ("rc-lowpass", "diode-halfwave", "bjt-bias"))
+BRIDGE, OPAMP = CIRCUITS["bridge-reservoir"], CIRCUITS["opamp-integrator"]
 
 
 def ctx(circuit, question, **values):
@@ -63,6 +68,23 @@ class CircuitTests(SimpleTestCase):
         self.assertAlmostEqual(facts["collector_v"], 4.93, delta=0.02)
         self.assertAlmostEqual(facts["vce"], 3.85, delta=0.02)
         self.assertEqual(BJT.run({"r2": 110000})["facts"]["region"], "saturated")
+
+    def test_bridge_and_integrator_match_the_reviewed_labs(self):
+        for circuit, key in ((BRIDGE, "ee2"), (OPAMP, "ee8")):
+            item = LIBRARY[key]
+            self.assertAlmostEqual(
+                circuit.run()["facts"]["output_vpp"], SpiceRunner().run(item["netlist"], item["config"])["vpp"], places=2
+            )
+        self.assertLess(BRIDGE.run({"c": 100e-6})["facts"]["output_vpp"], 0.6)
+        self.assertGreater(BRIDGE.run({"rl": 560})["facts"]["output_vpp"], 2.5)
+        highest = OPAMP.run({"f": 400, "rf": 22000})["facts"]["output_peak"]
+        self.assertLess(highest, 13)  # a real op-amp on 15 V could still do this
+
+    def test_wire_colors_of_the_bridge_are_right(self):
+        """The page works out both source wires from input and output. ngspice agrees."""
+        net, cfg = BRIDGE.net(BRIDGE.settings()), {"source": "V1", "amplitude": 9, "frequency": 50}
+        a, b, out = (np.array(SpiceRunner().run(net, {**cfg, "output": n})["wave"])[:, 1] for n in ("a", "b", "out"))
+        self.assertLess(np.abs((out + a - b) / 2 - a).max(), 0.01)
 
     def test_hand_curve_agrees_with_bias_point(self):
         t, facts = BJT.transfer(4700), BJT.run()["facts"]
@@ -112,6 +134,58 @@ class EvidenceTests(SimpleTestCase):
         self.assertFalse(self.verdict(RC, 0.6, f=5000)["saveable"])
 
 
+class GuessTests(SimpleTestCase):
+    def say(self, key, number, change):
+        sim = np.array(guess.compare(key, number, [0.0] * 256)["out"])
+        return guess.compare(key, number, change(sim).tolist())["verdict"]
+
+    def test_the_mistake_is_named(self):
+        for key, rounds in guess.ROUNDS.items():
+            with self.subTest(key):
+                self.assertEqual(self.say(key, 0, lambda t: t), "right")
+                self.assertEqual(self.say(key, 0, lambda t: 2 * t.mean() - t), "upside")
+                self.assertEqual(self.say(key, 0, lambda t: np.roll(t, 30)), "time")
+                self.assertEqual(self.say(key, 0, lambda t: t.mean() + 3 * (t - t.mean())), "big")
+            for n in range(len(rounds)):
+                d = guess.deal(key, n)
+                self.assertEqual(len(d["in"]), 256)
+
+    def test_nonsense_is_refused(self):
+        for bad in ([1, 2], ["x"] * 256, [float("nan")] * 256, None, "draw", [1e9] * 256):
+            with self.assertRaises(ValueError):
+                guess.compare("rc-lowpass", 0, bad)
+        with self.assertRaises(ValueError):
+            guess.deal("rc-lowpass", "1")
+
+
+class FaultTests(SimpleTestCase):
+    def test_every_case_can_be_solved_with_two_measurements(self):
+        for key, suspects in faults.SUSPECTS.items():
+            for s in suspects:
+                best = min(len(faults.alike(key, s[0], p)) for p in combinations(faults.PROBES[key], faults.LIMIT))
+                self.assertEqual(best, 1, (key, s[0]))
+
+    def test_proof_is_not_luck(self):
+        with patch.object(faults, "_pick", return_value=faults.SUSPECTS["rc-lowpass"][0]):
+            self.assertIn("0 V", faults.probe("rc-lowpass", "t", "out")["shows"])
+            lucky = faults.accuse("rc-lowpass", "t", "r_open", ["out"])
+            self.assertEqual((lucky["right"], lucky["proved"]), (True, False))
+            self.assertIn("C1 is shorted", lucky["say"])
+            self.assertIn("current through R1", lucky["say"])
+            sure = faults.accuse("rc-lowpass", "t", "r_open", ["out", "i"])
+            self.assertTrue(sure["proved"])
+            self.assertEqual(faults.accuse("rc-lowpass", "t", "c_short", ["out"])["title"], "It could have been.")
+            self.assertEqual(faults.accuse("rc-lowpass", "t", "c_big", ["out"])["title"], "Not this one.")
+
+    def test_the_deal_gives_nothing_away(self):
+        seen = set()
+        for _ in range(60):
+            d = faults.deal("diode-halfwave")
+            seen.add(faults._pick("diode-halfwave", d["token"])[0])
+            self.assertNotIn(faults._pick("diode-halfwave", d["token"])[0], d["token"])
+        self.assertGreater(len(seen), 3)
+
+
 class RulesTests(Silent, SimpleTestCase):
     def test_spoken_commands(self):
         for circuit, words, param, value in (
@@ -121,6 +195,11 @@ class RulesTests(Silent, SimpleTestCase):
             (RC, "what if the frequency is 5 kHz", "f", 5000),
             (DIODE, "set the input to 8 volts", "a", 8),
             (BJT, "set RC to 2.2k", "rc", 2200),
+            (BRIDGE, "set the capacitor to 100 microfarads", "c", 100e-6),
+            (BRIDGE, "Double the capacitor", "c", 44e-6),
+            (BRIDGE, "make the load 560 ohms", "rl", 560),
+            (OPAMP, "Double the frequency", "f", 1000),
+            (OPAMP, "set RF to 2k", "rf", 2000),
         ):
             with self.subTest(words):
                 r = agent.answer(ctx(circuit, words))
@@ -139,7 +218,7 @@ class RulesTests(Silent, SimpleTestCase):
 
     def test_every_built_in_topic_formats(self):
         for key, topics in rules.TOPICS.items():
-            facts = {**CIRCUITS[key].run()["facts"], "lag": 32}
+            facts = {**CIRCUITS[key].run()["facts"], "lag": 32, "ratio": 4.7}
             for _, part, short, more in topics:
                 self.assertIn(part, CIRCUITS[key].parts)
                 self.assertTrue(short.format(**facts))
@@ -299,9 +378,9 @@ class ApiTests(Silent, APITestCase):
         return self.client.post(f"/api/tutor/{path}/", body, format="json")
 
     def lab(self, key):
-        return next(x for x in Experiment.objects.all() if showcase.key_for(x) == key)
+        return next(x for x in Experiment.objects.all() if showcase.key_for(x, showcase.BENCH_KEYS) == key)
 
-    def test_home_lists_three_running_labs(self):
+    def test_home_lists_five_running_labs(self):
         r = self.client.get("/api/tutor/").json()
         self.assertEqual([x["key"] for x in r["labs"]], list(CIRCUITS))
         self.assertTrue(all(len(x["sim"]["out"]) == 256 for x in r["labs"]))
@@ -331,6 +410,28 @@ class ApiTests(Silent, APITestCase):
                 self.assertEqual(r.status_code, 400)
                 self.assertTrue(r.json()["detail"])
 
+    def test_games_over_the_api(self):
+        d = self.post("bridge-reservoir/guess", number=1).json()
+        r = self.post("bridge-reservoir/guess", number=1, points=d["in"]).json()
+        self.assertFalse(r["good"])
+        f = self.post("bjt-bias/fault").json()
+        self.assertNotIn("truth", json.dumps(f))
+        m = self.post("bjt-bias/fault", token=f["token"], probe="in").json()
+        self.assertEqual(len(m["wave"]), 256)
+        self.assertIn("truth", self.post("bjt-bias/fault", token=f["token"], suspect="none", done=["in"]).json())
+        for body in ({"token": "x", "probe": "in"}, {"token": f["token"], "probe": "zz"}, {"token": f["token"], "suspect": "zz"}):
+            self.assertEqual(self.post("bjt-bias/fault", **body).status_code, 400)
+        self.assertEqual(self.post("rc-lowpass/fault", token=f["token"], probe="in").status_code, 400)
+        self.assertEqual((Session.objects.count(), Measurement.objects.count()), (0, 0))
+
+    def test_new_labs_save_to_the_right_reading(self):
+        for key, value in (("bridge-reservoir", 1.86), ("opamp-integrator", 18.4)):
+            card = next(x for x in self.client.get("/api/tutor/").json()["labs"] if x["key"] == key)
+            self.assertTrue(self.post(f"{key}/check", reading=value).json()["saveable"])
+            r = self.client.post(f"/api/labs/{card['id']}/measure/", {"idx": card["reading"], "value": str(value)}, format="json")
+            self.assertEqual(r.status_code, 200, r.data)
+            self.assertEqual(Measurement.objects.latest("pk").status, "inside", key)
+
     def test_closed_to_everyone_else(self):
         self.client.force_authenticate(self.teacher)
         self.assertEqual(self.client.get("/api/tutor/").status_code, 403)
@@ -350,7 +451,7 @@ class ApiTests(Silent, APITestCase):
                 r = self.post(f"{key}/{action}", text="why", reading=1)
                 self.assertEqual(r.status_code, 403, (key, action))
         self.assertEqual(self.post("ask", text="open the diode lab").status_code, 403)
-        self.assertEqual([x["key"] for x in self.client.get("/api/tutor/").json()["labs"]], ["bjt-bias"])
+        self.assertEqual([x["key"] for x in self.client.get("/api/tutor/").json()["labs"]], ["bridge-reservoir", "bjt-bias", "opamp-integrator"])
 
     def test_recordings_are_checked(self):
         from django.core.files.uploadedfile import SimpleUploadedFile

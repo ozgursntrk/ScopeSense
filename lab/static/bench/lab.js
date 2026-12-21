@@ -5,10 +5,31 @@ import { HandCamera } from './hand.js';
 import { math } from './math.js';
 import { call, el, esc, nice, notify, wait } from './net.js';
 import { Paper } from './paper.js';
+import { Fault, Guess } from './play.js';
 import { SoundBench } from './sound.js';
 import { Recorder } from './voice.js';
 
-const MODES = [['learn', 'Learn'], ['try', 'Try'], ['check', 'Check']];
+const MODES = [['learn', 'Learn'], ['try', 'Try'], ['play', 'Play'], ['check', 'Check']];
+const HAND = { // what the tutor says when you become the signal, then when the camera finds you
+  'rc-lowpass': ['You are the signal now. Move slowly, then shake it. Watch what gets through.', 'I can see your hand. Slow first, then fast.'],
+  'diode-halfwave': ['You are the signal now. Try to pull the output below zero.', 'I can see your hand. Now pull it down, below zero.'],
+  'bridge-reservoir': ['You are the signal now. Pump it up and down. Every push tops up the tank.', 'I can see your hand. Pump it, then stop and watch the tank drain.'],
+  'bjt-bias': ['Your hand holds the base now. Find the spot where the output gets stuck.', 'I can see your hand. Raise it slowly until the output sticks.'],
+  'opamp-integrator': ['You are the signal now. Hold still above zero, and watch the output run away.', 'I can see your hand. Hold it still, a little above the middle.'],
+};
+const VOICE = {
+  'rc-lowpass': "Let's send a voice through the filter. Listen to the letter S.",
+  'diode-halfwave': "Let's send a voice through the diode. Half of it goes missing.",
+  'bjt-bias': "Let's send a voice through the transistor. Move the bias and hear it break.",
+  'opamp-integrator': "Let's send a voice through the integrator. It keeps the hum and loses the hiss.",
+};
+const CHIPS = {
+  'rc-lowpass': ['Why is the output late?', 'Double the resistor', 'Find a cutoff of 500 Hz'],
+  'diode-halfwave': ['Why the gap at the top?', 'Set the input to 2 volts', 'How do I smooth it?'],
+  'bridge-reservoir': ['Why four diodes?', 'Double the capacitor', 'Find a ripple of 1 volt'],
+  'bjt-bias': ['Why does the output fall?', 'Make the output 6 volts', 'What is saturation?'],
+  'opamp-integrator': ['Why a ramp?', 'What is a virtual ground?', 'Double the frequency'],
+};
 const ICON = {
   play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
@@ -47,7 +68,7 @@ export class LabView {
 
   leave() {
     clearInterval(this.meter);
-    this.stopLesson(); this.quiet(); this.closeMath();
+    this.stopLesson(); this.endGame(); this.quiet(); this.closeMath();
     this.paper.destroy();
     this.tutor.scene = null;
     this.tutor.stop();
@@ -80,6 +101,10 @@ export class LabView {
       this.shown = this.shown === undefined ? h.value : this.shown + (h.value - this.shown) * 0.5;
       if (Math.abs(this.shown - h.value) < 0.004 * Math.max(1, Math.abs(h.value))) this.shown = h.value;
       value.textContent = `${(+this.shown).toFixed(2)} ${h.unit}`;
+    } else if (p.mode === 'guess') {
+      label.textContent = ''; value.textContent = '';
+    } else if (p.mode === 'mystery') {
+      label.textContent = p.probing ? p.probing.name : ''; value.textContent = p.probing ? p.probing.shows : '';
     } else if (p.mode === 'sound') {
       label.textContent = 'You hear it';
       value.textContent = this.sound?.wet === false ? 'before the circuit' : 'after the circuit';
@@ -93,21 +118,23 @@ export class LabView {
       value.textContent = `${Math.abs(s.out).toFixed(2)} V`;
     }
     const slow = p.slowed;
-    this.stage.querySelector('.pace').textContent = p.mode === 'sound' ? 'Real speed' : this.key === 'bjt-bias' && p.mode === 'generator' ? '' : `Slowed ${(+slow.toPrecision(2)).toLocaleString('en-US')} times`;
+    this.stage.querySelector('.pace').textContent = p.mode === 'sound' ? 'Real speed' : p.mode === 'guess' || p.mode === 'mystery' ? '' : this.key === 'bjt-bias' && p.mode === 'generator' ? '' : `Slowed ${(+slow.toPrecision(2)).toLocaleString('en-US')} times`;
   }
 
   // ---- modes
 
   go(mode, first = false) {
     if (mode === this.mode) return;
-    this.stopLesson(); this.quiet(); this.oral = null; this.closeCard();
+    const played = this.mode === 'play' && Object.entries(this.values).some(([id, v]) => v !== this.lab.params.find((p) => p.id === id).nominal);
+    this.stopLesson(); this.endGame(); this.quiet(); this.oral = null; this.closeCard();
+    if (played) this.perform([{ reset: true }]);
     this.paper.point(null); this.paper.forget(); this.paper.release();
     this.mode = mode;
     this.node.dataset.mode = mode;
     this.onMode?.(mode);
     const swap = () => {
       this.tray.innerHTML = '';
-      this.tray.append(mode === 'learn' ? this.learnTray() : mode === 'try' ? this.tryTray() : this.checkTray());
+      this.tray.append(mode === 'learn' ? this.learnTray() : mode === 'try' ? this.tryTray() : mode === 'play' ? this.playTray() : this.checkTray());
     };
     if (document.startViewTransition && !first) { const t = document.startViewTransition(swap); t.ready.catch(() => {}); t.finished.catch(() => {}); } else swap();
     if (mode === 'learn') {
@@ -117,15 +144,12 @@ export class LabView {
         this.tutor.say(`Last time one idea was missing: ${past.missing.idea}. Want to try that question again?`, { quiet: true, chips: [{ label: 'Ask me again', run: () => this.startOral(past.missing.question) }, go] });
       } else this.tutor.say(this.lab.question, { quiet: true, chips: [go, ...this.chips().slice(0, 2)] });
     } else if (mode === 'try') this.tutor.say('Drag a slider, or tell me what to change.', { quiet: true, chips: this.chips() });
+    else if (mode === 'play') this.tutor.say('Three ways to find out if you really get it.', { clip: 'play', quiet: this.told.has('play'), chips: [] }), this.told.add('play');
     else this.tutor.say("Type what your scope shows. I'll tell you what it proves.", { clip: `${this.told.has('check') ? '' : 'check'}`, quiet: this.told.has('check'), chips: this.chips() }), this.told.add('check');
   }
 
   chips() {
-    return {
-      'rc-lowpass': ['Why is the output late?', 'Double the resistor', 'Find a cutoff of 500 Hz'],
-      'diode-halfwave': ['Why the gap at the top?', 'Set the input to 2 volts', 'How do I smooth it?'],
-      'bjt-bias': ['Why does the output fall?', 'Make the output 6 volts', 'What is saturation?'],
-    }[this.key];
+    return CHIPS[this.key];
   }
 
   // ---- learn
@@ -251,7 +275,7 @@ export class LabView {
 
   tryTray() {
     const bjt = this.key === 'bjt-bias';
-    const sources = [['generator', bjt ? 'At rest' : 'Generator'], ...(bjt ? [['wiggle', 'Small signal']] : []), ['hand', 'Your hand'], ['voice', 'A voice']];
+    const sources = [['generator', bjt ? 'At rest' : 'Generator'], ...(bjt ? [['wiggle', 'Small signal']] : []), ['hand', 'Your hand'], ...(VOICE[this.key] ? [['voice', 'A voice']] : [])];
     const t = el(`<div class="try">
       <div class="sources" role="group" aria-label="Where the signal comes from">${sources.map(([id, n]) => `<button type="button" data-source="${id}" aria-pressed="${id === 'generator'}">${n}</button>`).join('')}</div>
       <div class="sliders">${this.lab.params.map((p) => this.slider(p)).join('')}</div>
@@ -316,6 +340,7 @@ export class LabView {
     this.tray.querySelectorAll('[data-source]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.source === id));
     this.node.dataset.source = id;
     if (id === 'generator') { this.paper.setMode('generator'); this.usualExtra(); return; }
+    if (id === 'voice' && !VOICE[this.key]) { this.source('hand'); return; }
     if (this.key === 'bjt-bias') await this.needTransfer();
     if (id === 'wiggle') { this.paper.setMode('wiggle'); this.usualExtra(); this.tutor.say('A small wiggle on the base becomes a big one at the collector, upside down.', { chips: this.chips() }); return; }
     if (id === 'hand') {
@@ -324,7 +349,7 @@ export class LabView {
       b.onclick = () => this.camera(b);
       this.extra.innerHTML = '';
       this.extra.append(b);
-      this.tutor.say({ 'rc-lowpass': 'You are the signal now. Move slowly, then shake it. Watch what gets through.', 'diode-halfwave': 'You are the signal now. Try to pull the output below zero.', 'bjt-bias': 'Your hand holds the base now. Find the spot where the output gets stuck.' }[this.key], { clip: `${this.key}-hand`, chips: this.chips() });
+      this.tutor.say(HAND[this.key][0], { clip: `${this.key}-hand`, chips: this.chips() });
       return;
     }
     this.voiceSource();
@@ -338,7 +363,7 @@ export class LabView {
       if (y === null) return;
       if (!eye.found1) {
         eye.found1 = true;
-        this.tutor.say({ 'rc-lowpass': 'I can see your hand. Slow first, then fast.', 'diode-halfwave': 'I can see your hand. Now pull it down, below zero.', 'bjt-bias': 'I can see your hand. Raise it slowly until the output sticks.' }[this.key], { chips: this.chips() });
+        this.tutor.say(HAND[this.key][1], { chips: this.chips() });
       }
       this.paper.setHand(y);
     });
@@ -377,7 +402,7 @@ export class LabView {
     this.extra.append(rec, ab);
     const s = this.sound;
     const buffer = await s.load('/static/bench/voice/sample.mp3').catch(() => null);
-    await this.tutor.say({ 'rc-lowpass': "Let's send a voice through the filter. Listen to the letter S.", 'diode-halfwave': "Let's send a voice through the diode. Half of it goes missing.", 'bjt-bias': "Let's send a voice through the transistor. Move the bias and hear it break." }[this.key], { clip: `${this.key}-voice`, chips: this.chips() });
+    await this.tutor.say(VOICE[this.key], { clip: `${this.key}-voice`, chips: this.chips() });
     if (this.sound === s && buffer && !s.playing && !r) { s.play(buffer); s.hear(true); }
   }
 
@@ -393,13 +418,48 @@ export class LabView {
 
   checkTray() {
     const t = el('<div class="check"></div>');
-    const more = el(`<div class="more"><button type="button" data-oral>Explain it out loud</button>${this.hasGame ? '<button type="button" data-net>Beat the neural net</button>' : ''}<button type="button" data-card>My lab card</button></div>`);
+    const more = el(`<div class="more"><button type="button" data-oral>Explain it out loud</button><button type="button" data-card>My lab card</button></div>`);
     more.querySelector('[data-oral]').onclick = () => this.startOral();
-    more.querySelector('[data-net]')?.addEventListener('click', () => this.startGame());
     more.querySelector('[data-card]').onclick = () => labCard(this, this.name);
     t.append(readingPanel(this), more);
     return t;
   }
+
+  // ---- play
+
+  playTray() {
+    const t = el(`<div class="play">
+      <button type="button" data-guess><b>Draw your guess</b><span>You draw the output. Then the circuit does.</span></button>
+      <button type="button" data-fault><b>Find the fault</b><span>One hidden fault, two measurements.</span></button>
+      ${this.hasGame ? '<button type="button" data-net><b>Beat the neural net</b><span>Five broken waves. You against PyTorch.</span></button>' : ''}</div>`);
+    t.querySelector('[data-guess]').onclick = () => this.startGuess();
+    t.querySelector('[data-fault]').onclick = () => this.startFault();
+    t.querySelector('[data-net]')?.addEventListener('click', () => this.startGame());
+    return t;
+  }
+
+  openGame(Kind) {
+    if (this.mode !== 'play') { this.told.add('play'); this.go('play', true); }
+    this.endGame(); this.tutor.stop(); this.paper.point(null); this.paper.release();
+    this.match = new Kind(this, this.tray, () => {
+      this.match = null;
+      this.paper.point(null); this.paper.onPen = null; this.paper.setMode('generator');
+      this.tray.replaceChildren(this.playTray());
+      this.perform([{ reset: true }]);
+      this.tutor.say('What next?', { quiet: true, chips: [{ label: 'Quiz me', run: () => this.startOral() }] });
+    });
+    this.node.dataset.match = Kind === Guess ? 'guess' : 'fault';
+    this.match.start().catch((e) => { notify(e.message); this.match?.leave(); });
+  }
+
+  startGuess() { this.openGame(Guess); }
+
+  startFault() {
+    const go = () => this.openGame(Fault);
+    if (this.lab.params.some((p) => this.values[p.id] !== p.nominal)) this.perform([{ reset: true }]).then(go); else go();
+  }
+
+  endGame() { if (this.match) { this.match.stop(); this.match = null; this.paper.onPen = null; } delete this.node.dataset.match; }
 
   // What this student did here before. Kept in this browser only, and easy to forget.
   recall() { try { return JSON.parse(localStorage.getItem(`bench:${this.name}:${this.key}`)) || {}; } catch { return {}; } }
@@ -436,6 +496,8 @@ export class LabView {
       if (a.lesson) { if (a.lesson !== 'resume') this.lessonAt = 0; this.play(); handled = true; }
       if (a.source) { this.source(a.source); handled = true; }
       if (a.oral) { this.startOral(); handled = true; }
+      if (a.guess) { this.startGuess(); handled = true; }
+      if (a.fault) { this.startFault(); handled = true; }
       if (a.net) { if (this.hasGame) this.startGame(); else notify('The waveform game needs PyTorch on this computer.'); handled = true; }
     }
     return handled;

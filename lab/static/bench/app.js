@@ -108,19 +108,19 @@ function home() {
   current?.leave(); current = null;
   header();
   view.className = 'home';
-  view.innerHTML = `<div class="top"><h1>Three circuits, running right now.</h1><a href="/classic/">More labs and exams</a></div><div class="strips">${data.labs.map((l) => `
+  view.innerHTML = `<div class="top"><h1>${['No', 'One', 'Two', 'Three', 'Four', 'Five'][data.labs.length]} circuit${data.labs.length === 1 ? '' : 's'}, running right now.</h1><a href="/classic/">More labs and exams</a></div><div class="strips">${data.labs.map((l) => `
     <a class="strip" href="#/${l.key}/learn" data-key="${l.key}"><div><h2>${esc(l.title)}</h2><p>${esc(l.question)}</p></div><span><canvas aria-hidden="true"></canvas></span></a>`).join('')
     || '<p class="none">No practice labs are open. Ask your instructor to publish one, or use the classic view.</p>'}</div>`;
   strips = data.labs.map((l, k) => {
     const node = view.querySelectorAll('.strip')[k], sim = l.preview || l.sim;
-    const s = new Strip(node.querySelector('canvas'), sim, { volts: l.preview ? 3.2 : l.volts, cycle: [2.2, 2.6, 3][k] });
+    const s = new Strip(node.querySelector('canvas'), sim, { volts: l.preview ? 3.2 : l.volts, cycle: [2.2, 2.6, 2.4, 3, 2.8][k] || 2.5 });
     node.addEventListener('pointerenter', () => { s.want = 2; });
     node.addEventListener('pointerleave', () => { s.want = 1; });
     return s;
   });
   tutor.scene = null;
   tutor.stop();
-  tutor.say('Pick a circuit, or tell me what you want to learn.', { quiet: true, chips: ['Teach me how a diode works', 'How does a filter work?', 'Explain the transistor'] });
+  tutor.say('Pick a circuit, or tell me what you want to learn.', { quiet: true, chips: ['Teach me how a diode works', 'How does a power supply work?', 'Explain the transistor'] });
   tutor.perform = async (actions) => {
     const to = actions.find((a) => a.lab);
     if (!to) return false;

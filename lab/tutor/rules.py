@@ -4,8 +4,8 @@ import re
 
 from .tools import nice
 
-NUMBER = r"(\d+(?:[.,]\d+)?)\s*(k|m|kilo|mega|milli)?\s*-?\s*(ohms?|Ω|hertz|hz|volts?|v|percent|%)?(?![a-z0-9])"
-SCALE = {"k": 1e3, "kilo": 1e3, "mega": 1e6, "milli": 1e-3}
+NUMBER = r"(\d+(?:[.,]\d+)?)\s*(k|m|kilo|mega|milli|micro|u)?\s*-?\s*(ohms?|farads?|f\b|Ω|hertz|hz|volts?|v|percent|%)?(?![a-z0-9])"
+SCALE = {"u": 1e-6, "micro": 1e-6, "k": 1e3, "kilo": 1e3, "mega": 1e6, "milli": 1e-3}
 WORDS = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
     "eight": 8, "nine": 9, "ten": 10, "twenty": 20, "fifty": 50, "hundred": 100,
@@ -13,6 +13,14 @@ WORDS = {
 PARAMS = {
     "rc-lowpass": {"r": r"resist|\br ?1\b|\br one\b|pipe", "f": r"frequen|hertz|\bhz\b|signal|input|\bit\b"},
     "diode-halfwave": {"r": r"resist|\br ?1\b|load", "a": r"input|amplitude|peak|signal|volt|\bit\b"},
+    "bridge-reservoir": {
+        "c": r"capacit|\bc ?1\b|reservoir|tank|farad",
+        "rl": r"\br ?l\b|load|resist|\bit\b",
+    },
+    "opamp-integrator": {
+        "rf": r"\br ?f\b|resist|feedback|leak",
+        "f": r"frequen|hertz|\bhz\b|signal|input|\bit\b",
+    },
     "bjt-bias": {
         "rc": r"\br ?c\b|collector resist|top resist",
         "r2": r"\br ?2\b|\br two\b|resist|base|push|handle|\bit\b",
@@ -21,6 +29,8 @@ PARAMS = {
 GOALS = {
     "rc-lowpass": [(r"cut.?off|corner", "r", "cutoff_hz"), (r"output|out\b", "r", "output_vpp")],
     "diode-halfwave": [(r"output|out\b|peak", "a", "output_peak"), (r"current", "r", "peak_current_ma")],
+    "bridge-reservoir": [(r"ripple|output|out\b", "c", "output_vpp"), (r"current", "rl", "load_current_ma")],
+    "opamp-integrator": [(r"output|out\b|ramp|swing", "f", "output_vpp")],
     "bjt-bias": [(r"current", "r2", "collector_current_ma"), (r"collector|output|out\b", "r2", "collector_v")],
 }
 
@@ -59,6 +69,37 @@ TOPICS = {
          "It conducts for about {conducting_percent:.0f}% of each cycle."),
         (r"use|real|life|charger|where", "out", "Chargers and power supplies start with a step like this.", ""),
     ],
+    "bridge-reservoir": [
+        (r"why.*four|4 diodes|bridge|which diode|pair|both half|full.?wave", "D1", "The diodes work in pairs. Whichever side is high, two of them send it to the same output.",
+         "D1 and D4 carry one half, D2 and D3 carry the other."),
+        (r"drop|gap|lost|less than|lower than|missing volt", "D1", "The current passes two diodes on every trip, so the peak loses {two_diode_drops:.2f} V.", "A single diode would lose only half of that."),
+        (r"why.*(100|twice|double)|how often|hundred", "out", "Both halves of the wave refill the tank, so it is topped up twice in every cycle.", "At 50 Hz that means one refill every 10 milliseconds."),
+        (r"(remove|without|unplug|take out).*(capacit|c ?1|reservoir)", "C1", "Without the reservoir the output falls to zero between the bumps.", ""),
+        (r"ripple|smooth|steady|flat|sag|dip|bump", "C1", "The ripple is {output_vpp:.2f} Vpp. It is how far the tank drains before the next refill.",
+         "A bigger capacitor or a lighter load makes it smaller."),
+        (r"current|pulse|amp", "RL", "The load takes about {load_current_ma:.1f} mA all the time. The diodes refill the tank in short pulses.", "They conduct for only {charging_percent:.0f}% of the time."),
+        (r"capacit|c ?1|reservoir|tank", "C1", "C1 is a tank. It fills at every peak and feeds the load in between.", ""),
+        (r"load|\br ?l\b|resist", "RL", "RL stands for whatever you power. A smaller resistor drains the tank faster.", ""),
+        (r"probe|where.*(measure|connect)|ac coupl", "out", "Measure across the load. Use AC coupling if you only want the ripple.", ""),
+        (r"why|happen|shape", "C1", "Between two peaks the diodes are shut, and the tank alone feeds the load. So the output sags a little.", ""),
+        (r"use|real|life|charger|where", "out", "This is inside almost every simple power supply.", ""),
+    ],
+    "opamp-integrator": [
+        (r"virtual|zero volts|same voltage|minus|inverting|ground", "inv", "The op-amp moves its output until this point sits at zero. So it acts like ground, without being connected to it.", ""),
+        (r"why.*(ramp|triangle|straight|line)|ramp|triangle|slope", "CF", "A steady input gives a steady current. A steady current fills the capacitor at a steady rate. That is a straight ramp.",
+         "The steepest part climbs {steepest_v_per_ms:.0f} volts every millisecond."),
+        (r"upside|invert|opposite|down when", "out", "Current flows in, so the output must pull the other side of the capacitor down. That turns the ramp upside down.", ""),
+        (r"(remove|without|unplug|take out).*(resist|r ?f)|drift|leak|r ?f\b|feedback resist", "RF", "RF lets the sum leak away slowly. Without it, the smallest offset would push the output to the supply.",
+         "It leaks with a time constant of {leak_time_ms:.2g} milliseconds."),
+        (r"curve|bent|round|not straight", "RF", "The leak through RF bends the ramp. The higher the output, the faster it leaks.", ""),
+        (r"smaller|shrink|frequen|fast|high", "CF", "A faster square wave leaves less time to climb, so the ramp stays smaller.", ""),
+        (r"capacit|c ?f", "CF", "CF collects the input current. The voltage across it is the sum so far.", ""),
+        (r"resist|r ?i|current", "RI", "RI turns 2 V into a steady 2 mA, because its other end sits at zero volts.", ""),
+        (r"op.?amp|amplif|triangle symbol|u ?1", "U1", "The op-amp pushes its output wherever it must, to keep its two inputs equal.", ""),
+        (r"probe|where.*(measure|connect)", "out", "Measure at the output of the op-amp, with the black lead on ground.", ""),
+        (r"why|happen|shape|add|sum|integra", "CF", "The capacitor adds up the input over time. High input, the output keeps moving. That is an integral.", ""),
+        (r"use|real|life|where", "out", "Integrators turn acceleration into speed, and they measure charge and light.", ""),
+    ],
     "bjt-bias": [
         (r"gain|how much bigger|amplif.*much", "RC", "Roughly RC divided by RE, so about {ratio:.1f} times, and upside down.",
          "That rule of thumb ignores the small resistance inside the emitter."),
@@ -78,15 +119,17 @@ TOPICS = {
 }  # fmt: skip
 
 LABS = (
+    ("bridge-reservoir", r"bridge|reservoir|ripple|smooth|full.?wave|power suppl|charger"),
+    ("opamp-integrator", r"op.?amp|integrat|ramp|virtual ground"),
     ("rc-lowpass", r"\brc\b|filter|low.?pass|capacitor|frequenc"),
-    ("diode-halfwave", r"diode|rectif|charger|half.?wave"),
+    ("diode-halfwave", r"diode|rectif|half.?wave"),
     ("bjt-bias", r"transistor|\bbjt\b|bias|amplif|collector"),
 )
 
 
 def digits(text):
     """'two point two kilo ohms' -> '2.2 kilo ohms'. Good enough for spoken values."""
-    text = text.lower().replace("μ", "u").replace("kiloohm", "kilo ohm").replace("kilohertz", "kilo hertz")
+    text = text.lower().replace("μ", "u").replace("µ", "u").replace("microfarad", "micro farad").replace("kiloohm", "kilo ohm").replace("kilohertz", "kilo hertz")
     text = re.sub(r"\b(" + "|".join(WORDS) + r")\b", lambda m: str(WORDS[m[1]]), text)
     text = re.sub(r"(\d+)\s+point\s+(\d+)", r"\1.\2", text)
     text = re.sub(r"(\d+) 100\b", lambda m: str(int(m[1]) * 100), text)
@@ -110,6 +153,8 @@ def param_for(ctx, text, unit=""):
         return "f"
     if unit.startswith("v") and "a" in options:
         return "a"
+    if unit.startswith("f") and "c" in options:
+        return "c"
     return next((p for p, words in options.items() if re.search(words, text)), None)
 
 
@@ -155,6 +200,8 @@ def command(ctx):
                 if param == "r2" and factor in (2, 0.5) and not re.search(r"doubl|twice|hal", t):
                     factor = 1.3 if factor == 2 else 0.75  # the base is a sensitive handle
                 return [call("change_part", param=param, value=now * factor)]
+        if got and param == "c" and got[0] >= 1:
+            got = (got[0] * 1e-6, "f")  # "make it 100" can only mean microfarads here
         if got and re.search(r"=|\bto\b|\bset\b|\bmake\b|\bat\b|what if|try|chang|use|with|\bis\b", t):
             return [call("change_part", param=param, value=got[0])]
     for words, tool in (
@@ -164,6 +211,8 @@ def command(ctx):
         (r"\b(play|run|resume|unfreeze)\b(?!.*lesson)|keep going", "run"),
         (r"\bmath|formula|equation|derive|calculat", "show_math"),
         (r"quiz|test me|exam|ask me|question me", "quiz_me"),
+        (r"\b(draw|sketch|guess|predict)", "draw_a_guess"),
+        (r"\bfault|broken|detective|trouble.?shoot|debug", "find_the_fault"),
         (r"neural|beat|game|challenge", "beat_the_net"),
         (r"\bhear|listen|sound|my voice", "hear_it"),
         (r"\bhand\b|mouse|be the signal|camera", "hand_signal"),
@@ -189,6 +238,8 @@ def after(ctx, steps):
             "lesson": "Let's walk through it.",
             "math": "Here is the math, with your numbers in it.",
             "oral": "Say it in your own words. Three questions.",
+            "guess": "Here is the pen. Draw the output you expect.",
+            "fault": "One part of this circuit is lying. Two measurements to catch it.",
             "net": "You against the neural network. Five waveforms.",
             "reset": "Back to where we started.",
             "hold": "Frozen. Drag the paper to look around.",
@@ -216,6 +267,10 @@ def after(ctx, steps):
         return f"{start}the output {verb} {f['output_vpp']:.2f} Vpp.{limit}"
     if k == "diode-halfwave":
         return f"{start}the output peaks at {f['output_peak']:.2f} V.{limit}"
+    if k == "bridge-reservoir":
+        return f"{start}the ripple is {f['output_vpp']:.2f} Vpp around {f['output_mean']:.1f} V.{limit}"
+    if k == "opamp-integrator":
+        return f"{start}the output swings {f['output_vpp']:.2f} Vpp.{limit}"
     tail = " The transistor is saturated." if f.get("region") == "saturated" else ""
     return f"{start}the collector rests at {f['collector_v']:.2f} V.{tail}{limit}"
 
@@ -240,6 +295,8 @@ def topic(ctx):
 FIXED = {
     "rc-lowpass": (r"capacit|\bc ?1\b", "C1 stays at 100 nF in this lab. Changing R1 does the same job."),
     "diode-halfwave": (r"diode|\bd ?1\b|frequen", "That part is fixed in this lab. You can change the input and R1."),
+    "bridge-reservoir": (r"diode|\bd ?[1-4]\b|frequen|input", "That part is fixed in this lab. You can change C1 and RL."),
+    "opamp-integrator": (r"capacit|\bc ?f\b|\br ?i\b|input resist|op.?amp", "That part is fixed in this lab. You can change RF and the frequency."),
     "bjt-bias": (r"\br ?1\b|\br ?e\b|supply|transistor", "That part is fixed in this lab. You can change R2 and RC."),
 }
 
@@ -254,7 +311,7 @@ def small_talk(ctx):
         return last or "Press play and I'll start from the beginning."
     if re.search(r"^(hi|hello|hey)\b|what can you do|who are you|^help", t):
         if ctx.circuit is None:
-            return "I teach circuits by running them. Ask about a filter, a diode or a transistor."
+            return "I teach circuits by running them. Ask about a filter, a diode, a power supply, a transistor or an op-amp."
         return "Ask me why something happens, tell me to change a part, or give me a reading to judge."
     if ctx.circuit and re.search(r"\b(set|change|make|increase|decrease|raise|lower|double|halve|swap|replace)\b", t):
         words, answer = FIXED[ctx.circuit.key]

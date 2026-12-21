@@ -3,11 +3,11 @@
 import { call, el, esc, nice, notify, wait } from './net.js';
 
 export function readingPanel(lab) {
-  const unit = lab.key === 'bjt-bias' ? 'V' : 'Vpp';
+  const { unit, ask } = lab.lab, takesPhotos = ['rc-lowpass', 'diode-halfwave'].includes(lab.key);
   const box = el(`<div class="reading">
-    <form><label for="reading">${lab.key === 'bjt-bias' ? 'Collector voltage on your meter' : 'Output on your scope'}</label>
+    <form><label for="reading">${esc(ask)}</label>
       <span class="field"><input id="reading" inputmode="decimal" autocomplete="off" required><b>${unit}</b></span>
-      <button class="main" type="submit">Check it</button>${lab.key === 'bjt-bias' ? '' : '<button type="button" data-photo>Use a photo</button>'}</form>
+      <button class="main" type="submit">Check it</button>${takesPhotos ? '<button type="button" data-photo>Use a photo</button>' : ''}</form>
     <div class="scale" aria-hidden="true"></div>
   </div>`);
   const form = box.querySelector('form'), input = box.querySelector('input');
@@ -31,7 +31,7 @@ export function readingPanel(lab) {
       }
       if (r.saveable) {
         chips.push({ label: 'Save to my lab record', run: async () => {
-          await call(`labs/${lab.lab.id}/measure`, { idx: 0, value: String(v) });
+          await call(`labs/${lab.lab.id}/measure`, { idx: lab.lab.reading, value: String(v) });
           lab.saved = v;
           lab.tutor.say(`Saved. ${v} ${unit} is in your lab record.`, { chips: lab.chips() });
         } });
@@ -254,12 +254,13 @@ export class Game {
 export function labCard(lab, name) {
   const { log } = lab, f = lab.sim.facts, reads = log.filter((l) => l.kind === 'reading');
   const oral = log.filter((l) => l.kind === 'oral').at(-1), game = log.filter((l) => l.kind === 'game').at(-1);
+  const faults = log.filter((l) => l.kind === 'fault'), guess = log.filter((l) => l.kind === 'guess').reduce((a, l) => ({ good: a.good + l.good, of: a.of + l.of }), { good: 0, of: 0 });
   const words = { confirmed: 'Proves the output', undecided: 'Proves nothing yet', elsewhere: 'Wrong place', off: 'Out of range' };
   const set = (s) => lab.lab.params.map((p) => `${p.label} ${nice(s[p.id], p.unit)}`).join(', ');
   const box = el(`<dialog class="card" aria-label="Lab card"><article>
     <header><h2>${esc(lab.lab.title)}</h2><p>${esc(name)}, ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</p></header>
     <section><h3>What I measured</h3>${reads.length ? `<table><tr><th>Reading</th><th>Circuit</th><th>What it showed</th></tr>${reads.map((r) => `<tr><td>${nice(r.reading)} ${r.unit}</td><td>${esc(set(r.settings))}</td><td>${words[r.verdict]}. ${esc(r.title)}</td></tr>`).join('')}</table>` : '<p>No readings yet. Open Check and type what your scope shows.</p>'}</section>
-    <section><h3>What I can explain</h3>${oral ? `<p>${oral.heard} of ${oral.of} ideas, in my own words.${oral.missing.length ? ` Still to learn: ${esc(oral.missing.join('. '))}.` : ''}</p>` : '<p>Spoken exam not tried yet.</p>'}${game ? `<p>Waveform faults: I found ${game.you} of ${game.of}, the neural network ${game.net}.</p>` : ''}</section>
+    <section><h3>What I can explain</h3>${oral ? `<p>${oral.heard} of ${oral.of} ideas, in my own words.${oral.missing.length ? ` Still to learn: ${esc(oral.missing.join('. '))}.` : ''}</p>` : '<p>Spoken exam not tried yet.</p>'}${guess.of ? `<p>Drawn before seeing it: ${guess.good} of ${guess.of} outputs right.</p>` : ''}${faults.length ? `<p>Fault cases: ${faults.filter((x) => x.right).length} of ${faults.length} solved, ${faults.filter((x) => x.right && x.proved).length} with proof.</p>` : ''}${game ? `<p>Waveform faults: I found ${game.you} of ${game.of}, the neural network ${game.net}.</p>` : ''}</section>
     <section><h3>In my own words</h3><textarea rows="3" maxlength="600" placeholder="I thought… I measured… I changed my mind because…"></textarea></section>
     <footer><p>Circuit now: ${esc(set(lab.settings()))}. ${esc(lab.sim.headline.label)} ${nice(lab.sim.headline.value)} ${lab.sim.headline.unit}, from ngspice.</p>
     <div><button type="button" data-close>Close</button><button type="button" class="main" data-print>Print or save as PDF</button></div></footer></article></dialog>`);

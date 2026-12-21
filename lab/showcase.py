@@ -10,6 +10,8 @@ from .catalog import LIBRARY
 from .spice import parse, scalar
 
 SHOWCASE_KEYS = ("rc-lowpass", "diode-halfwave", "bjt-bias")
+# The student bench runs two more labs from the same reviewed EE315 manuals.
+BENCH_KEYS = (*SHOWCASE_KEYS, "bridge-reservoir", "opamp-integrator")
 
 _RC_SOURCE = (
     "Probe out across C1. R1 is in series with the input. At the cutoff the magnitude is "
@@ -91,6 +93,8 @@ _SPECS = {
     "rc-lowpass": _rc_spec(),
     "diode-halfwave": _library_spec("ee1"),
     "bjt-bias": _library_spec("ee3dc"),
+    "bridge-reservoir": _library_spec("ee2"),
+    "opamp-integrator": _library_spec("ee8"),
 }
 
 
@@ -126,11 +130,11 @@ def is_eligible(lab):
         return False
 
 
-def key_for(lab):
+def key_for(lab, keys=SHOWCASE_KEYS):
     """Return the showcase key for the single deterministic canonical record."""
     if getattr(lab, "pk", None) is None or not is_eligible(lab):
         return None
-    for key in SHOWCASE_KEYS:
+    for key in keys:
         spec = _SPECS[key]
         if not matches_identity(lab, spec):
             continue

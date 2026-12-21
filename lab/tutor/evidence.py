@@ -39,6 +39,23 @@ def candidates(key, facts):
             ("out", "the average of the output", facts["output_mean"],
              "Switch the scope to peak-to-peak."),
         ]  # fmt: skip
+    if key == "bridge-reservoir":
+        return [
+            ("out", "the ripple", facts["output_vpp"], ""),
+            ("out", "the steady part of the output", facts["output_mean"],
+             "Switch the scope to AC coupling. Then only the ripple is left."),
+            ("out", "the top of the output", facts["output_peak"],
+             "Measure from the lowest point of the ripple to the highest, not from zero."),
+            ("V1", "the full input", facts["input_vpp"], "Move the probe to the far side of the bridge."),
+        ]  # fmt: skip
+    if key == "opamp-integrator":
+        return [
+            ("out", "the output", facts["output_vpp"], ""),
+            ("in", "the input", facts["input_vpp"], "Move the probe to the output of the op-amp."),
+            ("out", "the peak of the output", facts["output_peak"],
+             "Measure from the lowest point to the highest, not from zero."),
+            ("out", "the RMS of the output", facts["output_rms"], "Switch the scope to peak-to-peak."),
+        ]  # fmt: skip
     return [
         ("out", "the collector to ground", facts["collector_v"], ""),
         ("RC", "the drop across RC", facts["rc_drop"], "Put the black lead on ground, not on the supply."),
@@ -51,10 +68,9 @@ def candidates(key, facts):
 
 def next_experiment(circuit, values):
     """The nearest setting where the target and its look-alike stop overlapping."""
-    if circuit.key == "rc-lowpass":
-        for f in STEPS_HZ:
-            if f <= values["f"]:
-                continue
+    if circuit.key in ("rc-lowpass", "opamp-integrator"):
+        up = [f for f in STEPS_HZ if f > values["f"]]
+        for f in up or (500,):
             facts = circuit.run({**values, "f": f})["facts"]
             if not _overlap(facts["output_vpp"], facts["input_vpp"]):
                 return {"param": "f", "value": f, "label": f"Try {f / 1000:g} kHz" if f >= 1000 else f"Try {f} Hz"}
@@ -70,7 +86,7 @@ def check(circuit, values, reading):
     values = circuit.settings(values)
     facts = circuit.run(values)["facts"]
     options = candidates(circuit.key, facts)
-    unit = "V" if circuit.key == "bjt-bias" else "Vpp"
+    unit = circuit.unit
     _, name, target, _ = options[0]
     hits = [o for o in options[1:] if _inside(reading, o[2])]
     good = _inside(reading, target, 0.015 if circuit.key == "bjt-bias" else 0)

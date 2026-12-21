@@ -4,6 +4,7 @@ import json
 import re
 
 from . import brains, rules
+from .circuits import CIRCUITS
 from .tools import TOOLS, nice, run
 
 MAX_STEPS = 4
@@ -89,7 +90,7 @@ def known_numbers(ctx, steps):
     if ctx.circuit:
         for p in ctx.circuit.params:
             allowed.update((p.low, p.high, p.nominal))
-        allowed.update({1e-7, 10.0, 220e3, 1e3})  # fixed parts printed on the schematic
+        allowed.update({1e-7, 10.0, 220e3, 1e3, 50.0, 2.0, 9.0})  # fixed parts printed on the schematic
     return allowed
 
 
@@ -106,7 +107,7 @@ def unbacked(text, allowed):
 
 def _brief(ctx, steps, note=""):
     c = ctx.circuit
-    state = {"lab": "none open yet. Labs: rc-lowpass, diode-halfwave, bjt-bias"}
+    state = {"lab": "none open yet. Labs: " + ", ".join(CIRCUITS)}
     if c:
         state = {
             "lab": c.title,
@@ -145,7 +146,7 @@ def _rules_answer(ctx):
         part, short, more = found
         return _pack(ctx, [run(ctx, {"tool": "point_at", "part": part})], short, more, SOURCE_RULES)
     if ctx.circuit is None:
-        say = "Open a lab first. Do you want the filter, the diode or the transistor?"
+        say = "Open a lab first. Pick one on the left, or say its name."
     else:
         first = ctx.circuit.params[0].label
         say = f"I don't have a good answer to that. Try asking why the output looks like this, or tell me to change {first}."

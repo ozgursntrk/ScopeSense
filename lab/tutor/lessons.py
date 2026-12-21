@@ -12,6 +12,8 @@ A lesson is a list of steps. Each step says one thing and does something on the 
   ask         wait for the student's answer
 """
 
+from .guess import ROUNDS
+
 LESSONS = {
     "rc-lowpass": [
         {"id": "build", "do": [{"build": True}],
@@ -94,6 +96,64 @@ LESSONS = {
          "simple": "In the middle it can move both ways. That is how a whisper becomes a loudspeaker. Now steer it with your own hand.",
          "engineer": "Bias it near the middle and it can swing both ways. That is the heart of every amplifier stage. Now steer it with your own hand."},
     ],
+    "bridge-reservoir": [
+        {"id": "build", "do": [{"build": True}],
+         "simple": "Four diodes, one capacitor, and something to power.",
+         "engineer": "A full-wave bridge rectifier, a reservoir capacitor, and a load."},
+        {"id": "right", "do": [{"hold": "up"}, {"point": "D1", "note": "open"}],
+         "simple": "When the left side is high, the current leaves through this diode.",
+         "engineer": "On the positive half cycle, D 1 and D 4 conduct."},
+        {"id": "left", "do": [{"hold": "down"}, {"point": "D2", "note": "open"}],
+         "simple": "When it flips, the other pair takes over. The output still gets pushed the same way.",
+         "engineer": "On the negative half cycle, D 2 and D 3 conduct. The load current keeps its direction."},
+        {"id": "bumps", "do": [{"play": True}, {"set": {"c": 2.2e-6}}, {"point": "C1"}],
+         "simple": "With a tiny capacitor you can see the bumps. Both halves count now, but it is not steady.",
+         "engineer": "With only two microfarads, the rectified half cycles are still visible."},
+        {"id": "tank", "do": [{"ghost": True}, {"set": {"c": 2.2e-5}}, {"point": "C1", "note": "tank"}],
+         "simple": "Now a bigger one. It is a water tank. It fills at every peak and feeds the load in between.",
+         "engineer": "Ten times more capacitance. It charges near the peaks and discharges into the load in between."},
+        {"id": "ask", "do": [{"point": "RL"}],
+         "simple": "Your turn. If the load takes more current, what happens to the ripple?",
+         "engineer": "Your turn. If I lower the load resistance, what happens to the ripple?",
+         "ask": {"choices": ["It grows", "It shrinks", "Nothing changes"], "right": 0,
+                 "yes": "Right. A thirsty load drains the tank faster.",
+                 "no": "Think of the tank. A thirsty load drains it faster. Watch."}},
+        {"id": "heavy", "do": [{"ghost": True}, {"set": {"rl": 560}}, {"point": "out"}],
+         "simple": "There. More current out, deeper dips.",
+         "engineer": "At five hundred and sixty ohms the discharge is steeper, so the ripple grows."},
+        {"id": "life", "do": [{"reset": True}],
+         "simple": "This is the inside of a simple power supply. Now pump the tank with your own hand.",
+         "engineer": "Pick the capacitor from the ripple you can accept. Now pump it with your own hand."},
+    ],
+    "opamp-integrator": [
+        {"id": "build", "do": [{"build": True}],
+         "simple": "One op-amp, two resistors, one capacitor. Together they can add.",
+         "engineer": "An inverting integrator. The capacitor sits in the feedback path."},
+        {"id": "ground", "do": [{"point": "inv", "note": "stays at 0 V"}],
+         "simple": "Look at this point. The op-amp works all the time to keep it at zero volts.",
+         "engineer": "This is the virtual ground. Feedback keeps the two inputs at the same voltage."},
+        {"id": "current", "do": [{"hold": "up"}, {"point": "RI", "note": "steady flow"}],
+         "simple": "So while the input is high, the same current flows through here. Not more, not less.",
+         "engineer": "So the current through the input resistor depends only on the input. Here it is two milliamps."},
+        {"id": "ramp", "do": [{"play": True}, {"point": "CF", "note": "adds it up"}],
+         "simple": "All of it lands on the capacitor. It fills at a steady pace, and that draws a ramp.",
+         "engineer": "That current has nowhere to go but the capacitor, so the output changes at a constant rate."},
+        {"id": "ask", "do": [{"point": "V1"}],
+         "simple": "Your turn. If the square wave switches faster, what happens to the ramps?",
+         "engineer": "Your turn. If I raise the frequency, what happens to the output swing?",
+         "ask": {"choices": ["They shrink", "They grow", "Nothing changes"], "right": 0,
+                 "yes": "Yes. Less time to climb before it has to turn around.",
+                 "no": "Watch. There is less time to climb before it has to turn around."}},
+        {"id": "faster", "do": [{"ghost": True}, {"set": {"f": 1500}}, {"point": "out"}],
+         "simple": "Same speed of climbing, less time. So the ramps are smaller.",
+         "engineer": "Same slope, a third of the time, so roughly a third of the swing."},
+        {"id": "leak", "do": [{"reset": True}, {"ghost": True}, {"set": {"rf": 1500}}, {"point": "RF", "note": "leak"}],
+         "simple": "This resistor is a small leak. Make the leak bigger, and the circuit forgets faster than it adds.",
+         "engineer": "R F gives the capacitor a discharge path. Make it small, and the output settles instead of ramping."},
+        {"id": "life", "do": [{"reset": True}],
+         "simple": "Phones use this idea to turn shaking into speed. Now hold your hand above zero, and watch it add up.",
+         "engineer": "Integrators sit inside filters, converters and motion sensors. Now hold your hand above zero, and watch it add up."},
+    ],
 }  # fmt: skip
 
 # The same circuits as a conversation, for listening on the way to the lab.
@@ -135,6 +195,34 @@ PODCAST = {
         ("Mia", "And if I keep pushing?", [{"set": {"r2": 110000}}]),
         ("Leo", "Fully open. Saturated. The output is stuck, and your music sounds terrible.", [{"point": "Q1", "note": "stuck"}]),
         ("Mia", "So park it in the middle, and let it swing.", [{"reset": True}, {"wiggle": True}]),
+    ],
+    "bridge-reservoir": [
+        ("Mia", "One diode throws away half of the wave. That feels like a waste.", [{"build": True}]),
+        ("Leo", "It is. So use four, and catch both halves.", [{"point": "D1"}]),
+        ("Mia", "Four diodes for one little current?", []),
+        ("Leo", "They work in pairs. When the left side is high, these two open.", [{"hold": "up"}, {"point": "D1", "note": "open"}]),
+        ("Mia", "And when it flips, the other two take over.", [{"hold": "down"}, {"point": "D2", "note": "open"}]),
+        ("Leo", "Exactly. The load never notices. It always gets pushed the same way.", [{"play": True}, {"point": "RL"}]),
+        ("Mia", "But it is still bumpy. My phone would hate that.", [{"set": {"c": 2.2e-6}}]),
+        ("Leo", "So add a tank. It fills at every peak, and feeds the load in between.", [{"ghost": True}, {"set": {"c": 2.2e-5}}, {"point": "C1", "note": "tank"}]),
+        ("Mia", "Then why not a giant one, every time?", [{"set": {"c": 2.2e-4}}]),
+        ("Leo", "Because it refills in one short, violent gulp. The diodes have to survive that.", [{"point": "D1"}]),
+        ("Mia", "And in the lab? What do people get wrong?", [{"reset": True}]),
+        ("Leo", "They read the steady voltage and call it ripple. The ripple is only the wobble on top.", [{"point": "out"}]),
+    ],
+    "opamp-integrator": [
+        ("Mia", "Okay, this one scares me. A circuit that does calculus?", [{"build": True}]),
+        ("Leo", "It does one thing. It adds up whatever you feed it. Like a bathtub.", [{"point": "CF", "note": "bathtub"}]),
+        ("Mia", "So the input is the tap.", [{"point": "RI", "note": "tap"}]),
+        ("Leo", "And the op-amp makes sure the tap never feels the water level. That's its whole job.", [{"point": "inv", "note": "always 0 V"}]),
+        ("Mia", "Wait, so while the input is steady, the output keeps moving?", [{"hold": "up"}, {"point": "out"}]),
+        ("Leo", "Yes! Steady tap, rising water. That's why a square wave turns into ramps.", [{"play": True}]),
+        ("Mia", "Upside down, though.", []),
+        ("Leo", "Always. Push the input up, and the output slides down.", []),
+        ("Mia", "What's this extra resistor for?", [{"point": "RF"}]),
+        ("Leo", "A tiny leak. Without it, one small error keeps adding up until the output hits the ceiling.", [{"point": "RF", "note": "leak"}]),
+        ("Mia", "And if the leak is too big?", [{"ghost": True}, {"set": {"rf": 1500}}]),
+        ("Leo", "Then the tub empties faster than it fills, and it forgets how to add.", []),
     ],
 }  # fmt: skip
 
@@ -192,6 +280,40 @@ ORAL = {
              {"id": "clip", "label": "Otherwise the signal clips", "words": ["clip", "satur", "cut", "distort", "flat", "stuck"]}],
          "model": "In the middle it can swing up and down. Too close to either end and the signal gets clipped."},
     ],
+    "bridge-reservoir": [
+        {"id": "pairs", "q": "Why does the output never go negative, even when the input does?",
+         "ideas": [
+             {"id": "pair", "label": "Two diodes conduct at a time, and the pairs take turns", "words": ["two", "pair", "other", "turn", "switch", "swap"]},
+             {"id": "same", "label": "The load current always flows the same way", "words": ["same way", "same direction", "one direction", "one way", "direction", "never reverse"]}],
+         "model": "The diodes conduct in pairs. When the input flips, the other pair takes over, so the current through the load always flows in the same direction."},
+        {"id": "ripple", "q": "What makes the ripple smaller, and why does that work?",
+         "ideas": [
+             {"id": "cap", "label": "A bigger capacitor or a lighter load", "words": ["capacit", "bigger", "larger", "less current", "light", "higher resist"]},
+             {"id": "drain", "label": "It loses less voltage before the next refill", "words": ["drain", "discharg", "empt", "store", "hold", "refill", "between", "slower", "less voltage"]}],
+         "model": "A bigger capacitor, or a load that takes less current. Then the capacitor loses less voltage before the next peak refills it."},
+        {"id": "reading", "q": "Your meter shows almost seven volts, and you write it down as the ripple. What went wrong?",
+         "ideas": [
+             {"id": "dc", "label": "That is the steady voltage, not the ripple", "words": ["dc", "steady", "average", "mean", "constant", "level"]},
+             {"id": "ac", "label": "Ripple is the peak-to-peak wobble, so use AC coupling", "words": ["ac", "peak to peak", "peak-to-peak", "wobble", "variation", "lowest", "highest", "coupling"]}],
+         "model": "I measured the steady part of the output. The ripple is only the change from the lowest to the highest point. AC coupling on the scope shows just that."},
+    ],
+    "opamp-integrator": [
+        {"id": "ramp", "q": "Why does a square wave turn into ramps?",
+         "ideas": [
+             {"id": "steady", "label": "A steady input gives a steady current", "words": ["steady current", "constant current", "same current", "current is constant", "current stays", "current"]},
+             {"id": "fill", "label": "So the capacitor voltage changes at a steady rate", "words": ["steady rate", "constant rate", "charg", "fill", "linear", "straight", "adds up", "accumulat"]}],
+         "model": "While the input is steady, the current through the input resistor is steady too. That current charges the capacitor at a constant rate, and that is a straight ramp."},
+        {"id": "ground", "q": "What is special about the minus input of the op-amp here?",
+         "ideas": [
+             {"id": "zero", "label": "It stays at zero volts", "words": ["zero", "ground", "0 v", "same voltage", "equal"]},
+             {"id": "why", "label": "Because the op-amp moves its output to keep it there", "words": ["feedback", "output", "op-amp", "op amp", "opamp", "keeps", "adjust", "corrects", "holds"]}],
+         "model": "It stays at zero volts, without being wired to ground. Through the feedback, the op-amp moves its output until both inputs match."},
+        {"id": "leak", "q": "What would happen without the resistor RF?",
+         "ideas": [
+             {"id": "drift", "label": "Small errors would keep adding up", "words": ["error", "offset", "drift", "add", "accumulat", "build"]},
+             {"id": "rail", "label": "The output would run into the supply", "words": ["satur", "supply", "rail", "limit", "maximum", "stuck", "ceiling", "clip"]}],
+         "model": "Every small offset would keep adding up, and the output would drift until it hits the supply. RF lets the old charge leak away."},
+    ],
 }  # fmt: skip
 
 EXTRA = {
@@ -201,6 +323,11 @@ EXTRA = {
     "rc-lowpass-voice": "Let's send a voice through the filter. Listen to the letter S.",
     "diode-halfwave-voice": "Let's send a voice through the diode. Half of it goes missing.",
     "bjt-bias-voice": "Let's send a voice through the transistor. Move the bias and hear it break.",
+    "bridge-reservoir-hand": "You are the signal now. Pump it up and down. Every push tops up the tank.",
+    "opamp-integrator-hand": "You are the signal now. Hold still above zero, and watch the output run away.",
+    "opamp-integrator-voice": "Let's send a voice through the integrator. It keeps the hum and loses the hiss.",
+    "play": "Three ways to find out if you really get it.",
+    "fault": "One part of this circuit may be lying. You get two measurements. Choose well.",
     "check": "Type what your scope shows. I'll tell you what it proves.",
     "oral": "Say it in your own words. I'm listening for ideas, not perfect English.",
     "game": "You against the neural network. Which fault do you see?",
@@ -237,6 +364,9 @@ def spoken_lines():
     for key, talk in PODCAST.items():
         for n, (_, text, _) in enumerate(talk):
             lines[f"{key}-talk{n}"] = text
+    for key, rounds in ROUNDS.items():
+        for n, (_, ask, _) in enumerate(rounds):
+            lines[f"{key}-guess{n}"] = ask
     for key, questions in ORAL.items():
         for q in questions:
             lines[f"{key}-oral-{q['id']}"] = q["q"]
