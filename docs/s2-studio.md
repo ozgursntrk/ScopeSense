@@ -245,7 +245,7 @@ Test layers are explicit:
   Practice tools, zero module mounts and zero API calls.
 
 Final local results (`tmp/shots/s2-studio-evidence.json`, run
-`2026-12-21T19-32-53-440Z`, ~74 s):
+`2026-12-21T19-38-10-337Z`, ~74 s):
 
 - `tools/test_s1_workspace.js`: **20 checks, 20 passed, 0 failed**
   (`tmp/shots/s1-02-evidence.json`). Feedback heights remain 350 / 350 / 218 /
