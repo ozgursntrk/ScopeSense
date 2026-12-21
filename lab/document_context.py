@@ -105,8 +105,94 @@ def make_evidence(
     return item
 
 
-def ensure_evidence_fields(record, evidence=None, *, default_type="explicit_instruction"):
-    """Fill missing top-level evidence fields from the primary evidence item."""
+CONFIDENCE_CATEGORIES = ("explicit", "derived", "ambiguous", "conflicting")
+
+
+def _clamp_confidence(value):
+    try:
+        return round(max(0.0, min(1.0, float(value))), 3)
+    except (TypeError, ValueError):
+        return None
+
+
+def make_confidence_profile(
+    *,
+    explicit=None,
+    derived=None,
+    ambiguous=None,
+    conflicting=None,
+    overall=None,
+    method="primary_evidence",
+):
+    """Keep explicit, derived, ambiguous and conflicting confidence separate.
+
+    ``overall`` is the value exposed in top-level/evidence ``confidence``.
+    When omitted it falls back to the minimum available component so derived,
+    ambiguous or conflicting information never looks more certain than the
+    parsing categories that produced it.
+    """
+    profile = {
+        "explicit": _clamp_confidence(explicit),
+        "derived": _clamp_confidence(derived),
+        "ambiguous": _clamp_confidence(ambiguous),
+        "conflicting": _clamp_confidence(conflicting),
+        "method": str(method or "primary_evidence"),
+    }
+    resolved_overall = _clamp_confidence(overall)
+    if resolved_overall is None:
+        available = [
+            profile[name]
+            for name in CONFIDENCE_CATEGORIES
+            if profile.get(name) is not None
+        ]
+        resolved_overall = min(available) if available else 0.5
+    profile["overall"] = resolved_overall
+    return profile
+
+
+def _default_confidence_profile(record):
+    confidence = _clamp_confidence(record.get("confidence"))
+    if confidence is None:
+        confidence = 0.5
+    evidence_type = str(record.get("evidence_type") or "").lower()
+    has_conflict = "conflict" in evidence_type or bool(record.get("conflicts"))
+    has_ambiguity = any(
+        token in evidence_type
+        for token in (
+            "ambiguous",
+            "suggestion",
+            "proximity",
+            "unverified",
+            "rejected",
+            "example",
+            "negated",
+            "conditional",
+            "warning",
+        )
+    ) or bool(record.get("requires_instructor_confirmation"))
+    derived = "derived" in evidence_type or "inherited" in evidence_type or bool(
+        record.get("derived_fields")
+    )
+    return make_confidence_profile(
+        explicit=confidence if not (has_conflict or has_ambiguity) else None,
+        derived=confidence if derived else None,
+        ambiguous=confidence if has_ambiguity else None,
+        conflicting=confidence if has_conflict else None,
+        overall=confidence,
+        method="default_primary_evidence",
+    )
+
+
+def ensure_evidence_fields(record, evidence=None, *, default_type="explicit_instruction", sync=True):
+    """Fill missing top-level evidence fields and keep confidence consistent.
+
+    Other top-level evidence fields may legitimately carry a more specific
+    summary (for example a suggestion ambiguity reason) than the primary table
+    evidence, so only missing fields are filled from the primary evidence.
+    Confidence, however, must agree with the primary evidence item: the old
+    implementation only filled missing keys, which let records initialized
+    with ``confidence=0.0`` expose 0.0 while their evidence reported 0.9.
+    """
     if not isinstance(record, dict):
         return record
     evidence_list = evidence
@@ -127,6 +213,34 @@ def ensure_evidence_fields(record, evidence=None, *, default_type="explicit_inst
                 record[field] = False
             else:
                 record[field] = None
+    if primary and sync and "confidence" in primary and primary["confidence"] is not None:
+        record_conf = _clamp_confidence(record.get("confidence"))
+        primary_conf = _clamp_confidence(primary["confidence"])
+        if record_conf is None or (record_conf == 0.0 and primary_conf):
+            record["confidence"] = primary_conf
+        elif record_conf != primary_conf:
+            # Record-level aggregation (e.g. a proximity suggestion with its
+            # own lower confidence) is authoritative; reflect the same value
+            # in the primary evidence item so both views agree.
+            primary["confidence"] = record_conf
+    if not isinstance(record.get("confidence_profile"), dict):
+        record["confidence_profile"] = _default_confidence_profile(record)
+    else:
+        profile = dict(record["confidence_profile"])
+        overall = _clamp_confidence(profile.get("overall"))
+        if overall is None:
+            overall = _clamp_confidence(record.get("confidence"))
+        if overall is not None:
+            profile["overall"] = overall
+            record["confidence"] = overall
+        for category in CONFIDENCE_CATEGORIES:
+            if category in profile and profile[category] is not None:
+                profile[category] = _clamp_confidence(profile[category])
+        profile.setdefault("method", "primary_evidence")
+        final_conf = _clamp_confidence(record.get("confidence"))
+        if final_conf is not None:
+            profile["overall"] = final_conf
+        record["confidence_profile"] = profile
     return record
 
 
@@ -256,9 +370,11 @@ def find_table_refs(text):
     refs = []
     seen = set()
     for match in re.finditer(
-        r"(?i)(?<![A-Za-z])" + TABLE_WORD + r"\s*(\d+[A-Za-z]?)", src
+        r"(?i)(?<![A-Za-z])" + TABLE_WORD
+        + r"\s*(?P<number>\d+[A-Za-z]?|[IVXLC]+)(?![A-Za-z0-9])",
+        src,
     ):
-        number = match.group(1).upper()
+        number = match.group("number").upper()
         key = (number, match.start())
         if key in seen:
             continue
@@ -966,7 +1082,10 @@ _VALUE_HEADER_WORDS = {
     "kapasitans",
     "enduktans",
 }
-_TABLE_CAPTION_RE = re.compile(r"^(?:Table|Tablo)\s*(\d+[A-Za-z]?)\s*[.:\-–—]?\s*(.*)$", re.I)
+_TABLE_CAPTION_RE = re.compile(
+    r"^(?:Table|Tablo)\s*(\d+[A-Za-z]?|[IVXLC]+)(?![A-Za-z0-9])\s*[.:\-–—]?\s*(.*)$",
+    re.I,
+)
 _TABLE_SCOPE_RE = re.compile(
     r"(?i)(?:^|\b)(?:component\s+values?|values?\s+for|fixed\s+values?|nominal\s+values?|"
     r"bileşen\s+değerleri|değerleri|değerler)(?:\s|$|:)"
@@ -1559,7 +1678,7 @@ def parse_component_changes(text):
     # Turkish: R1'i 4.7k ile değiştir / R1 yerine 4.7k kullan / R1 değerini 4.7k yap.
     for match in re.finditer(
         r"(?i)(?<![A-Za-z0-9])" + _DESIGNATOR_CAPTURE
-        + r"(?:'?[iıuü]|’?[iıuü])?\s+" + _CHANGE_VALUE_RE
+        + r"(?:'?y?[iıuü]|’?y?[ıiuü])?\s+" + _CHANGE_VALUE_RE
         + r"\s+(?:ile|yerine)\s*(?:değiştir\w*|kullan\w*|koy\w*|yap\w*|değiş\w*)?",
         sentence,
     ):
@@ -1567,7 +1686,7 @@ def parse_component_changes(text):
         add_change(designator, raw_value, sentence, matched_text=match.group(0))
     for match in re.finditer(
         r"(?i)(?<![A-Za-z0-9])" + _DESIGNATOR_CAPTURE
-        + r"(?:'?[iıuü]|’?[iıuü])?\s+(?:değerini|degeri)?\s*" + _CHANGE_VALUE_RE
+        + r"(?:'?y?[iıuü]|’?y?[ıiuü])?\s+(?:değerini|degeri)?\s*" + _CHANGE_VALUE_RE
         + r"\s*(?:olarak|yap\w*|değiştir\w*|kullan\w*)?",
         sentence,
     ):

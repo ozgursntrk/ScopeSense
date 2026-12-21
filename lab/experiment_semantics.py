@@ -33,6 +33,7 @@ import re
 from collections import defaultdict
 
 from . import document_context as dc
+from . import instruction_scope as scope_engine
 from . import value_evidence
 
 SIGNAL_FIELDS = (
@@ -253,6 +254,10 @@ def _signal_setting_sentence(text):
 def _record_evidence(record, page, text, evidence_type="explicit_instruction", confidence=0.95, ambiguity=None, requires=False):
     evidence = dc.make_evidence(page, text, record.get("figure_ref"), evidence_type, confidence, ambiguity, requires)
     record["evidence"] = [evidence]
+    # Keep the exposed top-level confidence and the primary evidence item in
+    # lockstep (the old code left the pre-initialised 0.0 value in place).
+    for field in dc.EVIDENCE_FIELDS:
+        record[field] = evidence[field]
     dc.ensure_evidence_fields(record, [evidence])
     return record
 
@@ -1185,22 +1190,33 @@ def _parse_frequency_settings(text, record, used_spans):
         record["ambiguity_reasons"].append("conflicting_frequency_values")
 
 
-def _parse_signal_sentence(text, page=1, previous=None):
+def _parse_signal_sentence(text, page=1, previous=None, scope=None):
     raw = _clean_text(text)
     record = _empty_signal_record(page)
     record["source_text"] = raw
     if not raw:
         return None
-    relative = _parse_initial_amplitude_factor(raw)
-    if not _signal_setting_sentence(raw) and not relative:
+    if scope is None:
+        scope = scope_engine.analyze_instruction_scope(raw, page=page)
+    auto_clauses = scope.get("auto_applicable_clauses") or []
+    if not auto_clauses:
+        # Prohibitions, conditionals, hypothetical examples, optional actions,
+        # warnings, historical observations and restrictions are not active
+        # signal-generator settings.
+        return None
+    action_text = (scope.get("operative_text") or "").strip()
+    if not action_text:
+        return None
+    relative = _parse_initial_amplitude_factor(action_text)
+    if not _signal_setting_sentence(action_text) and not relative:
         return None
     used_spans = []
     # Parse supplies/offsets/resistances before amplitude voltages so their
     # number spans are excluded from signal amplitude matching.
-    _parse_supply_settings(raw, record, used_spans)
-    _parse_resistance_settings(raw, record, used_spans)
-    _parse_voltage_settings(raw, record, used_spans)
-    _parse_frequency_settings(raw, record, used_spans)
+    _parse_supply_settings(action_text, record, used_spans)
+    _parse_resistance_settings(action_text, record, used_spans)
+    _parse_voltage_settings(action_text, record, used_spans)
+    _parse_frequency_settings(action_text, record, used_spans)
     _convert_voltage_record(record)
     # Apply relative amplitude change, if any.
     if relative:
@@ -1243,11 +1259,35 @@ def _parse_signal_sentence(text, page=1, previous=None):
         or "voltage_qualifier_peak_vpp_rms_unspecified" in record["ambiguity_reasons"]
     )
     record["requires_instructor_confirmation"] = requires
+    record["scope_kind"] = scope.get("scope_kind")
+    record["scope_kinds"] = list(scope.get("scope_kinds") or [])
+    record["operative"] = True
+    record["auto_applicable"] = True
+    record["preserved_targets"] = list(scope.get("preserved_targets") or [])
+    record["negated_targets"] = list(scope.get("negated_targets") or [])
+    record["restrictions"] = list(scope.get("restrictions") or [])
+    record["scope_conditions"] = list(scope.get("conditions") or [])
+    record["scope_warnings"] = list(scope.get("warnings") or [])
     evidence_type = "relative_change" if relative and "relative_change" in record["explicit_fields"] else "explicit_instruction"
-    if record.get("derived_fields"):
+    conflicts_present = bool(record.get("conflicts"))
+    explicit_confidence = 0.95 if record.get("explicit_fields") else None
+    derived_confidence = 0.9 if record.get("derived_fields") else None
+    ambiguous_confidence = 0.6 if requires and not conflicts_present else None
+    conflicting_confidence = 0.4 if conflicts_present else None
+    if conflicts_present:
+        confidence = 0.4
+    elif record.get("derived_fields"):
         confidence = 0.9 if not requires else 0.6
     else:
         confidence = 0.95 if not requires else 0.6
+    record["confidence_profile"] = dc.make_confidence_profile(
+        explicit=explicit_confidence,
+        derived=derived_confidence,
+        ambiguous=ambiguous_confidence,
+        conflicting=conflicting_confidence,
+        overall=confidence,
+        method="signal_settings",
+    )
     figure_ref = None
     refs = dc.find_figure_refs(raw)
     if len(refs) == 1:
@@ -1296,8 +1336,15 @@ def _extract_from_units(units, *, start_page=None):
     for unit in units:
         page = int(start_page if start_page is not None else unit.get("page", 1))
         text = unit.get("text", "")
-        relative_only = bool(_parse_initial_amplitude_factor(text))
-        record = _parse_signal_sentence(text, page=page, previous=state if relative_only else None)
+        scope = scope_engine.analyze_instruction_scope(text, page=page)
+        action_text = (scope.get("operative_text") or "").strip()
+        relative_only = bool(action_text and _parse_initial_amplitude_factor(action_text))
+        record = _parse_signal_sentence(
+            text,
+            page=page,
+            previous=state if relative_only else None,
+            scope=scope,
+        )
         if record is None:
             continue
         settings.append(record)
@@ -1867,12 +1914,26 @@ def _unit_is_variant_like(sentence, record, component_names=None):
     return bool(actions)
 
 
-def _parse_variant_instruction(
-    text, unit, circuit, base_values, base_conditions, component_names
+def _parse_variant_core(
+    text,
+    unit,
+    circuit,
+    base_values,
+    base_conditions,
+    component_names,
+    *,
+    parse_text=None,
+    scope=None,
+    extra_preserved=None,
+    forced_scope=None,
+    scope_clause=None,
 ):
-    """Build one variant record for one instruction unit."""
+    """Build one variant record from already-scoped action text."""
     sentence = str(text or "").strip()
     if not sentence:
+        return []
+    parse_sentence = str(parse_text if parse_text is not None else sentence).strip()
+    if not parse_sentence:
         return []
     # Pure inheritance definitions belong to cross-page value resolution.
     if re.search(
@@ -1884,11 +1945,11 @@ def _parse_variant_instruction(
     component_names = component_names or _base_component_names(circuit, base_values)
     base_values = dict(base_values or (circuit or {}).get("component_values") or {})
     base_conditions = dict(base_conditions or {})
-    signal_record = _parse_signal_sentence(sentence, page=unit.get("page", 1)) or {}
+    signal_record = _parse_signal_sentence(parse_sentence, page=unit.get("page", 1)) or {}
     actions = []
     component_overrides = {}
     component_removals = []
-    preserved_constraints = []
+    preserved_constraints = list(extra_preserved or [])
     conflicts = {}
     explicit_preserve_re = re.compile(
         r"(?i)\b(?:without\s+changing|do\s+not\s+change|don't\s+change|keep|leave|retain|"
@@ -1896,17 +1957,17 @@ def _parse_variant_instruction(
         r"\b([A-Za-z][A-Za-z0-9]{1,8})\s+(?:unchanged|remains?\s+unchanged|"
         r"stays?\s+unchanged|is\s+not\s+changed|de[ğg]i[şs]meden|sabit\s+kal\w*)\b"
     )
-    for match in explicit_preserve_re.finditer(sentence):
+    for match in explicit_preserve_re.finditer(parse_sentence):
         name = match.group(1) or match.group(2)
         if dc._is_designator_token(name):
             preserved_constraints.append(name)
-    component_changes = dc.parse_component_changes(sentence)
+    component_changes = dc.parse_component_changes(parse_sentence)
     if component_changes and not re.search(
-        r"(?i)\b(?:replace|change|swap|update|set|now|becomes?|is\s+changed|"
+        r"(?i)\b(?:replace|change|swap|update|set|use|now|becomes?|is\s+changed|"
         r"is\s+replaced|will\s+be|should\s+be|reduce|increase|decrease|raise|lower|"
         r"de[ğg]i[şs]tir\w*|ayarla\w*|kullan\w*|yap\w*|art[ıi]r\w*|azalt\w*|"
-        r"d[uü][şs][uü]r\w*)\b",
-        sentence,
+        r"d[uü][şş][uü]r\w*)\b",
+        parse_sentence,
     ):
         component_changes = [
             change
@@ -1916,7 +1977,7 @@ def _parse_variant_instruction(
                 r"(?i)\s*"
                 + re.escape(str(change.get("component")))
                 + r"\s*=\s*\S+\s*[.,;]?\s*",
-                sentence,
+                parse_sentence,
             )
         ]
     set_values = defaultdict(list)
@@ -1959,7 +2020,7 @@ def _parse_variant_instruction(
             }
         )
         component_overrides[designator] = value
-    structural_actions = dc._parse_component_actions(sentence, component_names)
+    structural_actions = dc._parse_component_actions(parse_sentence, component_names)
     for action in structural_actions:
         action_type = action.get("type")
         if action_type == "short_component":
@@ -2015,7 +2076,7 @@ def _parse_variant_instruction(
                 component_removals.append(designator)
                 component_overrides.pop(designator, None)
     condition_actions, _condition_conflicts = _variant_condition_actions(
-        sentence, signal_record, base_conditions
+        parse_sentence, signal_record, base_conditions
     )
     conditions = {}
     condition_changes = {}
@@ -2159,7 +2220,7 @@ def _parse_variant_instruction(
             for action in actions
         )
     ):
-        unspecified = _unspecified_change_action(sentence, component_names)
+        unspecified = _unspecified_change_action(parse_sentence, component_names)
         if unspecified:
             actions.append(unspecified)
     unresolved_actions = [
@@ -2284,6 +2345,24 @@ def _parse_variant_instruction(
             for action in actions
         )
     )
+    if forced_scope == "conditional":
+        status = "conditional"
+        auto_applicable = False
+        applies_to_simulation = False
+        requires = True
+        ambiguity = "conditional_instruction"
+    elif forced_scope == "alternative":
+        status = "alternative"
+        auto_applicable = False
+        applies_to_simulation = False
+        requires = True
+        ambiguity = "alternative_configuration"
+    elif forced_scope == "student_selected":
+        status = "suggestion"
+        auto_applicable = False
+        applies_to_simulation = False
+        requires = True
+        ambiguity = ambiguity or "student_selected_value"
     label_parts = []
     for name, value in component_overrides.items():
         label_parts.append(f"{name}={value}")
@@ -2310,6 +2389,52 @@ def _parse_variant_instruction(
         elif atype == "disconnect_load":
             label_parts.append("disconnect load")
     label = "; ".join(dict.fromkeys(part for part in label_parts if part)) or sentence[:120]
+    if status == "explicit" and not requires:
+        confidence = 0.92
+    elif status in ("suggestion", "explicit"):
+        confidence = 0.6
+    elif status in ("conditional", "alternative"):
+        confidence = 0.55
+    else:
+        confidence = 0.42
+    if status == "explicit":
+        evidence_type = "explicit_variant_instruction"
+    elif status == "conditional":
+        evidence_type = "conditional_variant_instruction"
+    elif status == "alternative":
+        evidence_type = "alternative_variant_instruction"
+    else:
+        evidence_type = "ambiguous_variant_instruction"
+    clause_info = scope_clause or {}
+    conditional_flag = bool(
+        forced_scope == "conditional" or clause_info.get("conditional")
+    )
+    alternative_flag = bool(
+        forced_scope == "alternative" or clause_info.get("alternative")
+    )
+    explicit_confidence = 0.92 if status == "explicit" and not requires else None
+    if status in ("suggestion", "conditional", "alternative") and not conflicts:
+        explicit_confidence = 0.9 if actions else None
+    ambiguous_confidence = (
+        0.6
+        if status in ("suggestion", "conditional", "alternative", "student_selected")
+        or (requires and not conflicts)
+        else None
+    )
+    conflicting_confidence = 0.42 if conflicts or status == "ambiguous" else None
+    derived_confidence = (
+        0.9
+        if (condition_changes.get("input_amplitude") or {}).get("resolved_fields")
+        else None
+    )
+    confidence_profile = dc.make_confidence_profile(
+        explicit=explicit_confidence,
+        derived=derived_confidence,
+        ambiguous=ambiguous_confidence,
+        conflicting=conflicting_confidence,
+        overall=confidence,
+        method="experiment_variant",
+    )
     variant = {
         "id": f"variant:p{unit.get('page', 1)}:o{unit.get('order', 0)}:{len(label)}",
         "kind": "experiment_variant",
@@ -2328,23 +2453,30 @@ def _parse_variant_instruction(
         "preserved_fields": preserved_fields,
         "preserved_components": preserved_components,
         "preserved_component_constraints": sorted(set(preserved_constraints)),
+        "preserved_targets": list((scope or {}).get("preserved_targets") or []),
         "conflicts": conflicts,
         "status": status,
         "auto_applicable": auto_applicable,
         "applies_to_simulation": applies_to_simulation,
+        "scope_kind": forced_scope or "operative",
+        "scope_kinds": list((scope or {}).get("scope_kinds") or []),
+        "sentence_scope_kind": (scope or {}).get("scope_kind"),
+        "operative": forced_scope is None,
+        "conditional": conditional_flag,
+        "condition_text": clause_info.get("condition_text") if conditional_flag else None,
+        "condition_polarity": clause_info.get("condition_polarity") if conditional_flag else None,
+        "condition_marker": clause_info.get("condition_marker") if conditional_flag else None,
+        "alternative": alternative_flag,
+        "optional": bool(clause_info.get("optional")),
+        "restriction_bounds": list(
+            clause_info.get("restriction_bounds") or []
+        ),
         "source_page": unit.get("page", 1),
         "source_text": sentence,
         "figure_ref": circuit.get("figure_ref") if circuit else None,
-        "evidence_type": (
-            "explicit_variant_instruction"
-            if status == "explicit"
-            else "ambiguous_variant_instruction"
-        ),
-        "confidence": (
-            0.92
-            if status == "explicit" and not requires
-            else (0.6 if status in ("suggestion", "explicit") else 0.42)
-        ),
+        "evidence_type": evidence_type,
+        "confidence": confidence,
+        "confidence_profile": confidence_profile,
         "ambiguity_reason": ambiguity,
         "requires_instructor_confirmation": bool(requires or conflicts),
         "evidence": [],
@@ -2361,6 +2493,87 @@ def _parse_variant_instruction(
     variant["evidence"] = [evidence]
     dc.ensure_evidence_fields(variant, [evidence])
     return [variant]
+
+
+def _parse_variant_instruction(
+    text, unit, circuit, base_values, base_conditions, component_names
+):
+    """Scope-aware variant extraction for one instruction sentence."""
+    sentence = str(text or "").strip()
+    if not sentence:
+        return []
+    page = unit.get("page", 1) if isinstance(unit, dict) else 1
+    figure_ref = (circuit or {}).get("figure_ref")
+    scope = scope_engine.analyze_instruction_scope(
+        sentence, page=page, figure_ref=figure_ref
+    )
+    clauses = scope.get("clauses") or []
+    operative = [
+        clause
+        for clause in clauses
+        if clause.get("scope_kind") == "operative"
+        and clause.get("operative")
+        and clause.get("auto_applicable")
+    ]
+    preserved = list(scope.get("preserved_targets") or [])
+    results = []
+    if operative:
+        parse_text = " ; ".join(
+            (clause.get("action_text") or clause.get("text") or "").strip()
+            for clause in operative
+            if (clause.get("action_text") or clause.get("text"))
+        ).strip()
+        parsed = _parse_variant_core(
+            sentence,
+            unit,
+            circuit,
+            base_values,
+            base_conditions,
+            component_names,
+            parse_text=parse_text,
+            scope=scope,
+            extra_preserved=preserved,
+        )
+        for item in parsed:
+            item["preserved_targets"] = list(
+                dict.fromkeys(
+                    list(item.get("preserved_targets") or []) + preserved
+                )
+            )
+            results.extend([item])
+    candidate_kinds = {"conditional", "alternative", "student_selected"}
+    for clause in clauses:
+        kind = clause.get("scope_kind")
+        if kind not in candidate_kinds:
+            continue
+        action_text = (
+            clause.get("action_text") or clause.get("text") or ""
+        ).strip()
+        if not action_text:
+            continue
+        parsed = _parse_variant_core(
+            sentence,
+            unit,
+            circuit,
+            base_values,
+            base_conditions,
+            component_names,
+            parse_text=action_text,
+            scope=scope,
+            extra_preserved=preserved,
+            forced_scope=kind,
+            scope_clause=clause,
+        )
+        for item in parsed:
+            item["preserved_targets"] = list(
+                dict.fromkeys(
+                    list(item.get("preserved_targets") or []) + preserved
+                )
+            )
+            results.extend([item])
+    return results
+
+
 
 
 def _extract_variants_from_units(

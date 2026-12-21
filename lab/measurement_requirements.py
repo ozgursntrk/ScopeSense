@@ -26,6 +26,7 @@ from collections import defaultdict
 
 from . import document_context as dc
 from . import experiment_semantics as es
+from . import instruction_scope as scope_engine
 from . import value_evidence
 
 # ---------------------------------------------------------------------------
@@ -1143,6 +1144,47 @@ def _make_record_evidence(
     )
 
 
+def _scope_record_fields(scope, scope_clause, clause_text, *, task_record=False):
+    clause = scope_clause or {}
+    kind = clause.get("scope_kind") or "operative"
+    conditional = bool(clause.get("conditional") or kind == "conditional")
+    if task_record:
+        operative = bool(clause.get("operative", True)) and not conditional
+        auto_applicable = False
+    else:
+        operative = bool(
+            clause.get("operative", True)
+            if kind in ("operative", "restriction")
+            else False
+        ) and not conditional
+        auto_applicable = bool(
+            kind == "operative"
+            and not conditional
+            and not clause.get("negated")
+            and not clause.get("restriction")
+        )
+    fields = {
+        "scope_kind": kind,
+        "scope_kinds": list((scope or {}).get("scope_kinds") or []),
+        "sentence_scope_kind": (scope or {}).get("scope_kind"),
+        "scope_clause_text": clause_text,
+        "operative": operative,
+        "auto_applicable": auto_applicable,
+        "conditional": conditional,
+        "condition_text": clause.get("condition_text") if conditional else None,
+        "condition_polarity": clause.get("condition_polarity") if conditional else None,
+        "condition_marker": clause.get("condition_marker") if conditional else None,
+        "optional": bool(clause.get("optional")),
+        "restriction": bool(clause.get("restriction")),
+        "restriction_bounds": list(clause.get("restriction_bounds") or []),
+        "preserved_targets": list((scope or {}).get("preserved_targets") or []),
+        "negated_targets": list((scope or {}).get("negated_targets") or []),
+        "scope_warnings": list((scope or {}).get("warnings") or []),
+        "scope_restrictions": list((scope or {}).get("restrictions") or []),
+    }
+    return fields, conditional, kind
+
+
 def _build_numeric_record(
     *,
     unit,
@@ -1158,33 +1200,52 @@ def _build_numeric_record(
     parent_context,
     pending_local,
     next_id,
+    clause_text=None,
+    scope=None,
+    scope_clause=None,
 ):
     category = category_match["category"]
-    node = _extract_node(text, category, [category_match])
-    unit_label = _resolve_unit(text, category)
+    node = _extract_node(clause_text or text, category, [category_match])
+    unit_label = _resolve_unit(clause_text or text, category)
     inherited = bool(classification.get("inherited_action"))
     multiple_categories = len(classification.get("categories") or []) > 1
     generic = bool(category_match.get("generic"))
+    scope_fields, conditional, clause_scope_kind = _scope_record_fields(
+        scope, scope_clause, clause_text or text, task_record=False
+    )
     if figure_ambiguity:
         ambiguity_reason = figure_ambiguity
+    elif conditional:
+        ambiguity_reason = "conditional_instruction"
     elif generic:
         ambiguity_reason = None
     else:
         ambiguity_reason = None
     requires = bool(ambiguity_reason)
+    if conditional:
+        requires = True
     if inherited:
         evidence_type = "context_propagated_requirement"
         confidence = 0.86
+        base_explicit = 0.86
     elif classification.get("task_kind") == "numeric_calculation":
         evidence_type = "explicit_calculation_requirement"
         confidence = 0.9
+        base_explicit = 0.9
     else:
         evidence_type = "explicit_measurement_requirement"
         confidence = 0.9 if multiple_categories else 0.94
+        base_explicit = 0.9 if multiple_categories else 0.94
     if generic:
         confidence = min(confidence, 0.84)
     if figure_ambiguity:
         confidence = 0.55
+    if conditional:
+        evidence_type = "conditional_measurement_requirement"
+        confidence = min(confidence, 0.55)
+    if clause_scope_kind == "restriction":
+        evidence_type = "restricted_measurement_requirement"
+        confidence = min(confidence, 0.78)
     evidence = _make_record_evidence(
         unit.get("page", 1),
         text,
@@ -1193,6 +1254,14 @@ def _build_numeric_record(
         confidence,
         ambiguity_reason,
         requires,
+    )
+    profile = dc.make_confidence_profile(
+        explicit=base_explicit,
+        derived=0.86 if conditions_inherited else None,
+        ambiguous=0.55 if (requires or conditional or figure_ambiguity) else None,
+        conflicting=None,
+        overall=confidence,
+        method="measurement_requirement",
     )
     record = {
         "id": next_id(
@@ -1228,10 +1297,12 @@ def _build_numeric_record(
         "context_source_text": parent_context.get("text") if parent_context else None,
         "evidence_type": evidence_type,
         "confidence": confidence,
+        "confidence_profile": profile,
         "ambiguity_reason": ambiguity_reason,
         "requires_instructor_confirmation": requires,
         "evidence": [evidence],
     }
+    record.update(scope_fields)
     dc.ensure_evidence_fields(record, [evidence])
     return record
 
@@ -1249,20 +1320,36 @@ def _build_non_numeric_record(
     conditions_inherited,
     parent_context,
     next_id,
+    clause_text=None,
+    scope=None,
+    scope_clause=None,
 ):
     task_kind = classification.get("task_kind") or "report"
     related = list(dict.fromkeys(classification.get("categories") or []))
-    ambiguity_reason = figure_ambiguity
+    scope_fields, conditional, clause_scope_kind = _scope_record_fields(
+        scope, scope_clause, clause_text or text, task_record=True
+    )
+    if conditional:
+        ambiguity_reason = "conditional_instruction"
+    else:
+        ambiguity_reason = figure_ambiguity
     requires = bool(ambiguity_reason)
+    if conditional:
+        requires = True
     inherited = bool(classification.get("inherited_action"))
     if inherited:
         evidence_type = "context_propagated_task"
         confidence = 0.84
+        base_explicit = 0.84
     else:
         evidence_type = f"explicit_{task_kind}_task"
         confidence = 0.9
+        base_explicit = 0.9
     if figure_ambiguity:
         confidence = 0.55
+    if conditional:
+        evidence_type = f"conditional_{task_kind}_task"
+        confidence = min(confidence, 0.55)
     evidence = _make_record_evidence(
         unit.get("page", 1),
         text,
@@ -1271,6 +1358,14 @@ def _build_non_numeric_record(
         confidence,
         ambiguity_reason,
         requires,
+    )
+    profile = dc.make_confidence_profile(
+        explicit=base_explicit,
+        derived=0.84 if conditions_inherited else None,
+        ambiguous=0.55 if (requires or conditional or figure_ambiguity) else None,
+        conflicting=None,
+        overall=confidence,
+        method="non_numeric_task",
     )
     record = {
         "id": next_id(
@@ -1304,10 +1399,12 @@ def _build_non_numeric_record(
         "context_source_text": parent_context.get("text") if parent_context else None,
         "evidence_type": evidence_type,
         "confidence": confidence,
+        "confidence_profile": profile,
         "ambiguity_reason": ambiguity_reason,
         "requires_instructor_confirmation": requires,
         "evidence": [evidence],
     }
+    record.update(scope_fields)
     dc.ensure_evidence_fields(record, [evidence])
     return record
 
@@ -1360,6 +1457,8 @@ def extract_measurement_requirements(
 
     numeric_records = []
     non_numeric_records = []
+    scope_findings = []
+    warnings_out = []
     pending = None
     active_circuit = None
     previous_definition = None
@@ -1447,61 +1546,139 @@ def extract_measurement_requirements(
                 figure_key = pending.get("figure_key")
                 figure_ambiguity = pending.get("figure_ambiguity")
 
-        classification = classify_requirement_text(
-            text, inherited_actions=inherited_actions
+        scope = scope_engine.analyze_instruction_scope(
+            text, page=page_number, figure_ref=figure_ref
         )
-        intent = classification.get("intent")
-        if intent == "none":
+        for warning in scope.get("warnings") or []:
+            warnings_out.append(
+                {
+                    **warning,
+                    "source_page": page_number,
+                    "source_text": text,
+                    "figure_ref": figure_ref,
+                }
+            )
+
+        def record_scope_finding(clause):
+            finding = dict(clause)
+            finding["source_page"] = page_number
+            finding["source_text"] = text
+            finding["figure_ref"] = figure_ref
+            finding_ambiguity = clause.get("reason")
+            finding_requires = bool(clause.get("requires_instructor_confirmation"))
+            finding_evidence = dc.make_evidence(
+                page_number,
+                text,
+                figure_ref,
+                "instruction_scope",
+                clause.get("confidence", 0.9),
+                finding_ambiguity,
+                finding_requires,
+            )
+            finding["evidence"] = [finding_evidence]
+            finding["evidence_type"] = finding_evidence["evidence_type"]
+            finding["confidence"] = finding_evidence["confidence"]
+            finding["ambiguity_reason"] = finding_evidence["ambiguity_reason"]
+            finding["requires_instructor_confirmation"] = finding_evidence[
+                "requires_instructor_confirmation"
+            ]
+            dc.ensure_evidence_fields(finding, [finding_evidence])
+            scope_findings.append(finding)
+
+        entries = []
+        for clause in scope.get("clauses") or []:
+            kind = clause.get("scope_kind")
+            if kind in (
+                "operative",
+                "comparison",
+                "design",
+                "discussion",
+                "conditional",
+            ):
+                entries.append((clause, kind))
+            elif kind == "restriction":
+                trial_text = (
+                    clause.get("action_text") or clause.get("text") or text
+                ).strip()
+                trial = classify_requirement_text(
+                    trial_text, inherited_actions=inherited_actions
+                )
+                if not clause.get("negated") and trial.get("intent") != "none":
+                    entries.append((clause, kind))
+                else:
+                    record_scope_finding(clause)
+            else:
+                record_scope_finding(clause)
+        if not entries:
             if pending is not None and unit.get("kind") != "bullet":
                 pending = None
             continue
 
-        conditions, inherited_condition_keys = _merge_conditions(
-            signal_state.get(id(unit), {}),
-            parent_conditions,
-            local_conditions,
-            local_explicit,
-        )
-        inherited_condition_keys = sorted(
-            set(inherited_condition_keys)
-            | {key for key in parent_conditions if key in conditions}
-        )
-        if intent == "numeric":
-            category_matches = classification.get("category_matches") or []
-            for category_match in category_matches:
-                numeric_records.append(
-                    _build_numeric_record(
+        for clause, kind in entries:
+            clause_text = (
+                clause.get("action_text") or clause.get("text") or text
+            ).strip()
+            if not clause_text:
+                continue
+            classification = classify_requirement_text(
+                clause_text, inherited_actions=inherited_actions
+            )
+            intent = classification.get("intent")
+            if intent == "none":
+                continue
+            clause_conditions, clause_explicit = _local_conditions(clause_text)
+            conditions, inherited_condition_keys = _merge_conditions(
+                signal_state.get(id(unit), {}),
+                parent_conditions,
+                clause_conditions,
+                clause_explicit,
+            )
+            inherited_condition_keys = sorted(
+                set(inherited_condition_keys)
+                | {key for key in parent_conditions if key in conditions}
+            )
+            if intent == "numeric":
+                category_matches = classification.get("category_matches") or []
+                for category_match in category_matches:
+                    numeric_records.append(
+                        _build_numeric_record(
+                            unit=unit,
+                            text=text,
+                            category_match=category_match,
+                            classification=classification,
+                            figure_ref=figure_ref,
+                            figure_key=figure_key,
+                            figure_ambiguity=figure_ambiguity,
+                            conditions=conditions,
+                            conditions_explicit=clause_explicit,
+                            conditions_inherited=inherited_condition_keys,
+                            parent_context=parent_context,
+                            pending_local=parent_conditions,
+                            next_id=next_id,
+                            clause_text=clause_text,
+                            scope=scope,
+                            scope_clause=clause,
+                        )
+                    )
+            else:
+                non_numeric_records.append(
+                    _build_non_numeric_record(
                         unit=unit,
                         text=text,
-                        category_match=category_match,
                         classification=classification,
                         figure_ref=figure_ref,
                         figure_key=figure_key,
                         figure_ambiguity=figure_ambiguity,
                         conditions=conditions,
-                        conditions_explicit=local_explicit,
+                        conditions_explicit=clause_explicit,
                         conditions_inherited=inherited_condition_keys,
                         parent_context=parent_context,
-                        pending_local=parent_conditions,
                         next_id=next_id,
+                        clause_text=clause_text,
+                        scope=scope,
+                        scope_clause=clause,
                     )
                 )
-        else:
-            non_numeric_records.append(
-                _build_non_numeric_record(
-                    unit=unit,
-                    text=text,
-                    classification=classification,
-                    figure_ref=figure_ref,
-                    figure_key=figure_key,
-                    figure_ambiguity=figure_ambiguity,
-                    conditions=conditions,
-                    conditions_explicit=local_explicit,
-                    conditions_inherited=inherited_condition_keys,
-                    parent_context=parent_context,
-                    next_id=next_id,
-                )
-            )
         # A non-bullet line consumes any pending bullet context.
         if unit.get("kind") != "bullet":
             pending = None
@@ -1550,6 +1727,18 @@ def extract_measurement_requirements(
             "non_numeric_tasks": len(non_numeric_records),
         },
         "categories": list(REQUIREMENT_CATEGORIES),
+        "scope_findings": scope_findings,
+        "warnings": warnings_out,
+        "restrictions": [
+            {
+                **bound,
+                "source_page": finding.get("source_page"),
+                "source_text": finding.get("source_text"),
+                "figure_ref": finding.get("figure_ref"),
+            }
+            for finding in scope_findings
+            for bound in (finding.get("restriction_bounds") or [])
+        ],
         "category_definitions": {
             key: dict(value) for key, value in CATEGORY_DEFINITIONS.items()
         },

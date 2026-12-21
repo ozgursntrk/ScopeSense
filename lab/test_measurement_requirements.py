@@ -527,6 +527,93 @@ class TurkishCategoryRegressionTests(SimpleTestCase):
                     self.assertEqual(record["conditions"]["frequency_hz"], 2000.0)
 
 
+class RequirementScopeRegressionTests(SimpleTestCase):
+    def test_prohibition_recommendation_and_conditional_scope(self):
+        prohibited = mr.extract_requirements_from_text(
+            "Do not measure the voltage gain."
+        )
+        self.assertEqual(prohibited["measurement_requirements"], [])
+        self.assertEqual(prohibited["scope_findings"][0]["scope_kind"], "prohibition")
+
+        recommended = mr.extract_requirements_from_text(
+            "It is recommended to measure the input impedance."
+        )
+        self.assertEqual(recommended["measurement_requirements"], [])
+        self.assertTrue(recommended["warnings"])
+        self.assertEqual(recommended["scope_findings"][0]["scope_kind"], "recommendation")
+
+        conditional = mr.extract_requirements_from_text(
+            "If the output clips, measure the output voltage."
+        )
+        self.assertEqual(len(conditional["measurement_requirements"]), 1)
+        record = conditional["measurement_requirements"][0]
+        self.assertEqual(record["category"], "node_voltage")
+        self.assertTrue(record["conditional"])
+        self.assertFalse(record["auto_applicable"])
+        self.assertTrue(record["requires_instructor_confirmation"])
+        self.assertIn("output clips", record["condition_text"])
+        self.assertEqual(record["scope_kind"], "conditional")
+        self.assertEqual(record["confidence"], record["evidence"][0]["confidence"])
+        self.assertEqual(record["confidence"], 0.55)
+        self.assertEqual(
+            record["confidence_profile"]["ambiguous"], 0.55
+        )
+
+        turkish = mr.extract_requirements_from_text(
+            "Eğer çıkış kırpılırsa gerilim kazancını ölçün."
+        )
+        self.assertEqual(len(turkish["measurement_requirements"]), 1)
+        trecord = turkish["measurement_requirements"][0]
+        self.assertTrue(trecord["conditional"])
+        self.assertFalse(trecord["auto_applicable"])
+        self.assertEqual(trecord["category"], "voltage_gain")
+
+    def test_restriction_optional_and_task_scopes(self):
+        normal = mr.extract_requirements_from_text(
+            "Measure the maximum output voltage swing."
+        )["measurement_requirements"][0]
+        self.assertEqual(normal["category"], "output_voltage_swing")
+        self.assertTrue(normal["auto_applicable"])
+        self.assertFalse(normal["restriction"])
+
+        optional = mr.extract_requirements_from_text(
+            "You may replace R1 with 10k."
+        )
+        self.assertEqual(optional["measurement_requirements"], [])
+        self.assertEqual(optional["scope_findings"][0]["scope_kind"], "optional")
+
+        restriction = mr.extract_requirements_from_text("Do not exceed 10 V.")
+        self.assertEqual(restriction["measurement_requirements"], [])
+        self.assertEqual(restriction["scope_findings"][0]["scope_kind"], "restriction")
+
+        comparison = mr.extract_requirements_from_text(
+            "Compare the measured and calculated voltage gain."
+        )
+        self.assertEqual(comparison["measurement_requirements"], [])
+        self.assertEqual(len(comparison["comparison_tasks"]), 1)
+        task = comparison["comparison_tasks"][0]
+        self.assertFalse(task["auto_applicable"])
+        self.assertEqual(task["scope_kind"], "comparison")
+        self.assertEqual(task["confidence"], task["evidence"][0]["confidence"])
+
+    def test_all_requirement_records_have_consistent_confidence_profiles(self):
+        result = mr.extract_requirements_from_text(
+            "Measure the voltage gain at 1 kHz with a 10kΩ load. "
+            "Compare the measured and calculated gain. "
+            "If the output clips, measure the output voltage."
+        )
+        for record in (
+            result["measurement_requirements"] + result["non_numeric_tasks"]
+        ):
+            self.assertEqual(
+                record["confidence"], record["evidence"][0]["confidence"]
+            )
+            self.assertEqual(
+                record["confidence_profile"]["overall"], record["confidence"]
+            )
+
+
+
 class RealHandoutRequirementSmokeTests(SimpleTestCase):
     def test_real_local_pdf_requirement_extraction_is_json_safe(self):
         root = Path(__file__).resolve().parents[1] / "tmp" / "input"

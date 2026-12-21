@@ -246,6 +246,214 @@ class SignalSettingTests(SimpleTestCase):
         self.assert_evidence(record)
 
 
+class InstructionScopeSemanticsTests(SimpleTestCase):
+    BASE_VALUES = {"R1": "10k", "C1": "100n", "C2": "10n", "R2": "2k"}
+    BASE_CONDITIONS = {
+        "waveform": "sine",
+        "frequency_hz": 1000.0,
+        "vpp_v": 0.2,
+        "load_resistance_ohm": 1000.0,
+    }
+
+    def variants(self, text):
+        return es.extract_variants_from_text(
+            text,
+            base_values=dict(self.BASE_VALUES),
+            base_conditions=dict(self.BASE_CONDITIONS),
+        )
+
+    def test_prohibition_and_negation_scope_never_auto_apply(self):
+        from . import instruction_scope as scope
+
+        prohibited = scope.analyze_instruction_scope("Do not replace R1 with 47 kΩ.")
+        self.assertFalse(prohibited["auto_applicable"])
+        self.assertEqual(prohibited["scope_kind"], "prohibition")
+        self.assertIn("R1", prohibited["preserved_targets"])
+        self.assertEqual(self.variants("Do not replace R1 with 47 kΩ.")["variants"], [])
+        self.assertEqual(self.variants("Do not short C1.")["variants"], [])
+        self.assertEqual(self.variants("R1'i değiştirmeyin.")["variants"], [])
+        self.assertEqual(self.variants("C1'i kısa devre etmeyin.")["variants"], [])
+        self.assertEqual(
+            es.extract_signal_settings_from_text(
+                "Do not set the function generator to a 1 kHz sine wave at 2 Vpp."
+            ),
+            [],
+        )
+
+    def test_negation_scope_is_local_in_compound_instruction(self):
+        result = self.variants("Do not change R1, but replace R2 with 10k.")
+        self.assertEqual(len(result["variants"]), 1)
+        variant = result["variants"][0]
+        self.assertEqual(variant["status"], "explicit")
+        self.assertTrue(variant["auto_applicable"])
+        self.assertEqual(variant["component_overrides"], {"R2": "10k"})
+        self.assertNotIn("R1", variant["component_overrides"])
+        self.assertIn("R1", variant["preserved_component_constraints"])
+        self.assertEqual(variant["preserved_components"]["R1"], "10k")
+
+        turkish = self.variants("R1'i değiştirmeden R2'yi 10k yapınız.")
+        self.assertEqual(len(turkish["variants"]), 1)
+        tvariant = turkish["variants"][0]
+        self.assertEqual(tvariant["component_overrides"], {"R2": "10k"})
+        self.assertIn("R1", tvariant["preserved_component_constraints"])
+        self.assertEqual(tvariant["preserved_components"]["R1"], "10k")
+        self.assertTrue(tvariant["auto_applicable"])
+
+    def test_conditional_instructions_are_branches_not_auto_apply(self):
+        from . import instruction_scope as scope
+
+        conditional = scope.analyze_instruction_scope(
+            "If the output clips, replace R1 with 33 kΩ."
+        )
+        self.assertFalse(conditional["auto_applicable"])
+        self.assertEqual(conditional["scope_kind"], "conditional")
+        self.assertEqual(conditional["conditions"][0]["polarity"], "if")
+        self.assertTrue(conditional["requires_instructor_confirmation"])
+        result = self.variants("If the output clips, replace R1 with 33 kΩ.")
+        self.assertEqual(len(result["variants"]), 1)
+        variant = result["variants"][0]
+        self.assertEqual(variant["status"], "conditional")
+        self.assertFalse(variant["auto_applicable"])
+        self.assertFalse(variant["applies_to_simulation"])
+        self.assertTrue(variant["conditional"])
+        self.assertIn("output clips", variant["condition_text"])
+        self.assertEqual(variant["condition_polarity"], "if")
+        self.assertTrue(variant["requires_instructor_confirmation"])
+        self.assertEqual(variant["component_overrides"], {"R1": "33k"})
+        self.assertEqual(variant["confidence"], 0.55)
+        self.assertEqual(variant["confidence"], variant["evidence"][0]["confidence"])
+
+        unless = self.variants("Unless the output clips, replace R1 with 33 kΩ.")[
+            "variants"
+        ][0]
+        self.assertEqual(unless["status"], "conditional")
+        self.assertEqual(unless["condition_polarity"], "unless")
+        self.assertFalse(unless["auto_applicable"])
+
+        turkish = self.variants("Eğer çıkış kırpılırsa R1'i 33k yapın.")["variants"][0]
+        self.assertEqual(turkish["status"], "conditional")
+        self.assertFalse(turkish["auto_applicable"])
+        self.assertEqual(turkish["component_overrides"], {"R1": "33k"})
+        self.assertIn("çıkış", turkish["condition_text"])
+        self.assertEqual(
+            es.extract_signal_settings_from_text(
+                "If the output clips, set the function generator to a 4 Vpp sine wave."
+            ),
+            [],
+        )
+
+    def test_scope_categories_english_and_turkish(self):
+        from . import instruction_scope as scope
+
+        cases = [
+            ("Warning: Do not exceed 15 V.", "warning"),
+            ("Warning: Do not exceed 15 V.", "warning"),
+            ("Uyarı: 15 V değerini aşmayın.", "warning"),
+            ("Do not exceed 10 V.", "restriction"),
+            ("En fazla 10 V kullanın.", "restriction"),
+            ("You may replace R1 with 10k.", "optional"),
+            ("R1 isteğe bağlı olarak değiştirilebilir.", "optional"),
+            ("For example, replace R1 with 47k.", "hypothetical"),
+            ("Örneğin R1'i 47k yapın.", "hypothetical"),
+            ("In the previous run, we measured 3.2 V at 1 kHz.", "historical"),
+            ("Önceki deneyde 3.2 V ölçtük.", "historical"),
+            ("It is recommended to replace R1 with 10k.", "recommendation"),
+            ("R1'in değiştirilmesi önerilir.", "recommendation"),
+            ("Alternatively, replace R1 with 22k.", "alternative"),
+            ("Alternatif olarak R1'i 22k yapın.", "alternative"),
+            ("Choose a suitable value for R1.", "student_selected"),
+            ("R1 değerini siz belirleyin.", "student_selected"),
+            ("Replace all resistors with 10k except R1.", "exception"),
+            ("R1 hariç tüm dirençleri 10k yapın.", "exception"),
+            ("The measured gain is 5.", "measured_observation"),
+            ("The expected gain is 5.", "expected_reference"),
+            ("Compare the measured and calculated voltage gain.", "comparison"),
+            ("Ölçülen ve hesaplanan gerilim kazancını karşılaştırın.", "comparison"),
+            ("Design an amplifier with a voltage gain of at least 50.", "design"),
+            ("Gerilim kazancı en az 50 olan bir yükselteç tasarlayın.", "design"),
+            ("Discuss the loading effect.", "discussion"),
+            ("Yükleme etkisini tartışın.", "discussion"),
+        ]
+        for text, expected_kind in cases:
+            with self.subTest(text=text):
+                result = scope.analyze_instruction_scope(text)
+                self.assertEqual(result["scope_kind"], expected_kind)
+                self.assertFalse(result["auto_applicable"])
+                self.assertEqual(
+                    result["confidence"],
+                    result["evidence"][0]["confidence"],
+                )
+
+    def test_must_vs_may_and_negated_alternative_value(self):
+        must = self.variants("You must replace R1 with 10k.")["variants"][0]
+        self.assertEqual(must["status"], "explicit")
+        self.assertTrue(must["auto_applicable"])
+        self.assertEqual(must["component_overrides"], {"R1": "10k"})
+        self.assertEqual(self.variants("You may replace R1 with 10k.")["variants"], [])
+        preferred = self.variants("Replace R1 with 10k, not 22k.")["variants"][0]
+        self.assertEqual(preferred["component_overrides"], {"R1": "10k"})
+        self.assertTrue(preferred["auto_applicable"])
+        self.assertEqual(preferred["conflicts"], {})
+        instead = self.variants("Use R1 = 10k instead of 22k.")["variants"][0]
+        self.assertEqual(instead["component_overrides"], {"R1": "10k"})
+        self.assertTrue(instead["auto_applicable"])
+        self.assertEqual(
+            es.extract_variants_from_text(
+                "Replace R1 with 4.7k or 10k.",
+                base_values=dict(self.BASE_VALUES),
+                base_conditions=dict(self.BASE_CONDITIONS),
+            )["variants"][0]["status"],
+            "alternative",
+        )
+        self.assertFalse(
+            es.extract_variants_from_text(
+                "Replace R1 with 4.7k or 10k.",
+                base_values=dict(self.BASE_VALUES),
+                base_conditions=dict(self.BASE_CONDITIONS),
+            )["variants"][0]["auto_applicable"]
+        )
+
+    def test_confidence_consistency_and_separate_components(self):
+        explicit = es.extract_signal_settings_from_text(
+            "Set the function generator to a 1 kHz sine wave at 2 Vpp."
+        )[0]
+        self.assertEqual(explicit["confidence"], explicit["evidence"][0]["confidence"])
+        self.assertEqual(explicit["confidence"], 0.9)
+        profile = explicit["confidence_profile"]
+        self.assertEqual(profile["overall"], explicit["confidence"])
+        self.assertEqual(profile["explicit"], 0.95)
+        self.assertEqual(profile["derived"], 0.9)
+        self.assertIsNone(profile["ambiguous"])
+        self.assertIsNone(profile["conflicting"])
+
+        unknown = es.extract_signal_settings_from_text(
+            "Set the function generator to 2 Vrms at 500 Hz."
+        )[0]
+        self.assertTrue(unknown["requires_instructor_confirmation"])
+        self.assertEqual(unknown["confidence"], unknown["evidence"][0]["confidence"])
+        self.assertLess(unknown["confidence"], 0.95)
+        self.assertIsNotNone(unknown["confidence_profile"]["ambiguous"])
+        self.assertNotEqual(
+            unknown["confidence_profile"]["explicit"],
+            unknown["confidence_profile"]["ambiguous"],
+        )
+
+        conflict = self.variants(
+            "Replace R1 with 4.7k and replace R1 with 10k."
+        )["variants"][0]
+        self.assertEqual(conflict["confidence"], conflict["evidence"][0]["confidence"])
+        self.assertEqual(conflict["confidence_profile"]["conflicting"], 0.42)
+        self.assertEqual(conflict["confidence_profile"]["overall"], 0.42)
+        suggestion = self.variants("Replace R1 with a suitable resistor.")[
+            "variants"
+        ][0]
+        self.assertEqual(
+            suggestion["confidence"], suggestion["evidence"][0]["confidence"]
+        )
+        self.assertEqual(suggestion["confidence_profile"]["overall"], 0.6)
+
+
+
 class ExperimentVariantTests(SimpleTestCase):
     BASE_VALUES = {"R1": "10k", "C1": "100n", "Cbyp": "10u", "Rload": "1k"}
     BASE_CONDITIONS = {
