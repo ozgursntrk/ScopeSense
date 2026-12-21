@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 from django.views.generic import TemplateView
 
 from lab import views
@@ -14,6 +14,7 @@ urlpatterns = [
     path("api/assignments/<int:pk>/section/<int:section_pk>/", views.assignment_section),
     path("api/assignments/<int:pk>/<str:action>/", views.assignment_action),
     path("api/studio/<str:action>/", views.studio),
+    path("api/raster/", include("lab.raster_urls")),
     path("api/labs/<int:pk>/", views.detail),
     path("api/labs/<int:pk>/<str:action>/", views.act),
 ]
