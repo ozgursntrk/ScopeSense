@@ -141,7 +141,7 @@ async function check(name, run) {
   await check('the reservoir drains when the hand stops, the integrator keeps adding', async () => {
     await go('bridge-reservoir/try');
     await page.click('[data-source=hand]');
-    const box = await page.locator('.stage').boundingBox(), mid = box.y + box.height / 2 - 3, volts = async () => parseFloat(await page.locator('.head b').innerText());
+    const box = await page.locator('.stage').boundingBox(), mid = box.y + box.height / 2 - 3, volts = async () => Math.abs(parseFloat((await page.locator('.head b').innerText()).replace('−', '-')));
     await page.mouse.move(900, mid - 200, { steps: 4 });
     await page.waitForTimeout(700);
     const full = await volts();
@@ -269,6 +269,7 @@ async function check(name, run) {
     await until(/prove your probe/);
     await page.locator('.chips button', { hasText: 'Leave the exam' }).click();
     await page.click('[data-card]');
+    await until(/really proves the output.*still missing/);
     ok(/Proves nothing yet/.test(await page.locator('dialog').innerText()), 'readings missing from the lab card');
     await snap('card');
     await page.click('[data-close]');

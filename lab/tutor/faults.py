@@ -39,7 +39,7 @@ SUSPECTS = {
     ],
     "bridge-reservoir": [
         ("c_open", "C1", "C1 is not connected", {"c": "1p"}),
-        ("c_dry", "C1", "C1 is worn out, only 5 µF left", {"c": "5u"}),
+        ("c_dry", "C1", "C1 is worn out, 5 µF left", {"c": "5u"}),
         ("load", "RL", "RL is 270 Ω, not 1.2 kΩ", {"rl": 270}),
         ("rl_open", "RL", "RL is not connected", {"rl": 1e7}),
         ("d_open", "D1", "D1 is burned out", {"d": f"RD a out {OPEN}"}),
@@ -50,8 +50,8 @@ SUSPECTS = {
         ("r2_open", "R2", "R2 is broken", {"r2": OPEN}),
         ("rc_open", "RC", "RC is broken", {"rc": OPEN}),
         ("re_open", "RE", "RE is broken", {"re": OPEN}),
-        ("q_dead", "Q1", "The base of Q1 is burned out", {"q": ""}),
-        ("q_short", "Q1", "Q1 is shorted, collector to emitter", {"q": f"RQ out e {SHORT}"}),
+        ("q_dead", "Q1", "Q1 has a burned base", {"q": ""}),
+        ("q_short", "Q1", "Q1 is shorted, C to E", {"q": f"RQ out e {SHORT}"}),
         FINE,
     ],
     "opamp-integrator": [
@@ -156,6 +156,8 @@ def _words(wave, unit):
     span, mean = float(np.ptp(wave)), float(wave.mean())
     if span < 0.02 * max(abs(mean), 1) or span < 0.02:
         return f"{0 if abs(mean) < 0.005 else mean:.3g} {unit}, steady"
+    if abs(mean) > 0.55 * span:  # rides on a steady level, so the swing alone would hide it
+        return f"between {float(wave.min()):.3g} and {float(wave.max()):.3g} {unit}"
     return f"{span:.3g} {unit} peak to peak"
 
 

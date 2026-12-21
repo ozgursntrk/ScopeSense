@@ -249,6 +249,24 @@ export class Game {
   }
 }
 
+// Two spoken sentences about this visit: what went well, and the one thing to do next.
+export function debrief(lab) {
+  const of = (k) => lab.log.filter((l) => l.kind === k), reads = of('reading'), oral = of('oral').at(-1), cases = of('fault'), drawn = of('guess');
+  const proved = reads.find((r) => r.verdict === 'confirmed'), stuck = reads.at(-1)?.verdict;
+  const good = proved ? `Your reading of ${nice(proved.reading)} ${proved.unit} really proves the output.`
+    : cases.some((c) => c.right && c.proved) ? 'You solved a fault with proof, not luck.'
+      : oral?.heard ? `You explained ${oral.heard} of ${oral.of} ideas out loud.`
+        : drawn.length ? `You drew ${drawn.reduce((a, d) => a + d.good, 0)} outputs right before seeing them.`
+          : of('lesson').length ? 'You finished the lesson.' : 'This card is still empty.';
+  const next = oral?.missing.length ? `One idea is still missing: ${oral.missing[0].toLowerCase()}. Try the question again.`
+    : stuck === 'undecided' ? 'Your last number fits two places. Change the circuit and measure again.'
+      : stuck && !proved ? 'Your last reading did not come from the output yet. Move the probe and measure again.'
+        : !reads.length ? 'Next, measure the output and type what your scope shows.'
+          : !oral ? 'Next, explain it out loud. That is where most people find the gap.'
+            : !cases.length ? 'Next, try to catch a fault with only two measurements.' : 'You are ready for the lab.';
+  return `${good} ${next}`;
+}
+
 // ---- lab card
 
 export function labCard(lab, name) {

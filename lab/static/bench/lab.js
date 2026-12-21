@@ -1,6 +1,6 @@
 // One lab: the paper on top, one of three modes below it, the tutor underneath.
 
-import { Game, Oral, labCard, readingPanel } from './check.js';
+import { Game, Oral, debrief, labCard, readingPanel } from './check.js';
 import { HandCamera } from './hand.js';
 import { math } from './math.js';
 import { call, el, esc, nice, notify, wait } from './net.js';
@@ -115,7 +115,7 @@ export class LabView {
     } else {
       const s = p.current();
       label.textContent = this.key === 'bjt-bias' && s.out - s.e < 0.3 && s.i > 0.1 ? 'Stuck at' : this.key === 'bjt-bias' ? 'Collector' : 'Output';
-      value.textContent = `${Math.abs(s.out).toFixed(2)} V`;
+      value.textContent = `${this.key === 'opamp-integrator' && s.out < -0.005 ? '−' : ''}${Math.abs(s.out).toFixed(2)} V`;
     }
     const slow = p.slowed;
     this.stage.querySelector('.pace').textContent = p.mode === 'sound' ? 'Real speed' : p.mode === 'guess' || p.mode === 'mystery' ? '' : this.key === 'bjt-bias' && p.mode === 'generator' ? '' : `Slowed ${(+slow.toPrecision(2)).toLocaleString('en-US')} times`;
@@ -420,7 +420,7 @@ export class LabView {
     const t = el('<div class="check"></div>');
     const more = el(`<div class="more"><button type="button" data-oral>Explain it out loud</button><button type="button" data-card>My lab card</button></div>`);
     more.querySelector('[data-oral]').onclick = () => this.startOral();
-    more.querySelector('[data-card]').onclick = () => labCard(this, this.name);
+    more.querySelector('[data-card]').onclick = () => { labCard(this, this.name); this.tutor.say(debrief(this), { chips: this.chips() }); };
     t.append(readingPanel(this), more);
     return t;
   }

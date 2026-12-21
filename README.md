@@ -2,7 +2,7 @@
 
 **EE 471 · Özgür Şentürk and Berkay Avcı**
 
-ScopeSense is a talking electronics lab. Pick a circuit and the tutor draws it, explains it out loud and runs it. Change a part by voice, become the signal with your own hand, send your voice through a filter, and find out whether your measurement proves what you think it proves.
+ScopeSense is a talking electronics lab. Pick a circuit and the tutor draws it, explains it out loud and runs it. Change a part by voice, become the signal with your own hand, send your voice through a filter, draw the output before you see it, catch a hidden fault with two measurements, and find out whether your measurement proves what you think it proves.
 
 **Start here:** double-click **Start Bench.cmd**, sign in as **student** with **Scope471!**. See [how the bench works](docs/bench.md).
 

@@ -1,6 +1,6 @@
 # The bench
 
-The student app at `/`. Three circuits, each with **Learn**, **Try** and **Check**, and one tutor under every screen. The older app is at `/classic/` for instructors, exams and the other labs.
+The student app at `/`. Five circuits from the course labs, each with **Learn**, **Try**, **Play** and **Check**, and one tutor under every screen. The older app is at `/classic/` for instructors, exams and the other labs.
 
 ## Run it
 
@@ -30,16 +30,25 @@ A model never supplies a number. A sentence with an unsupported number is sent b
 
 `circuits.py` runs ngspice for every setting. `evidence.py` decides what a reading proves: a value that fits the target **and** a usual mix-up is "undecided", and the app suggests the next measurement that separates them.
 
+## The two paper games
+
+**Draw your guess** (`guess.py`). The student draws the output, then ngspice's trace appears on top. The server names the main difference: size, timing, level, or upside down.
+
+**Find the fault** (`faults.py`). One part of the circuit is changed in the netlist. The student gets two measurements and accuses a part. The answer separates a proof from a lucky guess, by asking which other suspects would have given the same two measurements. A test checks that every case can be solved with two.
+
 ## What is simulated, and what is not
 
 | On screen | Comes from |
 | --- | --- |
 | Generator traces, readouts, checks | ngspice, for exactly the values shown |
 | Your hand, RC | The same RC equation, solved in the browser, time slowed 1000 times |
+| Your hand, bridge and integrator | The same circuit equations, solved in the browser, slowed 100 and 1000 times. The diode drop comes from ngspice. |
 | Your hand, diode and transistor | A lookup in an ngspice sweep of the same circuit. No capacitances. |
 | A voice | The same first-order filter or the same ngspice curve, on real audio. The RC level is honest. The transistor output is scaled down to fit a loudspeaker. |
 | Moving dots | Direction and relative size of the simulated current. Not electron speed. |
 | Use a photo | The trace found in the photo, scaled by the two settings the student confirms. About 5% off on the one real lab photo we checked. |
+| Draw your guess, Find the fault | ngspice, for healthy and broken netlists. In the transistor drawing game the wiggle is read off an ngspice sweep. |
+| Op-amp integrator | The reviewed lab model: no supply limits, no slew rate. The sliders stop before a real op-amp on 15 V would clip. |
 | Beat the neural net | `faults.pt`, a small PyTorch network trained on synthetic waves |
 
 Hand tracking is MediaPipe Hands 0.4 (Apache 2.0), run in the browser. No picture leaves the computer. The recorded voices are Kokoro (Apache 2.0). Fonts are Bricolage Grotesque and Shantell Sans (OFL).
