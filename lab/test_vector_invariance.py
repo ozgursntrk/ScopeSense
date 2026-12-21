@@ -565,15 +565,14 @@ class VectorScaleInvarianceTests(SimpleTestCase):
         }
 
         def _fake_trace(norm_fig, page, fig_index, page_size, *, local_tables=None):
-            # Produce two distinct valid topologies with similar scores at s=1.0 vs s=1.45.
+            # Produce two electrically valid 3-component topologies (series vs parallel)
+            # with identical consistency scores at s=1.0 vs s=1.45 so scale ambiguity triggers.
             is_alt = norm_fig["bbox"][2] < 16.0
             comps = [
                 {"id": "V1", "kind": "V", "pins": [{"name": "a", "point": [0, 0], "net": "n1"}, {"name": "b", "point": [0, 10], "net": "0"}], "evidence": [{"stroke": 0}]},
-                {"id": "R1", "kind": "R", "pins": [{"name": "a", "point": [10, 0], "net": "n1"}, {"name": "b", "point": [10, 10], "net": "0"}], "evidence": [{"stroke": 0}]},
+                {"id": "R1", "kind": "R", "pins": [{"name": "a", "point": [10, 0], "net": "n1"}, {"name": "b", "point": [10, 10], "net": "0" if is_alt else "n2"}], "evidence": [{"stroke": 0}]},
+                {"id": "R2", "kind": "R", "pins": [{"name": "a", "point": [20, 0], "net": "n1" if is_alt else "n2"}, {"name": "b", "point": [20, 10], "net": "0"}], "evidence": [{"stroke": 0}]},
             ]
-            if is_alt:
-                # Different net profile (n1 vs n2) with identical component count -> close score!
-                comps[1]["pins"][1]["net"] = "n2"
             graph = {
                 "schema": "scopesense.circuit_graph/1",
                 "page": page,
@@ -584,7 +583,7 @@ class VectorScaleInvarianceTests(SimpleTestCase):
                 "junctions": [],
                 "labels": [],
                 "ports": [],
-                "nets": [{"name": "0"}, {"name": "n1"}] + ([{"name": "n2"}] if is_alt else []),
+                "nets": [{"name": "0"}, {"name": "n1"}] + ([] if is_alt else [{"name": "n2"}]),
                 "unknowns": [],
                 "warnings": [],
                 "confidence": 0.92,
