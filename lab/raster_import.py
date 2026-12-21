@@ -1166,10 +1166,15 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings, pi
     for anchor in ground_anchors:
         for root in resolver.roots_at(anchor, tol=max(resolver.tol, tolerance)):
             preferred[("wire", root)] = "0"
+    # ``assign_net_names`` sanitizes preferred names, so "0" must be passed
+    # through the dedicated ground_roots channel; otherwise it becomes "n0".
+    ground_roots = {key for key, name in preferred.items() if name == "0"}
+    preferred_names = {key: name for key, name in preferred.items() if name != "0"}
     assign_net_names(
         graph,
         raw_net,
-        preferred_names=preferred,
+        ground_roots=ground_roots,
+        preferred_names=preferred_names,
         name_prefix="rn",
     )
     for (ci, pi), key in raw_net.items():
