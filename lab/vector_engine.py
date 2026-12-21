@@ -940,9 +940,12 @@ def _find_bjts(active, fills, labels, used):
                 or stroke.get("curved")
             ):
                 continue
-            pts = stroke["points"]
+            pts = list(stroke["points"])
             if len(pts) > 6 or len(pts) < 2:
                 continue
+            # Branch paths may be stored outward-to-base (reversed PDF winding).
+            if _dist(pts[-1], m) < _dist(pts[0], m):
+                pts.reverse()
             for index, (p, q) in enumerate(zip(pts, pts[1:])):
                 if index != 0:
                     continue

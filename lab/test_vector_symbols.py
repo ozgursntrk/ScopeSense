@@ -326,6 +326,30 @@ class UniversalSymbolRecognitionTests(SimpleTestCase):
         diodes, _, _ = ve._find_diodes(active, [], [], set())
         self.assertEqual(diodes, [])
 
+    def test_bjt_branch_paths_work_when_reversed(self):
+        active = [
+            stroke(0, [(0.0, -8.0), (0.0, 8.0)]),
+            stroke(1, [(-10.0, 0.0), (0.0, 0.0)]),
+            stroke(2, [(8.0, 15.0), (8.0, 7.0), (0.0, 4.0)]),
+            stroke(3, [(8.0, -15.0), (8.0, -7.0), (0.0, -4.0)]),
+        ]
+        fills = [
+            stroke(
+                10,
+                [(5.0, -7.0), (8.0, -5.0), (5.0, -3.0), (5.0, -7.0)],
+                closed=True,
+                filled=True,
+                stroked=False,
+            )
+        ]
+        labels = [{"id": 0, "text": "Q1", "bbox": (1.0, 0.0, 7.0, 5.0)}]
+        transistors, used = ve._find_bjts(active, fills, labels, set())
+        self.assertEqual(len(transistors), 1)
+        self.assertEqual(transistors[0]["subtype"], "npn")
+        pins = {pin["name"]: tuple(pin["point"]) for pin in transistors[0]["pins"]}
+        self.assertEqual(pins, {"c": (8.0, 15.0), "b": (-10.0, 0.0), "e": (8.0, -15.0)})
+        self.assertEqual(used, {0, 2, 3})
+
     def test_false_positive_shapes_are_rejected(self):
         # Isolated rectangles/boxes without leads on both short sides.
         isolated = self._box_edges(0.0, 0.0, 32.0, 10.0, 0)
