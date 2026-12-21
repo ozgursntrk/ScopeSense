@@ -2057,6 +2057,9 @@ function contrastRatio(hexA, hexB) {
         await clickAction(page, 'next-core');
         await waitPhase(page, 'predict');
         assert.equal(await page.locator('[data-s2="challenge"]').getAttribute('data-round'), 'cutoff');
+        shot = path.join(SHOTS_DIR, 's2-challenge-real-desktop-cutoff-predict.png');
+        await page.screenshot({ path: shot, fullPage: true });
+        evidence.screenshots.push(path.relative(ROOT, shot));
         const targetF = parseTargetHz(await textOf(page, '[data-s2-challenge="prompt"]'));
         const requiredR = 1 / (2 * Math.PI * targetF * 1e-7);
         const chosenR = Math.round(requiredR * 100) / 100;
@@ -2188,6 +2191,16 @@ function contrastRatio(hexA, hexB) {
         await page.screenshot({ path: shot, fullPage: true });
         evidence.screenshots.push(path.relative(ROOT, shot));
         evidence.realCaptures.push({ stage: 'real-mobile-wave', r: waveCap.r, f: waveCap.f, output_vpp: waveCap.output_vpp, gain_db: waveCap.gain_db, cutoff_hz: waveCap.cutoff_hz, drive_len: waveCap.drive_len, wave_len: waveCap.wave_len });
+        await clickAction(page, 'next-core');
+        await waitPhase(page, 'predict');
+        assert.equal(await page.locator('[data-s2="challenge"]').getAttribute('data-round'), 'cutoff');
+        const cutoffPredictMetrics = await layoutMetrics(page);
+        assert.equal(cutoffPredictMetrics.overflow, false);
+        assert.deepEqual(cutoffPredictMetrics.smallTargets, []);
+        evidence.viewports['390x844-real-cutoff-predict'] = cutoffPredictMetrics;
+        shot = path.join(SHOTS_DIR, 's2-challenge-real-mobile-cutoff-predict.png');
+        await page.screenshot({ path: shot, fullPage: true });
+        evidence.screenshots.push(path.relative(ROOT, shot));
         const previews = await page.evaluate(() => window.__host.getPreviewRequests());
         assert.equal(previews.length, 2);
         assert.ok(previews.every(p => p.bodyKeys === 'resistance_ohm,frequency_hz,reading_vpp'));

@@ -25,7 +25,6 @@
   var EPS = 1e-9;
   var TRACK_X0 = 44;
   var TRACK_X1 = 300;
-  var SVG_NS = 'http://www.w3.org/2000/svg';
 
   /* Deterministic hardware values inside the supported range (E6-style steps). */
   var R_VALUES = [1000, 2200, 1500, 3300, 4700, 680, 470, 330, 220];
@@ -178,14 +177,16 @@
 
   function isSnapshotShape(res) {
     if (!res || typeof res !== 'object') return false;
-    var numeric = ['resistance_ohm', 'frequency_hz', 'capacitance_f', 'input_vpp', 'output_vpp', 'rms_v', 'gain_db', 'phase_deg', 'cutoff_hz'];
+    var numeric = ['resistance_ohm', 'frequency_hz', 'capacitance_f', 'input_vpp', 'output_vpp', 'gain_db', 'cutoff_hz'];
     for (var i = 0; i < numeric.length; i += 1) {
       if (!isNum(res[numeric[i]])) return false;
     }
     if (!validBand(res.input_band) || !validBand(res.output_band)) return false;
+    if (res.rms_v != null && !isNum(res.rms_v)) return false;
+    if (res.phase_deg != null && !isNum(res.phase_deg)) return false;
     if (res.suggested_hz != null && !isNum(res.suggested_hz)) return false;
     if (res.reading_vpp != null && !isNum(res.reading_vpp)) return false;
-    if (typeof res.verdict !== 'string') return false;
+    if (res.verdict != null && typeof res.verdict !== 'string') return false;
     return true;
   }
 
@@ -554,7 +555,8 @@
     if (result.outcome === 'out') {
       return 'The reading ' + formatVpp(reading) + ' lies in the OUT band ' + outText + ' but outside the IN band ' + inText + '. It fits the output probe (OUT) across C1.';
     }
-    return 'The reading ' + formatVpp(reading) + ' lies outside both the IN band ' + inText + ' and the OUT band ' + outText + '. Neither probe explains it within the 5% compatibility bands; check the setup or reading.';
+    var tolerancePct = toleranceOf({ input_band: s.input_band, input_vpp: s.input_vpp }) * 100;
+    return 'The reading ' + formatVpp(reading) + ' lies outside both the IN band ' + inText + ' and the OUT band ' + outText + '. Neither probe explains it within the ' + trimZeros(tolerancePct.toFixed(2)) + '% compatibility bands; check the setup or reading.';
   }
 
   function mysteryExplanation(result, candidates) {
@@ -609,8 +611,6 @@
     var lastActive = false;
     var lastResetId = null;
     var lastModel = null;
-    var lastGoodSnapshot = null;
-    var baseline = { r: 1000, f: 1000 };
 
     var mode = 'core';
     var core = null;
@@ -820,7 +820,10 @@
       syncShell();
       if (view.hidden) return;
       var key = currentRenderKey();
-      if (key === lastRenderKey) return;
+      if (key === lastRenderKey) {
+        explicitFocus = null;
+        return;
+      }
       var focusKey = captureFocusKey();
       var wasInside = focusIsInside();
       dragState = null;
@@ -992,7 +995,7 @@
         '  <rect class="s2-challenge-svg-bg" x="0" y="0" width="340" height="184"/>',
         '  <g aria-hidden="true">',
         '    <circle cx="28" cy="44" r="11" class="s2-challenge-svg-line"/>',
-        '    <path d="M23 44c2.2-6 4.5-6 6.7 0s4.5 6 6.7 0" class="s2-challenge-svg-line s2-challenge-svg-source"/>',
+        '    <path d="M20 44c2-9 6-9 8 0s6 9 8 0" class="s2-challenge-svg-line s2-challenge-svg-source"/>',
         '    <line x1="39" y1="44" x2="84" y2="44" class="s2-challenge-svg-line"/>',
         '    <rect x="84" y="34" width="58" height="20" class="s2-challenge-svg-line"/>',
         '    <line x1="142" y1="44" x2="226" y2="44" class="s2-challenge-svg-line"/>',
@@ -1142,7 +1145,6 @@
     }
 
     function renderPending() {
-      var isMystery = pending && pending.kind === 'mystery';
       var p = pending;
       var title = p && p.error ? 'Simulated preview unavailable' : 'Running test';
       var body = p && p.error
@@ -1191,7 +1193,7 @@
     function renderCoreRevealed() {
       var result = core.result;
       var s = result.snapshot;
-      var animateClass = animateReveal ? ' s2-challenge-reveal-enter' : '';
+      var animateClass = animateReveal && !document.hidden ? ' s2-challenge-reveal-enter' : '';
       animateReveal = false;
       var kind = result.kind;
       var verdictDetail = '';
@@ -1374,7 +1376,7 @@
       var result = m.result;
       var s = result.snapshot;
       var obs = result.observation;
-      var animateClass = animateReveal ? ' s2-challenge-reveal-enter' : '';
+      var animateClass = animateReveal && !document.hidden ? ' s2-challenge-reveal-enter' : '';
       animateReveal = false;
       var candidates = mysteryCandidates(obs, lastModel);
       var explanation = mysteryExplanation(result, candidates);
@@ -1429,7 +1431,7 @@
         noteEl.hidden = false;
         noteEl.textContent = extraNote;
       }
-      var overlapText = result.actualSeparate ? 'None (bands disjoint)' : formatRange(result.overlap) + ' Vpp overlap';
+      var overlapText = result.actualSeparate ? 'None (bands disjoint)' : formatRange(result.overlap) + (result.touch ? ' overlap' : ' Vpp overlap');
       var field = function (name, value) {
         var el = contentEl.querySelector('[data-field="' + name + '"]');
         if (el) el.textContent = value;
@@ -1468,7 +1470,6 @@
       if (hostState && validSetting(hostState.r, hostState.f)) base = { r: hostState.r, f: hostState.f };
       if (!base && core && core.baseline && validSetting(core.baseline.r, core.baseline.f)) base = { r: core.baseline.r, f: core.baseline.f };
       if (!base) base = { r: 1000, f: 1000 };
-      baseline = { r: base.r, f: base.f };
       core = {
         caseIndex: Math.max(0, Math.floor(cycle || 0)),
         round: round,
@@ -2156,7 +2157,6 @@
 
       if (hostState && hostState.status === 'ready' && snapshotMatches(hostState.snapshot, hostState.r, hostState.f) && isSnapshotShape(hostState.snapshot)) {
         lastModel = modelFromSnapshot(hostState.snapshot);
-        lastGoodSnapshot = hostState.snapshot;
       }
 
       if (!active) {
@@ -2174,6 +2174,7 @@
           noticeKind = 'info';
         }
         stopAnimations();
+        explicitFocus = null;
         if (view && !view.hidden) {
           view.hidden = true;
           view.setAttribute('data-active', 'false');
@@ -2233,7 +2234,6 @@
       demoBtn = null;
       hostState = null;
       lastModel = null;
-      lastGoodSnapshot = null;
       core = null;
       mystery = null;
       pending = null;
