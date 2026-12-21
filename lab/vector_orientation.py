@@ -846,11 +846,22 @@ def estimate_figure_orientation(drawable, fills=(), labels=(), bbox=None) -> dic
     best_frac = best["weight"] / max(total_w, 1e-9)
 
     # Check if an oblique (sheared) frame beats pure orthogonal rotation cleanly!
+    # Compare strict +/-0.55 deg inlier coverage (matching downstream _straight_axis
+    # tolerance): under mild 2-4 deg shear, the 4-fold midpoint misses BOTH axes
+    # at 0.55 deg while the oblique two-axis frame aligns BOTH axes simultaneously!
     use_oblique = False
     if oblique is not None:
-        # Under true shear, the single 4-fold peak captures only ONE axis (~50% weight)
-        # while the oblique two-axis frame captures BOTH axes (>= 65% weight) with tight MAD!
-        if oblique["coverage"] >= best_frac + 0.14 and oblique["mad_deg"] <= 0.85:
+        a1 = oblique["raw_a1"]
+        a2 = oblique["raw_a2"]
+        rigid_tight_w = sum(w for deg, w in votes_all if _ang_diff_90(deg, best["angle_90"]) <= 0.55)
+        oblique_tight_w = sum(
+            w
+            for deg, w in votes_all
+            if _ang_diff_180(deg, a1) <= 0.55 or _ang_diff_180(deg, a2) <= 0.55
+        )
+        rigid_tight_frac = rigid_tight_w / max(total_w, 1e-9)
+        oblique_tight_frac = oblique_tight_w / max(total_w, 1e-9)
+        if oblique_tight_frac >= rigid_tight_frac + 0.14 and oblique["mad_deg"] <= 0.85:
             use_oblique = True
 
     if use_oblique:
