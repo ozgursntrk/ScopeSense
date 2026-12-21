@@ -196,3 +196,47 @@ class RasterReviewRevision(models.Model):
                 fields=["draft", "number"], name="unique_raster_revision_number"
             )
         ]
+
+
+class BodeStudioSession(models.Model):
+    """Persistent Experimental Bode Studio state isolated per user and lab context."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="bode_studio_sessions",
+    )
+    experiment = models.ForeignKey(
+        Experiment,
+        on_delete=models.CASCADE,
+        related_name="bode_studio_sessions",
+    )
+    assignment = models.ForeignKey(
+        LabAssignment,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="bode_studio_sessions",
+    )
+    section = models.ForeignKey(
+        LabSection,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="bode_studio_sessions",
+    )
+    context_key = models.CharField(max_length=64, default="standalone")
+    state = models.JSONField(default=dict)
+    revision = models.PositiveIntegerField(default=1)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "experiment", "context_key"],
+                name="one_bode_studio_context",
+            )
+        ]
+        indexes = [models.Index(fields=["experiment", "updated_at"])]

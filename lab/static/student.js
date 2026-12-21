@@ -64,7 +64,7 @@ let pictureFile;
 function scopePanel(){
  const hide=isExpectedHidden(lab);
  show(`<div class="cols"><div>${hide?screen('wave','Recorded waveform','').replace('ngspice','Recorded'):screen('wave')}<div id="analysis"></div></div> <div>
- ${section('Capture a trace',`<p>${isExamLocked(lab)&&!lab.policy?.allow_photo_metrics?'Exam capture-only mode: upload a photo as evidence and enter your own oscilloscope readings manually.':'Use a straight-on photo, a scope PNG, or a CSV with seconds and volts in the first two columns.'}</p><input type="file" id="photo" accept="image/*,.csv" onchange="loadScope(this.files[0])"><div id="review"></div>`)}</div></div>`);
+ ${section('Capture a trace',`<p>${isExamLocked(lab)&&!lab.policy?.allow_photo_metrics?'Exam capture-only mode: upload a photo as evidence and enter your own oscilloscope readings manually.':'Use a straight-on photo, a scope PNG, or a CSV with seconds and volts in the first two columns.'}</p><input type="file" id="photo" accept="image/*,.csv" onchange="loadScope(this.files[0])"><div id="review"></div>`)}${typeof bodeStudioLauncherHtml==='function'?bodeStudioLauncherHtml():''}</div></div>`);
  analysis(lab.analysis)
 }
 function analysis(a){
@@ -128,7 +128,8 @@ function enlargeCircuit(drawing=lab.svg){
 function circuitPanel(){positions=lab.config.positions||{};
  const sim=lab.simulation,locked=isExamLocked(lab);
  if(locked&&!lab.policy?.allow_exploration){
-  show(`<div class="cols"><div>${section('Measured Bode points',`<p>Reference AC curves and simulator exploration are disabled in Exam mode. You may still log your measured frequency response points.</p><div class="row"><div class="grow">${field('Frequency (Hz)','freq',lab.frequency,'number')}</div><div class="grow">${field('Measured gain (dB)','gain','','number','step="any"')}</div><button type="button" class="gap" onclick="addPoint(this)">Add point</button></div><div id="points" class="sm gap"></div>`)}</div><div>${section('Circuit under test',`${schematicViewerHtml(lab.svg,{label:'Circuit under test'})}<pre>${esc(lab.netlist)}</pre>`)}</div></div>`);
+  show(`<div class="cols"><div>${section('Measured Bode points',`<p>Reference AC curves and simulator exploration are disabled in Exam mode. You may still log your measured frequency response points.</p><div class="row"><div class="grow">${field('Frequency (Hz)','freq',lab.frequency,'number')}</div><div class="grow">${field('Measured gain (dB)','gain','','number','step="any"')}</div><button type="button" class="gap" onclick="addPoint(this)">Add point</button></div><div id="points" class="sm gap"></div>`)}</div><div>${section('Circuit under test',`${schematicViewerHtml(lab.svg,{label:'Circuit under test'})}<pre>${esc(lab.netlist)}</pre>`)}</div></div>${typeof bodeStudioHtml==='function'?bodeStudioHtml():''}`);
+  if(typeof initBodeStudio==='function')initBodeStudio();
   bindSchematicViewers($('content'),labSchematicContext());
   $('points').textContent=(lab.bode||[]).map(([f,g])=>f+' Hz / '+g+' dB').join(' · ');
   return;
@@ -143,9 +144,10 @@ function circuitPanel(){positions=lab.config.positions||{};
  ${section('Monte Carlo analysis',`<p>Estimate component spread for the approved circuit. Each resistor and BJT forward beta varies independently within a uniform range.</p>
  <div class="pair">${field('Resistance ± %','mcR',5,'number','min="0" max="50"')}${field('BJT beta ± %','mcB',20,'number','min="0" max="70"')}${field('Trials','mcN',32,'number','min="4" max="64"')}${field('Random seed','mcSeed',471,'number')}</div>
  <button type="button" onclick="runStudy(this)">Run tolerance study</button><div id="mcResult"></div>`)}
- ${section('LTspice exchange',`<div class="actions"><button class="alt" onclick="download('asc')">↓ ASC</button><button class="alt" onclick="download('cir')">↓ CIR</button></div><label>Import drawing or circuit photo<input type="file" accept=".asc,.net,.cir,image/*" onchange="newCircuit(this.files[0])"></label><div id="uncertain"></div><label>Temporary netlist<textarea class="code" rows="6" id="newnet">${esc(lab.netlist)}</textarea></label><div id="rebuild" class="schematic"></div><div class="actions"><button type="button" onclick="redraw(this)">Check & simulate</button><button type="button" class="alt" onclick="compareLT(this)">Run LTspice</button><button type="button" class="alt" onclick="download('asc','drawing',{netlist:val('newnet'),positions:positions,export:'yes'})">Export ASC</button></div>`)}</div></div>`);
+ ${section('LTspice exchange',`<div class="actions"><button class="alt" onclick="download('asc')">↓ ASC</button><button class="alt" onclick="download('cir')">↓ CIR</button></div><label>Import drawing or circuit photo<input type="file" accept=".asc,.net,.cir,image/*" onchange="newCircuit(this.files[0])"></label><div id="uncertain"></div><label>Temporary netlist<textarea class="code" rows="6" id="newnet">${esc(lab.netlist)}</textarea></label><div id="rebuild" class="schematic"></div><div class="actions"><button type="button" onclick="redraw(this)">Check & simulate</button><button type="button" class="alt" onclick="compareLT(this)">Run LTspice</button><button type="button" class="alt" onclick="download('asc','drawing',{netlist:val('newnet'),positions:positions,export:'yes'})">Export ASC</button></div>`)}</div></div>${typeof bodeStudioHtml==='function'?bodeStudioHtml():''}`);
  bindSchematicViewers($('content'),labSchematicContext());
- bode();plot('what',lab.simulation.wave);if(sim.drive)displayResponse('time')
+ bode();plot('what',lab.simulation.wave);if(sim.drive)displayResponse('time');
+ if(typeof initBodeStudio==='function')initBodeStudio()
 }
 let toleranceRun;
 async function runStudy(btn){
