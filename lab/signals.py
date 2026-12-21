@@ -44,7 +44,21 @@ _VOLTAGE_UNITS = {
     "microvolts": 1e-6,
 }
 _TIME_NAMES = {"t", "time", "timestamp", "time_stamp", "zaman"}
-_VOLTAGE_NAMES = {"v", "volt", "volts", "voltage", "gerilim", "vin", "vout", "v_in", "v_out"}
+_VOLTAGE_NAMES = {
+    "v",
+    "volt",
+    "volts",
+    "voltage",
+    "gerilim",
+    "vin",
+    "vout",
+    "v_in",
+    "v_out",
+    "input",
+    "output",
+    "in",
+    "out",
+}
 _INDEX_NAMES = {
     "index",
     "idx",
@@ -85,6 +99,14 @@ _INDEX_NAMES = {
 }
 _CHANNEL_RE = re.compile(
     r"^(?:ch|channel|chan|kanal)[\s_-]*\d+(?:[\s_-]*(?:voltage|volt|gerilim))?$"
+)
+_TIME_TAG_RE = (
+    r"(?:(?:ch(?:annel)?|chan|kanal)[\s_-]*\d+|input|output|vin|vout|v_in|v_out)"
+)
+_TIME_RE = re.compile(
+    rf"^(?:(?:{_TIME_TAG_RE})[\s_-]*)?"
+    r"(?:t|time|timestamp|time_stamp|zaman)"
+    rf"(?:[\s_-]*(?:{_TIME_TAG_RE}|\d+))?$"
 )
 _VOLTAGE_PREFIX_RE = re.compile(
     r"^(?:voltage|volt|gerilim)(?:[\s_-]*(?:ch(?:annel)?|kanal)?[\s_-]*\d+)?$"
@@ -174,7 +196,7 @@ def _base_role(base):
     name = re.sub(r"\s+", " ", str(base).strip().casefold())
     if not name:
         return None
-    if name in _TIME_NAMES:
+    if name in _TIME_NAMES or _TIME_RE.fullmatch(name):
         return "time"
     if name in _INDEX_NAMES:
         return "index"
