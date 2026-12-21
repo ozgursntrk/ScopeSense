@@ -80,6 +80,9 @@ export class LabView {
       this.shown = this.shown === undefined ? h.value : this.shown + (h.value - this.shown) * 0.5;
       if (Math.abs(this.shown - h.value) < 0.004 * Math.max(1, Math.abs(h.value))) this.shown = h.value;
       value.textContent = `${(+this.shown).toFixed(2)} ${h.unit}`;
+    } else if (p.mode === 'sound') {
+      label.textContent = 'You hear it';
+      value.textContent = this.sound?.wet === false ? 'before the circuit' : 'after the circuit';
     } else if (this.key === 'rc-lowpass') {
       const s = p.swing();
       label.textContent = 'Getting through';
@@ -106,7 +109,7 @@ export class LabView {
       this.tray.innerHTML = '';
       this.tray.append(mode === 'learn' ? this.learnTray() : mode === 'try' ? this.tryTray() : this.checkTray());
     };
-    if (document.startViewTransition && !first) document.startViewTransition(swap); else swap();
+    if (document.startViewTransition && !first) { const t = document.startViewTransition(swap); t.ready.catch(() => {}); t.finished.catch(() => {}); } else swap();
     if (mode === 'learn') {
       const past = this.recall(), go = { label: this.lessonAt ? 'Continue the lesson' : 'Start the lesson', run: () => this.play() };
       if (past.missing && !this.told.has('past')) {
@@ -449,7 +452,8 @@ export class LabView {
     this.stage.append(box);
     this.away = (e) => { if (!box.contains(e.target) && !e.target.closest?.('[data-part][role]')) this.closeCard(); };
     this.esc = (e) => { if (e.key === 'Escape') this.closeCard(); };
-    setTimeout(() => { addEventListener('pointerdown', this.away); addEventListener('keydown', this.esc); });
+    addEventListener('keydown', this.esc);
+    setTimeout(() => { if (this.partBox === box) addEventListener('pointerdown', this.away); });
     box.querySelector('input, button').focus();
   }
 

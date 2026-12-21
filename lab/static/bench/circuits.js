@@ -75,7 +75,7 @@ export const DRAWINGS = {
     },
     nodes: { in: [200, 210], out: [290, 168] },
     notes: { in: [196, 250, 'middle'] },
-    leads: { in: { from: [200, 210], side: 'bottom' }, out: { from: [290, 168], side: 'top', by: 400 } },
+    leads: { in: { from: [200, 210], side: 'bottom' }, out: { from: [290, 168], side: 'top', by: 424 } },
     loops: [
       { path: [[50, 206], [50, 36], [290, 36], [290, 384], [50, 384], [50, 206]], flow: (s) => s.i / 1.3, n: 26 },
       { path: [[160, 36], [160, 384]], flow: (s) => 0.12, n: 6, small: true },

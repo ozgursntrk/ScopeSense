@@ -72,11 +72,11 @@ class Circuit:
         }
 
 
-def _period(points, start=0):
-    """One steady drive period, resampled from the runner's four."""
+def _period(points):
+    """The second of the runner's four steady periods. The first starts a little late."""
     y = np.asarray(points, float)[:, 1]
-    x = np.arange(len(y))
-    return np.interp(np.arange(POINTS) * len(y) / 4 / POINTS, x, y)
+    quarter = len(y) / 4
+    return np.interp(quarter + np.arange(POINTS) * quarter / POINTS, np.arange(len(y)), y)
 
 
 def _r(value, digits=4):

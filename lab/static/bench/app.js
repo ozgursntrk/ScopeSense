@@ -12,7 +12,9 @@ let data = null, tutor = null, current = null, strips = [];
 
 function change(render) {
   if (!document.startViewTransition || calm()) { render(); return Promise.resolve(); }
-  return document.startViewTransition(render).updateCallbackDone;
+  const t = document.startViewTransition(render);
+  t.ready.catch(() => {}); t.finished.catch(() => {}); // a newer transition may replace this one
+  return t.updateCallbackDone;
 }
 
 // ---- small running traces for the sign-in page and the home strips
@@ -143,6 +145,7 @@ async function route(first) {
   }
   const to = MODES.some(([id]) => id === mode) ? mode : 'learn';
   if (current?.key === key) { current.go(to); return; }
+  view.querySelectorAll('.strip canvas').forEach((c) => { c.style.viewTransitionName = ''; });
   view.querySelector(`.strip[data-key="${key}"] canvas`)?.style.setProperty('view-transition-name', 'sheet');
   const enter = () => {
     current?.leave();

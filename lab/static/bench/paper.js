@@ -98,9 +98,9 @@ export class Paper {
     const W = this.host.clientWidth, H = this.host.clientHeight, [vw, vh] = this.draw.view;
     if (!W || !H) return;
     this.narrow = W < 720;
-    const room = this.narrow ? [W, H * 0.5] : [Math.min(W * 0.43, 620), H];
+    const room = this.narrow ? [W, H * 0.5] : [Math.min(W * 0.43, 760), H];
     this.s = Math.min(room[0] / vw, room[1] / vh);
-    this.ox = this.narrow ? (W - vw * this.s) / 2 : Math.max(18, (W - 1240) / 2);
+    this.ox = this.narrow ? (W - vw * this.s) / 2 : clamp((W - 1240) / 2, 18, 70);
     this.oy = this.narrow ? 0 : (H - vh * this.s) / 2;
     for (const svg of [this.back1, this.front]) {
       Object.assign(svg.style, { left: `${this.ox}px`, top: `${this.oy}px`, width: `${vw * this.s}px`, height: `${vh * this.s}px` });
