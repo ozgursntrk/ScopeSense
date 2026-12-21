@@ -530,3 +530,149 @@ class VectorGeneralizationTests(SimpleTestCase):
         self.assertEqual(by_id["C1"], {out_net, "0"})
         # R3 crosses y=60 without a dot (18 pt overhang both sides) -> MUST NOT merge into out_net!
         self.assertNotIn(out_net, by_id["R3"])
+
+    def test_adversarial_tight_parallel_bus_near_dot_and_dot_between_same_component_pins(self):
+        # ADVERSARIAL A: Unrelated parallel wire passing 0.3 pt OUTSIDE a r=2.5 filled dot rim
+        # (center at (50, 60), rim at y=62.5, parallel wire at y=62.8 -> MUST NOT merge!)
+        b = _GeomBuilder()
+        b.add_ac_source_v(0, 0, 60)
+        b.add_ground_bars(0, -12, stem_dy=12)
+        b.add_wire((0, 60), (100, 60))
+        b.add_circle((50, 60), 2.5, filled=True, stroked=True)
+        b.add_resistor_v(50, 0, 58.6, label="R1", value="1k")  # ends inside dot at y=58.6
+        b.add_ground_bars(50, -12, stem_dy=12)
+        b.add_resistor_v(100, 0, 60, label="R2", value="2k")
+        b.add_ground_bars(100, -12, stem_dy=12)
+        # Separate parallel bus passing at y=62.8 (0.3 pt outside the r=2.5 dot rim!)
+        b.add_resistor_v(20, 62.8, 98, label="R3", value="3k")
+        b.add_wire((20, 62.8), (85, 62.8))
+        b.add_resistor_v(85, 62.8, 98, label="R4", value="4k")
+        b.add_ground_bars(20, 110, stem_dy=-12)  # tie top of R3 to ground? Wait: use open triangle at top
+        # Cleanly ground top of R3 and connect R4 top to VCC so the upper bus is a separate valid net
+        b.strokes = b.strokes[:-4]  # undo negative stem_dy ground bars
+        b.add_open_triangle(20, 112, pointing_up=True, stem_len=14, label="VCC")
+        b.add_open_triangle(85, 112, pointing_up=True, stem_len=14, label="VDD")
+        # ADVERSARIAL B: Decorative small circle sitting right between C1's two plates (must NEVER short C1!)
+        b.add_cap_v(130, 0, 60, label="C1")
+        b.add_wire((100, 60), (130, 60))
+        b.add_ground_bars(130, -12, stem_dy=12)
+        b.add_circle((130, 30), 2.0, filled=True, stroked=True)
+
+        traced = _trace_single(b)
+        self.assertEqual(len(traced), 1)
+        g = traced[0]["graph"]
+        by_id = {c["id"]: {p["net"] for p in c["pins"]} for c in g["components"]}
+        sig_net = next(n for n in by_id["R2"] if n != "0")
+        # R1 must connect to sig_net via the dot
+        self.assertEqual(by_id["R1"], {sig_net, "0"})
+        # R3/R4 parallel bus at y=62.8 (0.3 pt outside dot) MUST NOT merge into sig_net!
+        self.assertNotIn(sig_net, by_id["R3"], "Parallel wire outside dot rim must never merge")
+        self.assertNotIn(sig_net, by_id["R4"], "Parallel wire outside dot rim must never merge")
+        # C1 MUST NOT be shorted across its own plates by the dot between them!
+        c1_pins = [p["net"] for c in g["components"] if c["id"] == "C1" for p in c["pins"]]
+        self.assertNotEqual(c1_pins[0], c1_pins[1], "Node circle must never short two pins of same component")
+
+    def test_adversarial_t_overshoot_boundary_and_mitered_l_corner(self):
+        # ADVERSARIAL A: Near-miss crossing with 2.3 pt overhang -> MUST STAY DISCONNECTED!
+        # ADVERSARIAL B: Mitered L-corner with 0.8 pt overshoot on BOTH arms -> MUST CONNECT!
+        b = _GeomBuilder()
+        b.add_ac_source_v(0, 0, 60)
+        b.add_ground_bars(0, -12, stem_dy=12)
+        # Mitered L-corner at (0, 60): vertical overshoots to 60.8, horizontal overshoots left to -0.8
+        b.add_wire((0, 60), (0, 60.8))
+        b.add_wire((-0.8, 60), (110, 60))
+        b.add_resistor_v(110, 0, 60, label="R1", value="1k")
+        b.add_ground_bars(110, -12, stem_dy=12)
+        # Near-miss branch crossing y=60 at x=55 with 2.3 pt overhang (> 1.6 pt threshold -> stay OPEN!)
+        b.add_resistor_v(55, 10, 48, label="R2", value="2k")
+        b.add_wire((55, 48), (55, 62.3))
+        b.add_ground_bars(55, -2, stem_dy=12)
+
+        traced = _trace_single(b)
+        self.assertEqual(len(traced), 1)
+        g = traced[0]["graph"]
+        by_id = {c["id"]: {p["net"] for p in c["pins"]} for c in g["components"]}
+        sig_net = next(n for n in by_id["R1"] if n != "0")
+        v1 = next(c for c in g["components"] if c["kind"] == "V")
+        self.assertEqual({p["net"] for p in v1["pins"]}, {sig_net, "0"})
+        self.assertNotIn(sig_net, by_id["R2"], "2.3 pt crossing overhang must NOT connect as T-overshoot")
+
+    def test_adversarial_open_triangle_gnd_vs_vdd_conflict_and_broad_filled_ground(self):
+        # ADVERSARIAL A: Open triangle with GND label closer than VDD -> stays GROUND!
+        # ADVERSARIAL B: Broad filled black ground triangle (height/base = 0.77 <= 1.15) -> GROUND!
+        # ADVERSARIAL C: Attached narrow measurement arrow (tail wired to output + Vout label) -> NOT ground, keeps out!
+        b = _GeomBuilder()
+        b.add_ac_source_v(0, 0, 50)
+        # Broad filled black ground triangle at (0, -14): base=13, height=10 -> ratio=0.77
+        tri_gnd = [(-6.5, -14), (6.5, -14), (0, -24)]
+        b.add_stroke(tri_gnd, closed=True, filled=True, stroked=False, fill=(0, 0, 0, 255))
+        b.add_wire((0, 0), (0, -14))
+        b.add_resistor_h(0, 50, 50, label="R1", value="1k")
+        b.add_wire((50, 50), (95, 50))
+        b.add_resistor_v(95, 0, 50, label="R2", value="2k")
+        # Open triangle pointing UP (180-deg rotated!) with GND closer (4 pt) than VDD (14 pt) -> MUST BE GROUND!
+        b.add_open_triangle(95, -14, pointing_up=False, stem_len=14, label="GND")
+        b.add_label("VDD", (118, -18))
+        # Attached narrow arrow branching off (95, 50) upward to Vout label (tail TOUCHES wire!)
+        b.add_annotation_arrow((95, 50), (95, 76))
+        b.add_label("Vout", (95, 83))
+
+        traced = _trace_single(b)
+        self.assertEqual(len(traced), 1)
+        g = traced[0]["graph"]
+        by_id = {c["id"]: {p["net"] for p in c["pins"]} for c in g["components"]}
+        # Both grounds recognized (broad filled + GND-labeled open triangle); narrow Vout arrow NOT ground!
+        ground_juncs = [j for j in g["junctions"] if j.get("kind") == "ground-symbol"]
+        self.assertEqual(len(ground_juncs), 2)
+        self.assertIn("0", by_id["R2"])
+        self.assertIn("out", by_id["R2"])
+        self.assertNotIn("vdd", by_id["R2"])
+
+    def test_adversarial_mosfet_long_merged_leads_mid_gate_tap_and_four_dash_decoy(self):
+        # ADVERSARIAL A: Broken-channel NMOS with:
+        #   - a 3-pt L-gate arm whose MIDPOINT is T-tapped by an external bias resistor RG,
+        #   - a 4-pt 110 pt merged drain routing polyline reaching a remote load resistor RD!
+        # ADVERSARIAL B: Decorative 4-dash line next to a parallel bar + triangle (MUST NOT create a 2nd MOSFET!)
+        b = _GeomBuilder()
+        # Draw broken-channel NMOS manually with custom merged drain route
+        cx = 0.0
+        for yc in (6.0, 0.0, -6.0):
+            b.add_wire((cx, yc - 1.8), (cx, yc + 1.8))
+        # L-gate arm extending left to (-26, -6); RG T-taps its midpoint at (-14, -6)!
+        b.add_wire((-26.0, -6.0), (-1.7, -6.0), (-1.7, 6.0))
+        b.add_ac_source_v(-26.0, -46.0, -6.0)
+        b.add_ground_bars(-26.0, -58.0, stem_dy=12.0)
+        b.add_resistor_v(-14.0, -46.0, -6.0, label="RG", value="100k")
+        b.add_ground_bars(-14.0, -58.0, stem_dy=12.0)
+        # 4-pt merged drain routing stroke: channel -> (7.5, 6) -> (7.5, 45) -> (95, 45)
+        b.add_wire((0.0, 6.0), (7.5, 6.0), (7.5, 45.0), (95.0, 45.0))
+        b.add_resistor_v(95.0, 45.0, 82.0, label="RD", value="2k")
+        b.add_open_triangle(95.0, 96.0, pointing_up=True, stem_len=14.0, label="VDD")
+        # Source + tied bulk
+        b.add_wire((0.0, -6.0), (7.5, -6.0), (7.5, -22.0))
+        b.add_wire((7.5, -6.0), (7.5, 0.0), (0.0, 0.0))
+        b.add_ground_bars(7.5, -34.0, stem_dy=12.0)
+        tri = [(5.8, -1.6), (2.4, 0.0), (5.8, 1.6)]
+        b.add_stroke(tri, closed=True, filled=True, stroked=False, fill=(0, 0, 0, 255))
+        b.add_stroke(tri, closed=True, filled=False, stroked=True)
+        # Decorative 4-dash decoy beside a parallel bar and small triangle (must NOT produce a 2nd MOSFET!)
+        for k in range(4):
+            yk = -50.0 + k * 5.8
+            b.add_wire((50.0, yk), (50.0, yk + 3.5))
+        b.add_wire((48.3, -50.0), (48.3, -29.0))
+        b.add_wire((36.0, -50.0), (48.3, -50.0))
+        decoy_tri = [(55.8, -44.0), (52.4, -42.4), (55.8, -40.8)]
+        b.add_stroke(decoy_tri, closed=True, filled=True, stroked=False, fill=(0, 0, 0, 255))
+
+        traced = _trace_single(b)
+        self.assertEqual(len(traced), 1)
+        g = traced[0]["graph"]
+        mos = [c for c in g["components"] if c["kind"] == "M"]
+        self.assertEqual(len(mos), 1, "4-dash decorative pattern must NOT hallucinate a second MOSFET")
+        mp = {p["name"]: p["net"] for p in mos[0]["pins"]}
+        by_id = {c["id"]: {p["net"] for p in c["pins"]} for c in g["components"]}
+        # RG tapped at midpoint of L-gate arm MUST share M1's gate net!
+        self.assertEqual(by_id["RG"], {mp["g"], "0"})
+        # Remote RD at end of 110pt merged drain polyline MUST share M1's drain net!
+        self.assertEqual(by_id["RD"], {mp["d"], "vdd"})
+        self.assertEqual(mp["s"], "0")

@@ -449,7 +449,9 @@ def find_node_circle_bridges(active, fills, wire_segments, components=(), used=(
             if seg_len < 0.4:
                 continue
             d_seg = point_segment_distance(center, a, b)
-            if d_seg <= radius + 0.45:
+            # A continuous wire passing through a dot must actually cross its
+            # interior (not merely pass just outside the rim as a nearby parallel bus).
+            if d_seg <= radius * 0.92 + 0.1:
                 foot = _foot(center, a, b)
                 contacts.append((d_seg, idx, sid, foot, "on_dot"))
                 continue

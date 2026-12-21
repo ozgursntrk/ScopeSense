@@ -629,41 +629,19 @@ def find_broken_channel_mosfets(active, fills, labels, used):
             bulk_pin = lead_mid["pin"]
             bulk_tied = False
 
-        # If another external wire T-touches the interior of the L-gate arm, emit
-        # a short leftover segment stopping safely short of the gate bar so that
-        # external T-tap still connects cleanly to g_pin.
+        # Preserve the external portion of the L-gate lead arm (starting safely
+        # clear of the gate bar) so any external wire T-tap OR component pin
+        # landing along the gate lead connects cleanly to g_pin.
         gate_leftovers = list(gate["leftovers"])
         if gate["lead_arm"] is not None:
             g_corner, g_pin = gate["lead_arm"]
             arm_vec = _sub(g_pin, g_corner)
             arm_len = _length(arm_vec)
-            if arm_len > 3.5:
+            backoff = min(2.4, 0.35 * arm_len)
+            if arm_len - backoff >= 1.5:
                 arm_u = _unit(arm_vec)
-                safe_start = _add(g_corner, _mul(arm_u, min(2.4, 0.35 * arm_len)))
-                consumed_so_far = (
-                    used
-                    | used_ids
-                    | triple["ids"]
-                    | gate["stroke_ids"]
-                    | {lead_lo["id"], lead_hi["id"]}
-                    | {ml["id"] for ml in mid_leads}
-                    | arrow["ids"]
-                )
-                has_mid_tap = False
-                for other in active:
-                    if other["id"] in consumed_so_far or other.get("closed"):
-                        continue
-                    for pt in other["points"]:
-                        if (
-                            point_segment_distance(pt, safe_start, g_pin) <= 1.2
-                            and _dist(pt, g_pin) > 1.2
-                        ):
-                            has_mid_tap = True
-                            break
-                    if has_mid_tap:
-                        break
-                if has_mid_tap:
-                    gate_leftovers.append([safe_start, g_pin])
+                safe_start = _add(g_corner, _mul(arm_u, backoff))
+                gate_leftovers.append([safe_start, g_pin])
 
         consumed_ids = (
             set(triple["ids"])
