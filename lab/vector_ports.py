@@ -535,6 +535,7 @@ def find_ports(
     *,
     component_boxes=(),
     component_names=(),
+    supply_triangles=(),
 ):
     """Return grouped port entries keyed by ``(canonical_name, kind)``.
 
@@ -607,13 +608,32 @@ def find_ports(
         if parsed is None:
             continue
         allow_interior = tagged_shape is not None
-        anchor, best, circle_anchor = _label_anchor(
-            box,
-            circles=circles,
-            endpoints=endpoints,
-            wire_segments=wire_segments,
-            allow_interior=allow_interior,
-        )
+        anchor = None
+        best = None
+        circle_anchor = False
+        if supply_triangles and parsed["kind"] in ("supply", "numeric_rail"):
+            best_tri = None
+            for tri in supply_triangles:
+                tbox = tri.get("bbox")
+                if not tbox or len(tbox) != 4:
+                    continue
+                dx = max(tbox[0] - box[2], box[0] - tbox[2], 0.0)
+                dy = max(tbox[1] - box[3], box[1] - tbox[3], 0.0)
+                tdist = math.hypot(dx, dy)
+                limit = max(18.0, 1.5 * float(tri.get("base_len", 10.0)))
+                if tdist <= limit and (best_tri is None or tdist < best_tri[0]):
+                    best_tri = (tdist, tri)
+            if best_tri is not None:
+                anchor = tuple(best_tri[1]["pin"])
+                best = best_tri[0]
+        if anchor is None:
+            anchor, best, circle_anchor = _label_anchor(
+                box,
+                circles=circles,
+                endpoints=endpoints,
+                wire_segments=wire_segments,
+                allow_interior=allow_interior,
+            )
         if anchor is None:
             continue
         if tagged_shape is not None and not circle_anchor:

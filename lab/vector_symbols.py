@@ -1334,7 +1334,61 @@ def bar_bbox(bar):
     )
 
 
-def find_grounds(active, fills):
+def _bbox_bbox_distance(a, b):
+    dx = max(a[0] - b[2], b[0] - a[2], 0.0)
+    dy = max(a[1] - b[3], b[1] - a[3], 0.0)
+    return math.hypot(dx, dy)
+
+
+def _triangle_supply_label(cbox, base_len, labels):
+    """Return parsed supply-rail label if an open triangle is clearly a power port.
+
+    Unlabeled open triangles remain ground symbols (preserving rotated/inverted
+    ground triangles).  When a supply rail label (VDD/VCC/VEE/+12V/V+...) sits
+    uniquely nearest to the triangle — and no ground label is closer or tied —
+    the triangle is a power-port symbol rather than ground.
+    """
+    if not labels:
+        return None
+    from . import vector_ports
+
+    max_dist = max(18.0, 1.5 * base_len)
+    best_supply = None
+    best_ground = None
+    for item in labels:
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        parsed = vector_ports.parse_port_label(text)
+        if parsed is None:
+            continue
+        kind = parsed.get("kind")
+        if kind not in ("supply", "numeric_rail", "ground"):
+            continue
+        lbox = item.get("bbox")
+        if not lbox or len(lbox) != 4:
+            continue
+        dist = _bbox_bbox_distance(cbox, lbox)
+        if dist > max_dist:
+            continue
+        if kind == "ground":
+            if best_ground is None or dist < best_ground[0]:
+                best_ground = (dist, text, parsed)
+        else:
+            if best_supply is None or dist < best_supply[0]:
+                best_supply = (dist, text, parsed)
+    if best_supply is None:
+        return None
+    if best_ground is not None and best_ground[0] <= best_supply[0] + 2.0:
+        return None
+    return {
+        "distance": best_supply[0],
+        "text": best_supply[1],
+        "parsed": best_supply[2],
+    }
+
+
+def find_grounds(active, fills, labels=None, *, supply_ports=None):
     used_ids = set()
     grounds = []
     candidates = _bar_candidates(active)
@@ -1416,12 +1470,14 @@ def find_grounds(active, fills):
         blocked = used_ids | candidate["strokes"]
         accepted = False
         for option in _triangle_options(candidate["vertices"]):
-            # Narrow filled arrowheads (e.g. probe pointers) are not ground
-            # triangles; stroked ground triangles can be flatter but still
-            # retain a reasonable base-to-height proportion.
+            # Narrow filled arrowheads (e.g. probe pointers, height/base >= 1.2)
+            # are not ground triangles; broad filled ground triangles stay below
+            # ~1.15 while stroked ground triangles keep reasonable proportions.
             ratio = option["height"] / max(option["base_len"], 1e-9)
-            min_ratio = 0.55 if candidate.get("source") == "filled" else 0.25
-            if not min_ratio <= ratio <= 2.2:
+            is_filled = candidate.get("source") == "filled"
+            min_ratio = 0.55 if is_filled else 0.25
+            max_ratio = 1.15 if is_filled else 1.55
+            if not min_ratio <= ratio <= max_ratio:
                 continue
             analysis = _triangle_analysis(active, candidate, option, blocked)
             if not analysis["looks_ground"]:
@@ -1434,6 +1490,26 @@ def find_grounds(active, fills):
                     stem = (stroke["id"], option["base_mid"], option["base_mid"])
                     break
             if not analysis["looks_opamp"]:
+                supply_match = _triangle_supply_label(cbox, option["base_len"], labels)
+                if supply_match is not None:
+                    # Open-triangle power port (e.g. VDD/VCC/VEE/+12V): consume
+                    # triangle outline strokes so they do not become wires, keep
+                    # the stem intact, and record the port anchor for vector_ports.
+                    used_ids.update(candidate["strokes"])
+                    if supply_ports is not None:
+                        supply_ports.append(
+                            {
+                                "pin": option["base_mid"],
+                                "apex": option["apex"],
+                                "bbox": cbox,
+                                "base_len": option["base_len"],
+                                "strokes": sorted(candidate["strokes"]),
+                                "label": supply_match["text"],
+                                "parsed": supply_match["parsed"],
+                            }
+                        )
+                    accepted = True
+                    break
                 used_ids.update(candidate["strokes"])
                 grounds.append(
                     {

@@ -225,9 +225,14 @@ def _all_axis_segments(active, min_len=1.2):
 # Primitive recognisers
 
 
-def _find_grounds(active, fills):
+def _find_grounds(active, fills, labels=None, *, supply_ports=None):
     """Recognise stacked-bar, fork and open-triangle ground symbols."""
-    return vector_symbols.find_grounds(active, fills)
+    return vector_symbols.find_grounds(
+        active,
+        fills,
+        labels=labels,
+        supply_ports=supply_ports,
+    )
 
 
 def _find_capacitors(active, used):
@@ -793,6 +798,14 @@ def _find_sources(active, fills, labels, used):
                 pin_a, pin_b = pin_b, pin_a
         elif kind == "V" and subtype == "dc_source" and minus_label is not None:
             if _dist(pin_a, minus_label) < _dist(pin_b, minus_label):
+                pin_a, pin_b = pin_b, pin_a
+        elif kind == "V" and subtype == "ac_source" and not polarity_known:
+            # Make unmarked AC sine source pin order geometric and invariant
+            # to PDF stroke ordering (ground-referenced AC sources further
+            # canonicalise to V <signal> 0 after net resolution).
+            key_a = (round(pin_a[1], 1), -round(pin_a[0], 1))
+            key_b = (round(pin_b[1], 1), -round(pin_b[0], 1))
+            if key_b > key_a:
                 pin_a, pin_b = pin_b, pin_a
         if subtype == "dc_source" and value == "?":
             nearest_value = None
@@ -2336,6 +2349,7 @@ def _find_ports(
     *,
     component_boxes=(),
     component_names=(),
+    supply_triangles=(),
 ):
     """Find net labels at wire ends, open circles and connector tags."""
     from . import vector_ports
@@ -2348,6 +2362,7 @@ def _find_ports(
         resolver,
         component_boxes=component_boxes,
         component_names=component_names,
+        supply_triangles=supply_triangles,
     )
 
 
@@ -2399,7 +2414,13 @@ def _trace_figure(figure, page, fig_index, page_size, *, local_tables=None):
         fill["id"] = fill_id_base + fill_index
     labels = figure["labels"]
     used = set()
-    grounds, g_used = _find_grounds(active, fills)
+    supply_triangles = []
+    grounds, g_used = _find_grounds(
+        active,
+        fills,
+        labels=_joined_labels(labels),
+        supply_ports=supply_triangles,
+    )
     used.update(g_used)
     capacitors, c_used = _find_capacitors(active, used)
     used.update(c_used)
@@ -2724,6 +2745,7 @@ def _trace_figure(figure, page, fig_index, page_size, *, local_tables=None):
             for component in graph.get("components", [])
             if component.get("designator")
         ],
+        supply_triangles=supply_triangles,
     )
     connected_roots = {
         value[1]
@@ -2814,6 +2836,21 @@ def _trace_figure(figure, page, fig_index, page_size, *, local_tables=None):
         name_prefix="tap",
         reserved=used_names,
     )
+    # Canonicalise ground-referenced unmarked AC sine sources (no +/- signs)
+    # to V <signal> 0 regardless of rotation or stroke order, while strictly
+    # preserving DC supply polarities (including negative rails like VEE 0 vee).
+    for component in graph.get("components", []):
+        if component.get("kind") != "V" or component.get("inferred"):
+            continue
+        extra = component.get("extra") or {}
+        if extra.get("polarity_known") or component.get("subtype") != "ac_source":
+            continue
+        pins = component.get("pins") or []
+        if len(pins) != 2:
+            continue
+        if pins[0].get("net") == "0" and pins[1].get("net") not in (None, "0"):
+            pins[0]["point"], pins[1]["point"] = pins[1]["point"], pins[0]["point"]
+            pins[0]["net"], pins[1]["net"] = pins[1]["net"], pins[0]["net"]
     # Explicit rail labels define named supply nets.  A placeholder voltage
     # source is inferred only when no drawn voltage source drives the rail;
     # current sources, ungrounded sources and duplicate supplies are handled
