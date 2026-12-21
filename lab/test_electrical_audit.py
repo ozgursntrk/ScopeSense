@@ -397,6 +397,71 @@ class ElectricalAuditFaultTests(SimpleTestCase):
         )
         self.assertIn("bjt_reverse_active", codes(reverse))
 
+    def test_general_constraint_findings_are_integrated(self):
+        cases = [
+            (
+                "voltage loop",
+                "V1 a 0 5\nV2 b a 2\nV3 b 0 6\nR1 b 0 1k",
+                "inconsistent_voltage_loop",
+                "voltage_constraint",
+                {"V1", "V2", "V3"},
+                set(),
+            ),
+            (
+                "floating subnetwork",
+                "V1 a 0 5\nR1 a 0 1k\nR2 c d 2k\nR3 d e 3k\nR4 e c 1k",
+                "floating_subnetwork",
+                "floating_network",
+                {"R2", "R3", "R4"},
+                {"c", "d", "e"},
+            ),
+            (
+                "inductor dc short",
+                "V1 s 0 5\nL1 s 0 1m\nR1 s 0 1k",
+                "inconsistent_voltage_loop",
+                "voltage_constraint",
+                {"V1", "L1"},
+                set(),
+            ),
+            (
+                "transitive zero ohm",
+                "V1 a 0 5\nV2 b 0 3\nRA a c 0\nRB c b 0\nR1 b 0 1k",
+                "inconsistent_voltage_loop",
+                "voltage_constraint",
+                {"V1", "V2", "RA", "RB"},
+                set(),
+            ),
+        ]
+        for label, net, expected_code, expected_category, comps, nodes in cases:
+            with self.subTest(label=label):
+                result = audit_circuit(net)
+                matching = [
+                    issue
+                    for issue in result["issues"]
+                    if issue["code"] == expected_code
+                    and issue["category"] == expected_category
+                ]
+                self.assertTrue(matching, result["warnings"])
+                self.assertTrue(result["errors"])
+                issue = matching[0]
+                self.assertTrue(comps.issubset(set(issue.get("components") or [])))
+                if nodes:
+                    self.assertTrue(nodes.issubset(set(issue.get("nodes") or [])))
+                if label == "inductor dc short":
+                    self.assertEqual(issue.get("cause"), "inductor_dc_short")
+                    self.assertIn("transient", issue["message"].lower())
+                if label == "transitive zero ohm":
+                    self.assertEqual(issue.get("cause"), "zero_ohm_path")
+                    # Must be more than the old zero-ohm-only warning.
+                    self.assertEqual(issue["severity"], "error")
+
+        # Consistent redundant constraints and valid LC coupling stay clean.
+        redundant = audit_circuit("V1 a 0 5\nV2 a 0 5\nR1 a 0 1k")
+        self.assertFalse(redundant["errors"])
+        self.assertEqual(redundant["issues"], [])
+        coupled = audit_circuit("V1 a 0 5\nC1 a b 1u\nR1 b 0 1k")
+        self.assertEqual(coupled["issues"], [])
+
     def test_malformed_netlist_and_review_integration(self):
         broken = audit_circuit("not a spice circuit")
         self.assertIn("parse_error", codes(broken))
@@ -466,7 +531,54 @@ class MutationBenchTests(SimpleTestCase):
         self.assertGreaterEqual(overall["precision"], 0.95)
         self.assertGreaterEqual(overall["recall"], 0.95)
         self.assertLessEqual(overall["false_positive_rate"], 0.05)
+        self.assertGreaterEqual(overall["correct_category_rate"], 0.95)
+        self.assertGreaterEqual(overall["correct_localization_rate"], 0.95)
+        self.assertGreaterEqual(overall["correct_severity_rate"], 0.95)
+        self.assertEqual(overall["unrelated_fault_cases"], 0)
         for kind, metrics in report["by_type"].items():
             if kind == "control_valid":
                 self.assertEqual(metrics["fp"], 0)
+                self.assertEqual(metrics["false_positive_rate"], 0.0)
+                self.assertEqual(metrics["recall"], "N/A")
+                self.assertEqual(metrics["false_negative_rate"], "N/A")
+                self.assertEqual(metrics["correct_category_rate"], "N/A")
+                self.assertEqual(metrics["correct_localization_rate"], "N/A")
+                self.assertEqual(metrics["correct_severity_rate"], "N/A")
+                self.assertEqual(metrics["precision"], "N/A")
+            else:
+                self.assertEqual(metrics["false_positive_rate"], "N/A")
             self.assertEqual(metrics["fn"], 0, kind)
+            self.assertIn("false_positive_rate", metrics)
+        text = bench.format_report(report)
+        self.assertIn("N/A", text)
+        self.assertIn("Overall:", text)
+
+    def test_unrelated_warning_is_not_counted_as_fault_detection(self):
+        from tools import electrical_mutation_bench as bench
+
+        variation = {
+            "id": "synthetic::unrelated",
+            "base": "divider",
+            "mutation_type": "synthetic_type",
+            "netlist": "V1 in 0 0\nR1 in out 1k\nR2 out 0 1k\nC1 out loose 1u",
+            "config": {"source": "V1", "output": "out"},
+            "expected_fault": True,
+            "expected_category": "voltage_constraint",
+            "expected_components": ["R9"],
+            "expected_nodes": [],
+            "expected_severity": "error",
+            "rationale": "Synthetic label intentionally unrelated to the audit warning.",
+            "evidence": {},
+        }
+        report = bench.evaluate([variation])
+        row = report["rows"][0]
+        self.assertTrue(row["has_findings"])
+        self.assertTrue(row["unrelated_only"])
+        self.assertFalse(row["detected"])
+        metrics = report["overall"]
+        self.assertEqual(metrics["tp"], 0)
+        self.assertEqual(metrics["fn"], 1)
+        self.assertEqual(metrics["unrelated_fault_cases"], 1)
+        self.assertEqual(metrics["precision"], 0.0)
+        self.assertEqual(metrics["recall"], 0.0)
+        self.assertEqual(metrics["false_positive_rate"], "N/A")

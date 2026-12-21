@@ -245,6 +245,160 @@ def _eligible_broken_pin(row, pin_index):
     return _open_allowed(_kind(row), pin_index)
 
 
+def _annotate_expected_metadata(variations, bases):
+    """Attach independent ground-truth category/location/severity metadata.
+
+    These labels come from the mutation construction and resulting netlist
+    topology, never from the audit algorithm's output.
+    """
+    for variation in variations:
+        kind = variation["mutation_type"]
+        evidence = variation.get("evidence", {})
+        base = bases[variation["base"]]
+        base_rows = _parse_rows(base["netlist"])
+        meta = {
+            "expected_category": None,
+            "expected_components": [],
+            "expected_nodes": [],
+            "expected_severity": None,
+        }
+        if kind == "control_valid":
+            variation.update(meta)
+            continue
+        if kind in ("broken_wire", "transistor_pin_open"):
+            comp = base_rows[evidence["row"]][0]
+            meta.update(
+                expected_category="open_connection",
+                expected_components=[comp],
+                expected_nodes=[evidence["fresh"]],
+                expected_severity="error",
+            )
+        elif kind in ("bjt_ce_pin_swap", "mosfet_ds_pin_swap"):
+            rows = _parse_rows(variation["netlist"])
+            comp = base_rows[evidence["row"]][0]
+            counts = _node_count(rows)
+            short_nodes = []
+            dangling_nodes = []
+            for row in rows:
+                row_kind = _kind(row)
+                if row_kind == "Q":
+                    c, b, e = row[1:4]
+                    if c == e or b == e:
+                        short_nodes.extend([c, e])
+                    for role, node in (("b", b), ("e", e)):
+                        if node != "0" and counts[node] == 1:
+                            dangling_nodes.append(node)
+                elif row_kind == "M":
+                    d, g, s, bulk = row[1:5]
+                    if d == s:
+                        short_nodes.extend([d, s])
+                    for role, node in (("g", g), ("s", s), ("b", bulk)):
+                        if node != "0" and counts[node] == 1:
+                            dangling_nodes.append(node)
+            if short_nodes:
+                meta.update(
+                    expected_category="shorted_element",
+                    expected_components=[comp],
+                    expected_nodes=sorted(set(short_nodes)),
+                    expected_severity="error",
+                )
+            elif dangling_nodes:
+                meta.update(
+                    expected_category="open_connection",
+                    expected_components=[comp],
+                    expected_nodes=sorted(set(dangling_nodes)),
+                    expected_severity="error",
+                )
+            else:
+                meta.update(
+                    expected_category="bjt" if kind.startswith("bjt") else "mosfet",
+                    expected_components=[comp],
+                    expected_nodes=[],
+                    expected_severity="warning",
+                )
+        elif kind == "opamp_input_swap":
+            comp = base_rows[evidence["row"]][0]
+            meta.update(
+                expected_category="opamp",
+                expected_components=[comp],
+                expected_nodes=[],
+                expected_severity="warning",
+            )
+        elif kind == "shorted_resistor":
+            comp = evidence["component"]
+            meta.update(
+                expected_category="shorted_element",
+                expected_components=[comp],
+                expected_nodes=[],
+                expected_severity="warning",
+            )
+        elif kind == "supply_removed":
+            removed = base_rows[evidence["removed_row"]]
+            node = removed[1] if removed[2] == "0" else removed[2]
+            rows = _parse_rows(variation["netlist"])
+            counts = _node_count(rows)
+            if node in counts and counts[node] <= 1:
+                meta.update(
+                    expected_category="floating_network",
+                    expected_components=[],
+                    expected_nodes=[node],
+                    expected_severity="error",
+                )
+            else:
+                meta.update(
+                    expected_category="supply",
+                    expected_components=[],
+                    expected_nodes=[node],
+                    expected_severity="error",
+                )
+        elif kind == "supply_reversed":
+            row = base_rows[evidence["row"]]
+            comp = row[0]
+            node = row[1] if row[2] == "0" else row[2]
+            meta.update(
+                expected_category="supply",
+                expected_components=[comp],
+                expected_nodes=[node],
+                expected_severity="warning",
+            )
+        elif kind == "feedback_changed":
+            action = evidence.get("action")
+            comp = evidence["component"]
+            if action == "bridge":
+                meta.update(
+                    expected_category="opamp",
+                    expected_components=[comp],
+                    expected_nodes=[],
+                    expected_severity="error",
+                )
+            else:
+                meta.update(
+                    expected_category="shorted_element",
+                    expected_components=[comp],
+                    expected_nodes=[],
+                    expected_severity="warning",
+                )
+        elif kind == "wrong_measurement":
+            target = evidence["output"]
+            meta.update(
+                expected_category="measurement",
+                expected_components=[],
+                expected_nodes=[target],
+                expected_severity="error"
+                if target in ("0", "no_such_node")
+                else "warning",
+            )
+        elif kind == "missing_load":
+            meta.update(
+                expected_category="open_connection",
+                expected_components=[],
+                expected_nodes=[evidence["dangling"]],
+                expected_severity="error",
+            )
+        variation.update(meta)
+    return variations
+
+
 def generate_variations():
     """Return deterministic >=200 controls + physically labeled mutations."""
     variations = []
@@ -600,7 +754,7 @@ def generate_variations():
                     {"removed_row": ri, "component": row[0], "dangling": dangling},
                 )
             )
-    return variations
+    return _annotate_expected_metadata(variations, {base["id"]: base for base in BASES})
 
 
 def validate_references(variations):
@@ -634,10 +788,20 @@ def validate_references(variations):
             if variation["netlist"] != base["netlist"]:
                 if sorted(variation["netlist"].splitlines()) != sorted(base["netlist"].splitlines()):
                     issues.append(f"{vid}: reordered control is not row-equivalent")
+            if variation.get("expected_category") is not None or variation.get("expected_severity") is not None:
+                issues.append(f"{vid}: control has unexpected fault metadata")
             continue
         if not expected:
             issues.append(f"{vid}: mutation not marked faulty")
             continue
+        if not variation.get("expected_category"):
+            issues.append(f"{vid}: missing expected fault category")
+        if variation.get("expected_severity") not in ("error", "warning"):
+            issues.append(f"{vid}: invalid expected severity")
+        if not (
+            variation.get("expected_components") or variation.get("expected_nodes")
+        ):
+            issues.append(f"{vid}: missing expected fault location")
         if variation["netlist"] == base["netlist"] and kind != "wrong_measurement":
             issues.append(f"{vid}: mutation did not alter the netlist")
         if kind in ("broken_wire", "transistor_pin_open"):
@@ -708,8 +872,51 @@ def validate_references(variations):
     return issues
 
 
+def _ratio(numerator, denominator):
+    if not denominator:
+        return "N/A"
+    return round(numerator / denominator, 4)
+
+
+def _format_metric(value):
+    return "N/A" if value == "N/A" or value is None else f"{value:.3f}"
+
+
+def _location_matches(issue, expected):
+    components = set(expected.get("expected_components") or [])
+    nodes = set(expected.get("expected_nodes") or [])
+    if not components and not nodes:
+        return True
+    issue_component = str(issue.get("component") or "")
+    issue_components = {
+        str(value) for value in (issue.get("components") or []) if value is not None
+    }
+    issue_nodes = {str(value) for value in (issue.get("nodes") or []) if value is not None}
+    if issue_component:
+        issue_components.add(issue_component)
+    if components and issue_components & components:
+        return True
+    if nodes and issue_nodes & nodes:
+        return True
+    return False
+
+
+def _category_matches(issue, expected):
+    return issue.get("category") == expected.get("expected_category")
+
+
+def _strict_match(issue, expected):
+    return _category_matches(issue, expected) and _location_matches(issue, expected)
+
+
 def evaluate(variations=None):
-    """Run the audit on every variation and compute per-type metrics."""
+    """Run the audit on every variation and compute honest metrics.
+
+    Detection is strict: an unrelated warning never counts as catching the
+    expected fault.  A fault is detected only by an issue matching both the
+    expected physical category and the expected component/node location.
+    Severity, category and localization are additionally reported separately.
+    """
     from lab.electrical_audit import audit_circuit
 
     if variations is None:
@@ -717,42 +924,108 @@ def evaluate(variations=None):
     rows = []
     for variation in variations:
         audit = audit_circuit(variation["netlist"], variation.get("config"))
-        detected = bool(audit.get("has_findings"))
+        issues = [issue for issue in audit.get("issues", []) if isinstance(issue, dict)]
         expected = bool(variation["expected_fault"])
+        if expected:
+            matched_issues = [
+                issue for issue in issues if _strict_match(issue, variation)
+            ]
+            detected = bool(matched_issues)
+            category_correct = any(
+                _category_matches(issue, variation) for issue in issues
+            )
+            localization_correct = any(
+                _location_matches(issue, variation) for issue in issues
+            )
+            severity_correct = any(
+                issue.get("severity") == variation.get("expected_severity")
+                for issue in matched_issues
+            )
+        else:
+            detected = bool(issues)
+            category_correct = False
+            localization_correct = False
+            severity_correct = False
         rows.append(
             {
                 "id": variation["id"],
                 "base": variation["base"],
                 "mutation_type": variation["mutation_type"],
                 "expected_fault": expected,
+                "expected_category": variation.get("expected_category"),
+                "expected_components": variation.get("expected_components") or [],
+                "expected_nodes": variation.get("expected_nodes") or [],
+                "expected_severity": variation.get("expected_severity"),
                 "detected": detected,
-                "correct": detected == expected,
+                "correct": detected == expected if expected else not detected,
+                "has_findings": bool(issues),
+                "unrelated_only": bool(expected and issues and not detected),
+                "category_correct": category_correct,
+                "localization_correct": localization_correct,
+                "severity_correct": severity_correct,
                 "error_detected": bool(audit.get("error_count")),
-                "codes": [issue.get("code") for issue in audit.get("issues", [])],
-                "messages": [issue.get("message") for issue in audit.get("issues", [])],
+                "codes": [issue.get("code") for issue in issues],
+                "categories": [issue.get("category") for issue in issues],
+                "severities": [issue.get("severity") for issue in issues],
+                "issues": issues,
+                "messages": [issue.get("message") for issue in issues],
                 "rationale": variation["rationale"],
             }
         )
 
     def metrics(selected):
-        tp = sum(1 for row in selected if row["expected_fault"] and row["detected"])
-        fn = sum(1 for row in selected if row["expected_fault"] and not row["detected"])
-        fp = sum(1 for row in selected if not row["expected_fault"] and row["detected"])
-        tn = sum(1 for row in selected if not row["expected_fault"] and not row["detected"])
-        precision = tp / (tp + fp) if (tp + fp) else 1.0
-        recall = tp / (tp + fn) if (tp + fn) else 1.0
-        fpr = fp / (fp + tn) if (fp + tn) else 0.0
+        positives = [row for row in selected if row["expected_fault"]]
+        negatives = [row for row in selected if not row["expected_fault"]]
+        tp = sum(1 for row in positives if row["detected"])
+        fn = len(positives) - tp
+        fp_controls = sum(1 for row in negatives if row["has_findings"])
+        tn_controls = len(negatives) - fp_controls
+        unrelated = [row for row in positives if row["unrelated_only"]]
+        fp_for_precision = fp_controls + len(unrelated)
+        precision = _ratio(tp, tp + fp_for_precision)
+        recall = _ratio(tp, tp + fn)
+        fpr = _ratio(fp_controls, fp_controls + tn_controls)
+        fnr = _ratio(fn, tp + fn)
+        category_rate = _ratio(
+            sum(1 for row in positives if row["category_correct"]), len(positives)
+        )
+        localization_rate = _ratio(
+            sum(1 for row in positives if row["localization_correct"]),
+            len(positives),
+        )
+        severity_rate = _ratio(
+            sum(
+                1
+                for row in positives
+                if row["detected"] and row["severity_correct"]
+            ),
+            tp,
+        )
         return {
             "total": len(selected),
+            "positives": len(positives),
+            "negatives": len(negatives),
             "tp": tp,
-            "fp": fp,
             "fn": fn,
-            "tn": tn,
-            "precision": round(precision, 4),
-            "recall": round(recall, 4),
-            "false_positive_rate": round(fpr, 4),
-            "false_positives": [row["id"] for row in selected if not row["expected_fault"] and row["detected"]],
-            "false_negatives": [row["id"] for row in selected if row["expected_fault"] and not row["detected"]],
+            "fp": fp_for_precision,
+            "fp_controls": fp_controls,
+            "tn": tn_controls,
+            "unrelated_fault_cases": len(unrelated),
+            "precision": precision,
+            "recall": recall,
+            "fault_presence_detection_rate": recall,
+            "false_positive_rate": fpr,
+            "false_negative_rate": fnr,
+            "correct_category_rate": category_rate,
+            "correct_localization_rate": localization_rate,
+            "correct_severity_rate": severity_rate,
+            "false_positives": [
+                row["id"] for row in negatives if row["has_findings"]
+            ],
+            "unrelated_finding_ids": [row["id"] for row in unrelated],
+            "false_negatives": [
+                row["id"] for row in positives if not row["detected"]
+            ],
         }
 
     by_type = defaultdict(list)
@@ -776,26 +1049,40 @@ def format_report(report):
         f"Total variations: {report['total']}",
         f"Reference validation issues: {len(report['reference_validation_issues'])}",
         "",
-        "| Type | N | TP | FP | FN | TN | Precision | Recall | FPR |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Type | N | TP | FP | FN | TN | Precision | Recall | FPR | FNR | Category | Localization | Severity |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for kind, row in report["by_type"].items():
         lines.append(
             f"| {kind} | {row['total']} | {row['tp']} | {row['fp']} | {row['fn']} | "
-            f"{row['tn']} | {row['precision']:.3f} | {row['recall']:.3f} | "
-            f"{row['false_positive_rate']:.3f} |"
+            f"{row['tn']} | {_format_metric(row['precision'])} | "
+            f"{_format_metric(row['recall'])} | {_format_metric(row['false_positive_rate'])} | "
+            f"{_format_metric(row['false_negative_rate'])} | "
+            f"{_format_metric(row['correct_category_rate'])} | "
+            f"{_format_metric(row['correct_localization_rate'])} | "
+            f"{_format_metric(row['correct_severity_rate'])} |"
         )
     overall = report["overall"]
     lines.extend(
         [
             "",
             f"Overall: TP={overall['tp']} FP={overall['fp']} FN={overall['fn']} "
-            f"TN={overall['tn']} precision={overall['precision']:.3f} "
-            f"recall={overall['recall']:.3f} FPR={overall['false_positive_rate']:.3f}",
+            f"TN={overall['tn']} precision={_format_metric(overall['precision'])} "
+            f"recall={_format_metric(overall['recall'])} "
+            f"FPR={_format_metric(overall['false_positive_rate'])} "
+            f"FNR={_format_metric(overall['false_negative_rate'])} "
+            f"category={_format_metric(overall['correct_category_rate'])} "
+            f"localization={_format_metric(overall['correct_localization_rate'])} "
+            f"severity={_format_metric(overall['correct_severity_rate'])}",
         ]
     )
     if overall["false_positives"]:
-        lines.append("False positives: " + ", ".join(overall["false_positives"]))
+        lines.append("False positives (controls): " + ", ".join(overall["false_positives"]))
+    if overall["unrelated_finding_ids"]:
+        lines.append(
+            "Unrelated findings on faulty circuits (not counted as detections): "
+            + ", ".join(overall["unrelated_finding_ids"])
+        )
     if overall["false_negatives"]:
         lines.append("False negatives: " + ", ".join(overall["false_negatives"]))
     return "\n".join(lines)
