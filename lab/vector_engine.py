@@ -11,8 +11,7 @@ import math
 import re
 from collections import Counter, defaultdict
 
-from . import value_evidence
-from . import vector_symbols
+from . import value_evidence, vector_symbols
 from .circuit_graph import (
     add_component,
     add_junction,
