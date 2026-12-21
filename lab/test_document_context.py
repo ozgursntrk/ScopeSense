@@ -380,3 +380,26 @@ class InheritanceTests(SimpleTestCase):
         self.assertEqual(result["component_values"][by_ref["Figure 1"]["key"]].get("Chi2"), "100p")
         self.assertEqual(result["component_values"][by_ref["Figure 2"]["key"]].get("Chi2"), "0.022u")
         self.assertEqual(result["component_values"][by_ref["Figure 1"]["key"]].get("Ri"), "150")
+
+
+class StructuralHeadingTests(SimpleTestCase):
+    def test_experiment_heading_requires_number_or_separator(self):
+        pages = [
+            "Experiment 1: BJT Amplifier\n"
+            "Figure 1. Common-emitter amplifier.\n"
+            "lab is intended as a design project and not as a step-by-step guide.\n"
+        ]
+        units, headings, _tables, _lines = dc.extract_units(pages)
+        experiment_titles = [
+            heading["title"] for heading in headings if heading["kind"] == "experiment"
+        ]
+        self.assertEqual(experiment_titles, ["BJT Amplifier"])
+        self.assertFalse(
+            any(
+                "intended as a design project" in heading["title"]
+                for heading in headings
+            )
+        )
+        self.assertTrue(
+            any("intended as a design project" in unit["text"] for unit in units)
+        )

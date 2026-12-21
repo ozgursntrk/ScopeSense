@@ -385,6 +385,50 @@ def _is_running_header(text):
     return any(pattern.match(str(text or "")) for pattern in _RUNNING_HEADER_RES)
 
 
+_IMPERATIVE_STARTS = {
+    "apply", "set", "change", "replace", "remove", "measure", "record", "observe",
+    "connect", "calculate", "determine", "short", "disconnect", "repeat", "use", "plot",
+    "capture", "save", "design", "choose", "select", "increase", "reduce", "decrease",
+    "find", "build", "construct", "explain", "compare", "discuss", "adjust", "tune",
+    "apply", "uygula", "ayarla", "değiştir", "degistir", "kaldır", "kaldir", "ölç", "olc",
+    "hesapla", "tasarla", "seç", "sec", "artır", "artir", "azalt", "bul", "kur", "çiz", "ciz",
+}
+
+
+def _title_like_heading(title):
+    text = str(title or "").strip(" .:-–—")
+    if not text:
+        return False
+    folded_title = re.sub(r"[^a-z ]+", " ", _fold(text))
+    folded_title = re.sub(r"\s+", " ", folded_title).strip()
+    if any(
+        folded_title == keyword or folded_title.startswith(keyword + " ")
+        for keyword in _KNOWN_HEADING_WORDS
+        if len(keyword) > 2
+    ):
+        return True
+    words = re.findall(r"[A-Za-zÇĞİÖŞÜçğıöşü0-9][A-Za-zÇĞİÖŞÜçğıöşü0-9\-–—/()]*", text)
+    if not words or len(words) > 12:
+        return False
+    first = _fold(words[0]).strip(".,:;")
+    if first in _IMPERATIVE_STARTS:
+        return False
+    minor = {
+        "a", "an", "the", "of", "and", "or", "for", "to", "in", "on", "with", "by",
+        "from", "vs", "ve", "ile", "için", "icin", "de", "da",
+    }
+    significant = [w for w in words if _fold(w) not in minor]
+    if not significant:
+        return False
+    title_case = all(
+        (w[:1].isupper() or w.isupper()) for w in significant if any(ch.isalpha() for ch in w)
+    )
+    all_caps = all(
+        w.isupper() for w in significant if any(ch.isalpha() for ch in w)
+    )
+    return bool(title_case or all_caps)
+
+
 def _heading_info(text):
     raw = str(text or "").strip()
     if not raw or len(raw) > 120:
@@ -395,7 +439,11 @@ def _heading_info(text):
     if match and ("." in match.group(1) or "." in raw[: len(match.group(1)) + 2] or ")" in raw[:8]):
         number, title = match.groups()
         if not re.search(r"\b(?:Hz|kHz|MHz|V|mV|Ω|ohm|µF|uF|nF|pF)\b", title):
-            if not re.search(r"[=|]", title) and len(title.split()) <= 14:
+            if (
+                not re.search(r"[=|]", title)
+                and len(title.split()) <= 14
+                and _title_like_heading(title)
+            ):
                 return {
                     "number": number,
                     "title": title.strip(" .:-"),
@@ -405,7 +453,11 @@ def _heading_info(text):
     match = re.match(r"^(\d+(?:\.\d+)*)\)\s+(.{2,90})$", raw)
     if match:
         number, title = match.groups()
-        if not re.search(r"[=|]", title) and len(title.split()) <= 14:
+        if (
+            not re.search(r"[=|]", title)
+            and len(title.split()) <= 14
+            and _title_like_heading(title)
+        ):
             return {
                 "number": number,
                 "title": title.strip(" .:-"),
@@ -414,24 +466,28 @@ def _heading_info(text):
             }
     # Named experiment/lab headings.
     match = re.match(
-        r"(?i)^(Experiment|Lab(?:oratory)?|Deney|Laboratuvar)\s*(?:No\.?\s*)?[#:]?\s*(\d+[A-Za-z]?)?\s*[:\-–—.]?\s*(.*)$",
+        r"(?i)^(Experiment|Lab(?:oratory)?|Deney|Laboratuvar)\s*"
+        r"(?:(?:No\.?\s*)?(\d+[A-Za-z]?)\s*[:\-–—.]?|[:\-–—.])\s*(.*)$",
         raw,
     )
     if match:
         prefix, number, title = match.groups()
-        if number or ":" in raw or "–" in raw or "-" in raw:
-            if not re.search(r"(?i)\bPage\s+\d+", raw) and len(raw.split()) <= 14:
-                return {
-                    "number": number,
-                    "title": (title or prefix).strip(" .:-"),
-                    "kind": "experiment",
-                    "level": 0,
-                }
+        if not re.search(r"(?i)\bPage\s+\d+", raw) and len(raw.split()) <= 14:
+            return {
+                "number": number,
+                "title": (title or prefix).strip(" .:-"),
+                "kind": "experiment",
+                "level": 0,
+            }
     # Lettered subsections.
     match = re.match(r"^([A-Z])[.)]\s+(.{2,90})$", raw)
     if match:
         letter, title = match.groups()
-        if title[:1].isupper() and len(title.split()) <= 12 and not re.search(r"[=|]", title):
+        if (
+            len(title.split()) <= 12
+            and not re.search(r"[=|]", title)
+            and _title_like_heading(title)
+        ):
             return {
                 "number": letter,
                 "title": title.strip(" .:-"),
@@ -445,7 +501,7 @@ def _heading_info(text):
     )
     if match:
         prefix, number, title = match.groups()
-        if len(raw.split()) <= 14:
+        if len(raw.split()) <= 14 and (not title.strip() or _title_like_heading(title)):
             return {
                 "number": number,
                 "title": (title or f"{prefix} {number}").strip(" .:-"),
@@ -944,12 +1000,22 @@ def _is_table_header_text(text):
 
 def _is_designator_token(text):
     token = str(text or "").strip()
-    if not token:
+    if not token or len(token) < 2:
         return False
     if _DESIGNATOR_RE.fullmatch(token):
         return True
-    # Table-only labels such as Cbyp, Rload, Ri, RREF, Q1.
-    return bool(_DESIGNATOR_LOOSE_RE.fullmatch(token)) and token[0].upper() in "RCLDQMUVEIJP" and len(token) >= 2
+    # Table-only labels such as Cbyp, Rload, Ri, RREF, Q1.  Require an uppercase
+    # leading kind letter (or an embedded digit, e.g. r1) so ordinary words like
+    # "den" or "rekans" are not treated as component designators.
+    if token[0] not in "RCLDQMUEIJP" and not (
+        token[0].upper() in "RCLDQMUEIJP" and any(ch.isdigit() for ch in token)
+    ):
+        return False
+    if any(ch.isdigit() for ch in token):
+        return bool(re.fullmatch(r"(?i)[RCLDQMUEIJP][A-Za-z0-9]{1,7}", token))
+    if token[0] in "VIJP":
+        return False
+    return bool(re.fullmatch(r"[RCLDQMUE][A-Za-z]{1,4}", token))
 
 
 def _looks_like_table_row(text):
@@ -1402,7 +1468,7 @@ def _extract_tables_from_prepared(lines, headings):
 _CHANGE_VALUE_RE = (
     r"([+-]?(?:\d+[A-Za-z]\d{1,3}|\d+(?:\.\d+)?|\.\d+)"
     r"(?:\s*(?:meg|[pnumkKMGT\u00b5\u03bcu])?)?"
-    r"\s*(?:\u03a9|\u2126|ohms?|[FH])?)"
+    r"\s*(?:\u03a9|\u2126|ohms?|[FH])?)(?![A-Za-z0-9])"
 )
 _DESIGNATOR_CAPTURE = r"([A-Za-z]{1,5}\d{0,3}[A-Za-z]?)"
 
@@ -1486,7 +1552,7 @@ def parse_component_changes(text):
 
     # Turkish: R1'i 4.7k ile değiştir / R1 yerine 4.7k kullan / R1 değerini 4.7k yap.
     for match in re.finditer(
-        r"(?i)" + _DESIGNATOR_CAPTURE
+        r"(?i)(?<![A-Za-z0-9])" + _DESIGNATOR_CAPTURE
         + r"(?:'?[iıuü]|’?[iıuü])?\s+" + _CHANGE_VALUE_RE
         + r"\s+(?:ile|yerine)\s*(?:değiştir\w*|kullan\w*|koy\w*|yap\w*|değiş\w*)?",
         sentence,
@@ -1494,7 +1560,7 @@ def parse_component_changes(text):
         designator, raw_value = match.groups()
         add_change(designator, raw_value, sentence, matched_text=match.group(0))
     for match in re.finditer(
-        r"(?i)" + _DESIGNATOR_CAPTURE
+        r"(?i)(?<![A-Za-z0-9])" + _DESIGNATOR_CAPTURE
         + r"(?:'?[iıuü]|’?[iıuü])?\s+(?:değerini|degeri)?\s*" + _CHANGE_VALUE_RE
         + r"\s*(?:olarak|yap\w*|değiştir\w*|kullan\w*)?",
         sentence,
