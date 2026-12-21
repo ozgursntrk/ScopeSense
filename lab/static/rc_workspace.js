@@ -21,10 +21,40 @@
     consistent: 'Agrees with OUT',
     mismatch: 'Outside both bands'
   };
+  var HISTORY_LIMIT = 50;
+  var S2_MODULES = [
+    { key: 'coach', label: 'Guide', globalName: 'ScopeCoach' },
+    { key: 'challenge', label: 'Predict', globalName: 'ScopeChallenge' },
+    { key: 'compare', label: 'Compare', globalName: 'ScopeCompare' },
+    { key: 'recap', label: 'Recap', globalName: 'ScopeRecap' }
+  ];
   var instanceCounter = 0;
 
   var ICON_BACK = '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M11.5 4.5 6 10l5.5 5.5M6.3 10H16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   var ICON_RESET = '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 3.5v5h5M4.2 8.2a7 7 0 1 1 .5 6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  var ICON_TOOLS = '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><rect x="2.8" y="4" width="14.4" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.8 9h14.4M8.5 12.3h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  var ICON_CHEVRON = '<svg class="s1w-tools-chevron" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="m6 8 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function deepFreeze(value) {
+    if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+    try {
+      Object.freeze(value);
+      if (Array.isArray(value)) {
+        for (var i = 0; i < value.length; i++) deepFreeze(value[i]);
+      } else {
+        var keys = Object.keys(value);
+        for (var j = 0; j < keys.length; j++) deepFreeze(value[keys[j]]);
+      }
+    } catch (error) { /* ignore non-freezable host objects */ }
+    return value;
+  }
+
+  function moduleKeyFromAny(key) {
+    for (var i = 0; i < S2_MODULES.length; i++) {
+      if (S2_MODULES[i].key === key) return S2_MODULES[i];
+    }
+    return null;
+  }
 
   function trimZeros(value) {
     return String(value).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
@@ -391,6 +421,29 @@
       feedbackPrimary: false
     };
 
+    var stateResetId = 0;
+    var stateRevision = 0;
+    var lastPublishedSignature = null;
+    var currentPublishedState = null;
+    var publishingState = false;
+    var snapshotIds = new WeakMap();
+    var snapshotIdCounter = 0;
+    var derivedPreviewCache = new WeakMap();
+    var tools = {
+      open: false,
+      active: null,
+      lastActive: null,
+      modules: {},
+      failed: {},
+      els: {},
+      opener: null,
+      scrollX: 0,
+      scrollY: 0,
+      closeTimer: null,
+      noteText: ''
+    };
+    var bridge = null;
+
     var previewSeq = 0;
     var checkSeq = 0;
     var saveSeq = 0;
@@ -434,7 +487,7 @@
       '</header>',
       '<div class="s1w-device">',
       '  <div class="s1w-instrument" data-state="loading">',
-      '    <div class="s1w-host" data-s1="instruments"></div>',
+      '    <div class="s1w-host"></div>',
       '    <div class="s1w-instrument-state" data-s1="instrument-state" role="status" aria-live="polite">',
       '      <div class="s1w-state-inner">',
       '        <strong class="s1w-state-title"></strong>',
@@ -474,8 +527,30 @@
       }).join(''),
       '      </div>',
       '      <p class="s1w-control-msg" id="' + uid + '-control-msg" role="status" aria-live="polite"></p>',
+      '      <button type="button" class="s1w-tools-toggle" data-s2="tools" aria-expanded="false" aria-controls="' + uid + '-tools-drawer">' + ICON_TOOLS + '<span>Practice tools</span>' + ICON_CHEVRON + '</button>',
       '    </div>',
       '  </section>',
+      '</div>',
+      '<div class="s1w-tools-drawer" id="' + uid + '-tools-drawer" hidden>',
+      '  <div class="s1w-tools-drawer-inner">',
+      '    <div class="s1w-tools-drawer-content">',
+      '      <div class="s1w-tools-head">',
+      '        <h2 class="s1w-tools-title" id="' + uid + '-tools-title">Practice tools</h2>',
+      '        <button type="button" class="s1w-btn s1w-btn--outline s1w-btn--compact s1w-tools-close" aria-label="Close practice tools">Close</button>',
+      '      </div>',
+      '      <div class="s1w-tools-tabs" role="tablist" aria-labelledby="' + uid + '-tools-title">',
+      S2_MODULES.map(function (mod) {
+        return '<button type="button" class="s1w-tools-tab" id="' + uid + '-tab-' + mod.key + '" data-s2="tab-' + mod.key + '" role="tab" aria-selected="false" aria-controls="' + uid + '-panel-' + mod.key + '" tabindex="-1">' + mod.label + '</button>';
+      }).join(''),
+      '      </div>',
+      '      <p class="s1w-tools-status" role="status" aria-live="polite"></p>',
+      '      <div class="s1w-tools-panels">',
+      S2_MODULES.map(function (mod) {
+        return '<section class="s1w-tools-panel" id="' + uid + '-panel-' + mod.key + '" data-s2="panel-' + mod.key + '" role="tabpanel" aria-labelledby="' + uid + '-tab-' + mod.key + '" tabindex="0" hidden></section>';
+      }).join(''),
+      '      </div>',
+      '    </div>',
+      '  </div>',
       '</div>',
       '<section class="s1w-check" aria-labelledby="' + uid + '-reading-label">',
       '  <form class="s1w-entry" id="' + uid + '-form" novalidate>',
@@ -529,7 +604,7 @@
     els.feedback = view.querySelector('[data-s1="result"]');
     els.history = view.querySelector('[data-s1="history"]');
     els.instrument = view.querySelector('.s1w-instrument');
-    els.host = view.querySelector('[data-s1="instruments"]');
+    els.host = view.querySelector('.s1w-host');
     els.instrumentState = view.querySelector('.s1w-instrument-state');
     els.stateTitle = view.querySelector('.s1w-state-title');
     els.stateBody = view.querySelector('.s1w-state-body');
@@ -540,6 +615,26 @@
     els.classicBtns = Array.prototype.slice.call(view.querySelectorAll('[data-classic-tab]'));
     els.title = view.querySelector('[data-s1="title"]');
     els.readingBox = view.querySelector('.s1w-reading');
+    els.toolsToggle = view.querySelector('[data-s2="tools"]');
+    els.toolsDrawer = view.querySelector('.s1w-tools-drawer');
+    els.toolsClose = view.querySelector('.s1w-tools-close');
+    els.toolsStatus = view.querySelector('.s1w-tools-status');
+    els.toolsTabsRow = view.querySelector('.s1w-tools-tabs');
+    els.toolsTabs = {};
+    els.toolsPanels = {};
+    S2_MODULES.forEach(function (mod) {
+      els.toolsTabs[mod.key] = view.querySelector('[data-s2="tab-' + mod.key + '"]');
+      els.toolsPanels[mod.key] = view.querySelector('[data-s2="panel-' + mod.key + '"]');
+    });
+    tools.els = {
+      toggle: els.toolsToggle,
+      drawer: els.toolsDrawer,
+      close: els.toolsClose,
+      status: els.toolsStatus,
+      tabsRow: els.toolsTabsRow,
+      tabs: els.toolsTabs,
+      panels: els.toolsPanels
+    };
 
     els.title.textContent = (typeof detail.title === 'string' && detail.title.trim()) ? detail.title.trim() : 'RC low-pass filter';
 
@@ -682,6 +777,18 @@
       }
     }
 
+    function ensureInstrumentHook() {
+      if (!els.host) return;
+      var mountedHook = els.host.querySelector('[data-s1="instruments"]');
+      if (mountedHook) {
+        /* The real instrument root owns the single S1 hook. Never duplicate it on the wrapper. */
+        if (els.host.getAttribute('data-s1') === 'instruments') els.host.removeAttribute('data-s1');
+      } else if (els.host.firstElementChild) {
+        /* Older standalone doubles mount bare children without the root hook; keep the hook reachable. */
+        els.host.setAttribute('data-s1', 'instruments');
+      }
+    }
+
     function destroyInstrument() {
       if (!instrument) return;
       var old = instrument;
@@ -689,6 +796,9 @@
       instrumentLastSnapshot = null;
       instrumentLastProbe = null;
       try { old.destroy(); } catch (error) { /* the DOM is being released */ }
+      if (els.host && els.host.getAttribute('data-s1') === 'instruments' && !els.host.querySelector('[data-s1="instruments"]')) {
+        els.host.removeAttribute('data-s1');
+      }
     }
 
     function updateInstrumentIfNeeded(force) {
@@ -699,6 +809,7 @@
         instrumentLastSnapshot = state.snapshot;
         instrumentLastProbe = state.probe;
         instrumentError = '';
+        ensureInstrumentHook();
         return true;
       } catch (error) {
         instrumentError = safeErrorMessage(error, 'The instrument could not be updated.');
@@ -713,6 +824,7 @@
       if (state.probe === node) return;
       state.probe = node;
       if (instrument && isPreviewFresh()) updateInstrumentIfNeeded(true);
+      publishState();
     }
 
     function renderInstrument() {
@@ -757,6 +869,7 @@
           instrumentLastSnapshot = state.snapshot;
           instrumentLastProbe = probeSent;
           instrumentError = '';
+          ensureInstrumentHook();
         } catch (error) {
           instrument = null;
           instrumentLastSnapshot = null;
@@ -774,6 +887,534 @@
       }
       renderStatePlaceholder('ready', '', '');
     }
+
+    /* ------------------------------------------------------------------ */
+    /* S2 host contract: Practice tools drawer, state broadcasts, bridge    */
+    /* ------------------------------------------------------------------ */
+
+    function getModuleExport(key) {
+      var spec = moduleKeyFromAny(key);
+      if (!spec) return null;
+      try {
+        var mod = window[spec.globalName];
+        if (mod && typeof mod.mount === 'function') return mod;
+      } catch (error) { /* hostile global getter */ }
+      return null;
+    }
+
+    function isModuleAvailable(key) {
+      if (!key || tools.failed[key]) return false;
+      return !!getModuleExport(key);
+    }
+
+    function moduleLabel(key) {
+      var spec = moduleKeyFromAny(key);
+      return spec ? spec.label : String(key || 'Tool');
+    }
+
+    function setToolsNote(text) {
+      tools.noteText = text || '';
+      if (els.toolsStatus) els.toolsStatus.textContent = tools.noteText;
+    }
+
+    function clearToolsCloseTimer() {
+      if (tools.closeTimer !== null) {
+        clearTimeout(tools.closeTimer);
+        tools.closeTimer = null;
+      }
+    }
+
+    function renderToolsTabs() {
+      if (!els.toolsTabs || !els.toolsPanels) return;
+      var activeKey = tools.open ? tools.active : null;
+      var tabStop = null;
+      if (activeKey && els.toolsTabs[activeKey]) tabStop = els.toolsTabs[activeKey];
+      if (!tabStop) {
+        for (var i = 0; i < S2_MODULES.length; i++) {
+          if (isModuleAvailable(S2_MODULES[i].key)) {
+            tabStop = els.toolsTabs[S2_MODULES[i].key];
+            break;
+          }
+        }
+      }
+      if (!tabStop) tabStop = els.toolsTabs[S2_MODULES[0].key];
+      S2_MODULES.forEach(function (mod) {
+        var tab = els.toolsTabs[mod.key];
+        var panel = els.toolsPanels[mod.key];
+        if (!tab || !panel) return;
+        var available = isModuleAvailable(mod.key);
+        var selected = !!(activeKey === mod.key);
+        tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+        if (available) {
+          tab.removeAttribute('aria-disabled');
+          tab.classList.remove('is-unavailable');
+        } else {
+          tab.setAttribute('aria-disabled', 'true');
+          tab.classList.add('is-unavailable');
+        }
+        tab.tabIndex = (tab === tabStop) ? 0 : -1;
+        panel.hidden = !selected;
+      });
+      if (els.toolsToggle) els.toolsToggle.setAttribute('aria-expanded', tools.open ? 'true' : 'false');
+    }
+
+    function setDrawerVisualOpen(open) {
+      clearToolsCloseTimer();
+      if (!els.toolsDrawer) return;
+      if (open) {
+        els.toolsDrawer.hidden = false;
+        els.toolsDrawer.removeAttribute('inert');
+        if (typeof els.toolsDrawer.offsetHeight === 'number') {
+          /* Flush layout so the drawer slides from its closed state. */
+          void els.toolsDrawer.offsetHeight;
+        }
+        els.toolsDrawer.classList.add('is-open');
+      } else {
+        els.toolsDrawer.classList.remove('is-open');
+        els.toolsDrawer.setAttribute('inert', '');
+        if (prefersReducedMotion() || document.hidden) {
+          els.toolsDrawer.hidden = true;
+        } else {
+          tools.closeTimer = setTimeout(function () {
+            tools.closeTimer = null;
+            if (!tools.open && els.toolsDrawer) els.toolsDrawer.hidden = true;
+          }, 240);
+        }
+      }
+    }
+
+    function isElementFocusable(el) {
+      if (!el || el.nodeType !== 1 || !el.isConnected) return false;
+      if (el.closest('[hidden]')) return false;
+      if (els.toolsDrawer && els.toolsDrawer.contains(el) && !tools.open) return false;
+      var rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    }
+
+    function restoreToolsFocusAndScroll() {
+      var target = tools.opener;
+      if (!isElementFocusable(target)) target = els.toolsToggle;
+      if (target && typeof target.focus === 'function') {
+        try { target.focus({ preventScroll: true }); } catch (error) {
+          try { target.focus(); } catch (error2) { /* ignore */ }
+        }
+      }
+      try { window.scrollTo(tools.scrollX, tools.scrollY); } catch (error) { /* ignore */ }
+    }
+
+    function focusToolsTab(key) {
+      var tab = els.toolsTabs && els.toolsTabs[key];
+      if (!tab) return;
+      try { tab.focus({ preventScroll: true }); } catch (error) {
+        try { tab.focus(); } catch (error2) { /* ignore */ }
+      }
+    }
+
+    function destroyModuleEntry(key, entry, clearPanel) {
+      if (!entry || entry.dead) return;
+      entry.dead = true;
+      if (entry.handle && typeof entry.handle.destroy === 'function') {
+        try { entry.handle.destroy(); } catch (error) { /* one module must not break teardown */ }
+      }
+      entry.handle = null;
+      if (clearPanel && els.toolsPanels && els.toolsPanels[key]) {
+        try { els.toolsPanels[key].replaceChildren(); } catch (error) { /* ignore */ }
+      }
+    }
+
+    function failModule(key, note) {
+      tools.failed[key] = true;
+      var entry = tools.modules[key];
+      if (entry) {
+        delete tools.modules[key];
+        destroyModuleEntry(key, entry, true);
+      } else if (els.toolsPanels && els.toolsPanels[key]) {
+        try { els.toolsPanels[key].replaceChildren(); } catch (error) { /* ignore */ }
+      }
+      if (note) setToolsNote(note);
+      renderToolsTabs();
+    }
+
+    function ensureModuleMounted(key) {
+      if (disposed) return false;
+      if (tools.modules[key]) return true;
+      if (tools.failed[key]) return false;
+      var mod = getModuleExport(key);
+      var panel = els.toolsPanels ? els.toolsPanels[key] : null;
+      if (!mod || !panel) return false;
+      var label = moduleLabel(key);
+      var handle;
+      try {
+        handle = mod.mount(panel, bridge);
+      } catch (error) {
+        failModule(key, label + ' could not be opened.');
+        return false;
+      }
+      if (!handle || typeof handle.update !== 'function' || typeof handle.destroy !== 'function') {
+        if (handle && typeof handle.destroy === 'function') {
+          try { handle.destroy(); } catch (error) { /* ignore */ }
+        }
+        failModule(key, label + ' could not be opened.');
+        return false;
+      }
+      var entry = { key: key, handle: handle, dead: false };
+      tools.modules[key] = entry;
+      if (!currentPublishedState) publishState(true);
+      try {
+        handle.update(currentPublishedState);
+      } catch (error) {
+        failModule(key, label + ' stopped unexpectedly.');
+        return false;
+      }
+      return true;
+    }
+
+    function destroyAllModules() {
+      clearToolsCloseTimer();
+      var keys = Object.keys(tools.modules);
+      for (var i = 0; i < keys.length; i++) {
+        var key = keys[i];
+        destroyModuleEntry(key, tools.modules[key], true);
+      }
+      tools.modules = {};
+      if (els.toolsPanels) {
+        S2_MODULES.forEach(function (mod) {
+          var panel = els.toolsPanels[mod.key];
+          if (panel) {
+            try { panel.replaceChildren(); } catch (error) { /* ignore */ }
+            panel.hidden = true;
+          }
+        });
+      }
+      if (els.toolsDrawer) {
+        els.toolsDrawer.classList.remove('is-open');
+        els.toolsDrawer.hidden = true;
+        els.toolsDrawer.setAttribute('inert', '');
+      }
+      tools.open = false;
+      tools.active = null;
+      tools.opener = null;
+    }
+
+    function openDrawerInternal(key, options) {
+      if (disposed) return false;
+      options = options || {};
+      var spec = key == null ? null : moduleKeyFromAny(key);
+      if (key != null && !spec) return false;
+      if (spec && !isModuleAvailable(spec.key)) return false;
+      var wasOpen = tools.open;
+      if (!wasOpen) {
+        var current = document.activeElement;
+        tools.opener = options.opener && options.opener.nodeType === 1
+          ? options.opener
+          : (current && current.nodeType === 1 ? current : els.toolsToggle);
+        tools.scrollX = window.scrollX || window.pageXOffset || 0;
+        tools.scrollY = window.scrollY || window.pageYOffset || 0;
+      }
+      setToolsNote('');
+      if (spec && !isModuleAvailable(spec.key)) return false;
+      var chosen = spec ? spec.key : null;
+      if (!chosen) {
+        if (tools.lastActive && isModuleAvailable(tools.lastActive)) chosen = tools.lastActive;
+        if (!chosen) {
+          for (var i = 0; i < S2_MODULES.length; i++) {
+            if (isModuleAvailable(S2_MODULES[i].key)) {
+              chosen = S2_MODULES[i].key;
+              break;
+            }
+          }
+        }
+      }
+      if (!chosen) {
+        tools.open = true;
+        tools.active = null;
+        setToolsNote('No practice tools are available in this build.');
+        setDrawerVisualOpen(true);
+        renderToolsTabs();
+        publishState();
+        if (options.focus !== false) focusToolsTab(S2_MODULES[0].key);
+        return true;
+      }
+      tools.open = true;
+      tools.active = chosen;
+      tools.lastActive = chosen;
+      if (!wasOpen || els.toolsDrawer.hidden) setDrawerVisualOpen(true);
+      renderToolsTabs();
+      publishState();
+      ensureModuleMounted(chosen);
+      if (options.focus !== false) focusToolsTab(chosen);
+      return true;
+    }
+
+    function closeDrawerInternal(options) {
+      if (disposed) return false;
+      if (!tools.open) return false;
+      options = options || {};
+      tools.open = false;
+      tools.active = null;
+      setToolsNote('');
+      setDrawerVisualOpen(false);
+      renderToolsTabs();
+      publishState();
+      if (options.restore !== false) restoreToolsFocusAndScroll();
+      return true;
+    }
+
+    function activateToolsTab(key, options) {
+      if (disposed) return false;
+      var spec = moduleKeyFromAny(key);
+      if (!spec) return false;
+      if (!isModuleAvailable(spec.key)) {
+        setToolsNote(spec.label + ' is unavailable in this build.');
+        return false;
+      }
+      if (tools.open && tools.active === spec.key) {
+        if (options && options.focus) focusToolsTab(spec.key);
+        return true;
+      }
+      return openDrawerInternal(spec.key, options);
+    }
+
+    function handleToolsTablistKeydown(event) {
+      if (disposed || !tools.open) return;
+      var target = event.target;
+      var hook = target && target.getAttribute ? target.getAttribute('data-s2') : '';
+      if (!hook || hook.indexOf('tab-') !== 0) return;
+      var currentKey = hook.slice(4);
+      var currentIdx = -1;
+      for (var i = 0; i < S2_MODULES.length; i++) {
+        if (S2_MODULES[i].key === currentKey) { currentIdx = i; break; }
+      }
+      if (currentIdx < 0) return;
+      var nextIdx = null;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIdx = (currentIdx + 1) % S2_MODULES.length;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIdx = (currentIdx - 1 + S2_MODULES.length) % S2_MODULES.length;
+      else if (event.key === 'Home') nextIdx = 0;
+      else if (event.key === 'End') nextIdx = S2_MODULES.length - 1;
+      if (nextIdx === null) return;
+      event.preventDefault();
+      var nextKey = S2_MODULES[nextIdx].key;
+      var nextTab = els.toolsTabs[nextKey];
+      if (!nextTab) return;
+      if (isModuleAvailable(nextKey)) {
+        activateToolsTab(nextKey, { focus: true });
+      } else {
+        S2_MODULES.forEach(function (mod) {
+          els.toolsTabs[mod.key].tabIndex = mod.key === nextKey ? 0 : -1;
+        });
+        try { nextTab.focus({ preventScroll: true }); } catch (error) {
+          try { nextTab.focus(); } catch (error2) { /* ignore */ }
+        }
+        setToolsNote(moduleLabel(nextKey) + ' is unavailable in this build.');
+      }
+    }
+
+    function handleViewKeydown(event) {
+      if (disposed) return;
+      if (event.key === 'Escape' && tools.open) {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        closeDrawerInternal({ restore: true });
+      }
+    }
+
+    function snapshotObjectId(snap) {
+      if (!snap || typeof snap !== 'object') return 0;
+      var id = snapshotIds.get(snap);
+      if (!id) {
+        snapshotIdCounter += 1;
+        id = snapshotIdCounter;
+        snapshotIds.set(snap, id);
+      }
+      return id;
+    }
+
+    function frozenPreviewFrom(snap) {
+      if (!snap) return null;
+      if (snap.verdict === 'preview' && snap.reading_vpp == null) return snap;
+      var cached = derivedPreviewCache.get(snap);
+      if (cached) return cached;
+      var copy = {};
+      var keys = Object.keys(snap);
+      for (var i = 0; i < keys.length; i++) copy[keys[i]] = snap[keys[i]];
+      copy.reading_vpp = null;
+      copy.verdict = 'preview';
+      deepFreeze(copy);
+      derivedPreviewCache.set(snap, copy);
+      return copy;
+    }
+
+    function isCheckedResultCurrent(s, key) {
+      if (!state.result || !state.verdict || !state.result.snapshot) return false;
+      if (state.snapshot !== state.result.snapshot) return false;
+      var rd = readReadingFromInput();
+      if (!rd.ok || !s.ok) return false;
+      if (state.result.r !== s.r || state.result.f !== s.f) return false;
+      if (state.result.reading !== rd.value) return false;
+      return state.resultKey === key + '#' + String(rd.value);
+    }
+
+    function buildPublishedState() {
+      var s = readSettingsFromInputs();
+      var valid = s.ok;
+      var r = valid ? s.r : state.r;
+      var f = valid ? s.f : state.f;
+      if (!Number.isFinite(r)) r = NOMINAL_R;
+      if (!Number.isFinite(f)) f = NOMINAL_F;
+      var key = valid ? settingsKey(s.r, s.f) : '';
+      var status;
+      var snap = null;
+      var fresh = !!(valid && state.previewStatus === 'ready' && state.snapshot && state.snapshotKey === key);
+      if (!valid || state.previewStatus === 'invalid') status = 'invalid';
+      else if (state.previewStatus === 'error') status = 'error';
+      else if (fresh) status = 'ready';
+      else status = 'loading';
+      if (status === 'ready' && fresh) {
+        snap = isCheckedResultCurrent(s, key) ? state.result.snapshot : frozenPreviewFrom(state.snapshot);
+      }
+      var hist = [];
+      var limit = Math.min(state.history.length, HISTORY_LIMIT);
+      for (var i = 0; i < limit; i++) {
+        var h = state.history[i];
+        var copy = {
+          id: h.id,
+          r: h.r,
+          f: h.f,
+          reading: h.reading,
+          verdict: h.verdict,
+          nominal: !!h.nominal,
+          suggested: Number.isFinite(h.suggested) ? h.suggested : null,
+          saved: !!h.saved
+        };
+        Object.freeze(copy);
+        hist.push(copy);
+      }
+      Object.freeze(hist);
+      return {
+        active: tools.open ? tools.active : null,
+        revision: 0,
+        resetId: stateResetId,
+        status: status,
+        r: r,
+        f: f,
+        probe: state.probe === 'in' ? 'in' : 'out',
+        snapshot: snap,
+        history: hist,
+        busy: !!(state.checking || state.saving)
+      };
+    }
+
+    function publishedStateSignature(st) {
+      var histParts = [];
+      for (var i = 0; i < st.history.length; i++) {
+        var h = st.history[i];
+        histParts.push([h.id, h.r, h.f, h.reading, h.verdict, h.nominal ? 1 : 0, h.suggested == null ? '' : h.suggested, h.saved ? 1 : 0].join(':'));
+      }
+      return [
+        st.active == null ? '' : st.active,
+        st.resetId,
+        st.status,
+        st.r,
+        st.f,
+        st.probe,
+        st.busy ? 1 : 0,
+        snapshotObjectId(st.snapshot),
+        histParts.join(';')
+      ].join('|');
+    }
+
+    function broadcastPublishedState(st) {
+      var keys = Object.keys(tools.modules);
+      for (var i = 0; i < keys.length; i++) {
+        var key = keys[i];
+        var entry = tools.modules[key];
+        if (!entry || !entry.handle || entry.dead) continue;
+        try {
+          entry.handle.update(st);
+        } catch (error) {
+          failModule(key, moduleLabel(key) + ' stopped unexpectedly.');
+        }
+      }
+    }
+
+    function publishState(force) {
+      if (disposed) return;
+      if (publishingState) return;
+      var candidate = buildPublishedState();
+      var signature = publishedStateSignature(candidate);
+      if (!force && signature === lastPublishedSignature) return;
+      stateRevision += 1;
+      candidate.revision = stateRevision;
+      Object.freeze(candidate);
+      lastPublishedSignature = signature;
+      currentPublishedState = candidate;
+      publishingState = true;
+      try {
+        broadcastPublishedState(candidate);
+      } finally {
+        publishingState = false;
+      }
+    }
+
+    function setCircuitFromBridge(input) {
+      if (disposed) return false;
+      if (!input || typeof input !== 'object') return false;
+      var r = input.r;
+      var f = input.f;
+      if (typeof r !== 'number' || typeof f !== 'number') return false;
+      if (!Number.isFinite(r) || !Number.isFinite(f)) return false;
+      if (r < R_MIN || r > R_MAX || f < F_MIN || f > F_MAX) return false;
+      var key = settingsKey(r, f);
+      var curR = parseSetting(els.rInput.value, R_MIN, R_MAX, 'R1');
+      var curF = parseSetting(els.fInput.value, F_MIN, F_MAX, 'Frequency');
+      var inputsMatch = !!(curR.ok && curF.ok && curR.value === r && curF.value === f);
+      if (inputsMatch) {
+        if (state.previewStatus === 'ready' && state.snapshot && state.snapshotKey === key) {
+          return true;
+        }
+        if (state.previewStatus === 'loading' && previewInFlightKey === key) return true;
+        if (state.previewStatus === 'loading' && previewTimer !== null && !state.checking && settingsKey(state.r, state.f) === key) return true;
+        if (state.checking && state.pendingCheck && settingsKey(state.pendingCheck.r, state.pendingCheck.f) === key) return true;
+        if (state.saving && state.result && settingsKey(state.result.r, state.result.f) === key) return true;
+      }
+      resetTransientResult();
+      clearPreviewTimer();
+      previewSeq += 1;
+      previewInFlightKey = null;
+      els.rInput.value = formatReadingInput(r);
+      els.fInput.value = formatReadingInput(f);
+      els.rRange.value = String(r);
+      els.fRange.value = String(f);
+      state.r = r;
+      state.f = f;
+      state.inputError = '';
+      state.previewError = null;
+      state.previewStatus = 'loading';
+      renderEntryMessage();
+      renderHistory();
+      requestPreview();
+      return true;
+    }
+
+    function setProbeFromBridge(node) {
+      if (disposed) return false;
+      if (node !== 'in' && node !== 'out') return false;
+      if (state.probe !== node) handleProbe(node);
+      return true;
+    }
+
+    bridge = Object.freeze({
+      setCircuit: function (settings) { return setCircuitFromBridge(settings); },
+      setProbe: function (node) { return setProbeFromBridge(node); },
+      open: function (key) {
+        if (disposed) return false;
+        var spec = typeof key === 'string' ? moduleKeyFromAny(key) : null;
+        if (!spec) return false;
+        if (!isModuleAvailable(spec.key)) return false;
+        return openDrawerInternal(spec.key, { focus: true });
+      },
+      close: function () { return closeDrawerInternal({ restore: true }); }
+    });
 
     function makeActionButton(action) {
       var btn = makeEl('button', 's1w-btn s1w-feedback-action ' + (action.primary ? 's1w-btn--primary' : 's1w-btn--outline'), action.label);
@@ -797,6 +1438,19 @@
         if (typeof action.run === 'function') action.run();
       });
       return btn;
+    }
+
+    function makeGuideAction(primary) {
+      if (!isModuleAvailable('coach')) return null;
+      return {
+        id: 'open-guide',
+        label: 'Open Guide',
+        primary: !!primary,
+        run: function () {
+          if (disposed) return;
+          openDrawerInternal('coach', { focus: true });
+        }
+      };
     }
 
     function feedbackModel() {
@@ -919,7 +1573,8 @@
             action: suggestion !== null ? {
               id: 'next-frequency', label: 'Try ' + formatHz(suggestion), primary: true,
               run: function () { applyFrequency(suggestion, { fromAction: true }); }
-            } : null,
+            } : makeGuideAction(true),
+            secondaryAction: suggestion !== null ? makeGuideAction(false) : null,
             chart: chart, emptyBands: ''
           };
         }
@@ -933,6 +1588,7 @@
               id: 'remeasure', label: 'Measure again', primary: true,
               run: function () { remeasure(); }
             },
+            secondaryAction: makeGuideAction(false),
             chart: chart, emptyBands: ''
           };
         }
@@ -970,8 +1626,9 @@
       var model = feedbackModel();
       state.feedbackPrimary = !!(model.action && model.action.primary);
       var actionKey = model.action ? [model.action.id, model.action.label, model.action.primary ? 'p' : 's', model.action.busy ? 'b' : ''].join(':') : '';
+      var secondaryKey = model.secondaryAction ? [model.secondaryAction.id, model.secondaryAction.label, model.secondaryAction.primary ? 'p' : 's', model.secondaryAction.busy ? 'b' : ''].join(':') : '';
       var chartKey = model.chart ? 'chart:' + state.verdict + ':' + (state.result ? state.result.reading : '') : 'empty:' + (model.emptyBands || '');
-      var signature = [model.tone, model.attr || '', model.title, model.body, actionKey, model.saved ? 'saved' : '', chartKey].join('\u0001');
+      var signature = [model.tone, model.attr || '', model.title, model.body, actionKey, secondaryKey, model.saved ? 'saved' : '', chartKey].join('\u0001');
       if (signature === lastFeedbackSignature) {
         renderButtons();
         return;
@@ -995,7 +1652,16 @@
       var textCol = makeEl('div', 's1w-feedback-text');
       textCol.appendChild(makeEl('strong', 's1w-feedback-title', model.title));
       textCol.appendChild(makeEl('p', 's1w-feedback-body', model.body));
-      if (model.action) textCol.appendChild(makeActionButton(model.action));
+      if (model.action && model.secondaryAction) {
+        var actionRow = makeEl('div', 's1w-feedback-actions');
+        actionRow.appendChild(makeActionButton(model.action));
+        actionRow.appendChild(makeActionButton(model.secondaryAction));
+        textCol.appendChild(actionRow);
+      } else if (model.action) {
+        textCol.appendChild(makeActionButton(model.action));
+      } else if (model.secondaryAction) {
+        textCol.appendChild(makeActionButton(model.secondaryAction));
+      }
 
       var bandsCol = makeEl('div', 's1w-bands');
       if (model.chart) {
@@ -1011,7 +1677,7 @@
       els.feedback.replaceChildren(inner);
 
       var motionAttr = model.attr === 'preview' ? '' : (model.attr || '');
-      var motionKey = [model.tone, motionAttr, model.title, actionKey, model.saved ? 'saved' : ''].join('|');
+      var motionKey = [model.tone, motionAttr, model.title, actionKey, secondaryKey, model.saved ? 'saved' : ''].join('|');
       var shouldAnimate = lastFeedbackMotionKey !== null && motionKey !== lastFeedbackMotionKey &&
         !prefersReducedMotion() && !document.hidden;
       lastFeedbackMotionKey = motionKey;
@@ -1072,6 +1738,9 @@
         var row = makeEl('div', 's1w-history-row');
         row.setAttribute('role', 'listitem');
         row.setAttribute('data-verdict', entry.verdict);
+        var selected = !!(state.result && state.activeEntry && state.verdict && state.activeEntry.id === entry.id);
+        row.setAttribute('data-selected', selected ? 'true' : 'false');
+        if (selected) row.setAttribute('aria-current', 'true');
         row.appendChild(makeEl('span', 's1w-history-cond', formatOhm(entry.r) + ' · ' + formatHz(entry.f)));
         row.appendChild(makeEl('span', 's1w-history-val', formatVpp(entry.reading)));
         row.appendChild(makeEl('span', 's1w-history-verdict', HISTORY_LABEL[entry.verdict] || 'Checked'));
@@ -1097,6 +1766,7 @@
       renderReadouts();
       renderEntryMessage();
       renderInstrument();
+      renderHistory();
       renderButtons();
     }
 
@@ -1114,6 +1784,7 @@
         renderInstrument();
         renderFeedback();
         renderButtons();
+        publishState();
         return;
       }
       state.r = s.r;
@@ -1127,6 +1798,7 @@
       renderInstrument();
       renderFeedback();
       renderButtons();
+      publishState();
       var res;
       try {
         res = await callApi('labs/' + detail.id + '/rc-preview', {
@@ -1143,6 +1815,7 @@
         renderInstrument();
         renderFeedback();
         renderButtons();
+        publishState();
         return;
       }
       if (disposed || mySeq !== previewSeq) return;
@@ -1156,9 +1829,10 @@
         renderInstrument();
         renderFeedback();
         renderButtons();
+        publishState();
         return;
       }
-      state.snapshot = res;
+      state.snapshot = deepFreeze(res);
       state.snapshotKey = settingsKey(s.r, s.f);
       state.previewStatus = 'ready';
       state.previewError = null;
@@ -1166,6 +1840,7 @@
       renderInstrument();
       renderFeedback();
       renderButtons();
+      publishState();
     }
 
     async function requestCheck() {
@@ -1181,6 +1856,7 @@
         state.previewError = null;
         renderAllExceptFeedback();
         renderFeedback();
+        publishState();
         if (s.focus) {
           try { s.focus.focus(); } catch (error) { /* focus fallback */ }
         }
@@ -1192,6 +1868,7 @@
         state.readingError = rd.message;
         renderAllExceptFeedback();
         renderFeedback();
+        publishState();
         try { els.reading.focus(); } catch (error) { /* focus fallback */ }
         return;
       }
@@ -1217,8 +1894,10 @@
       renderReadouts();
       renderEntryMessage();
       renderInstrument();
+      renderHistory();
       renderFeedback();
       renderButtons();
+      publishState();
       var res;
       try {
         res = await callApi('labs/' + detail.id + '/rc-preview', {
@@ -1235,7 +1914,9 @@
         renderReadouts();
         renderInstrument();
         renderFeedback();
+        renderHistory();
         renderButtons();
+        publishState();
         var nowS = readSettingsFromInputs();
         if (nowS.ok && !isPreviewFresh()) requestPreview();
         return;
@@ -1254,18 +1935,17 @@
         renderInstrument();
         renderFeedback();
         renderButtons();
+        publishState();
         if (!isPreviewFresh()) requestPreview();
         return;
       }
       state.checking = false;
       state.pendingCheck = null;
-      state.snapshot = res;
+      state.snapshot = deepFreeze(res);
       state.snapshotKey = settingsKey(req.r, req.f);
       state.previewStatus = 'ready';
       state.previewError = null;
       state.verdict = res.verdict;
-      state.result = { r: req.r, f: req.f, reading: req.reading, snapshot: res };
-      state.resultKey = settingsKey(req.r, req.f) + '#' + String(req.reading);
       var nominal = req.r === NOMINAL_R && req.f === NOMINAL_F;
       var entry = {
         id: ++state.historyId,
@@ -1277,7 +1957,10 @@
         suggested: Number.isFinite(res.suggested_hz) ? res.suggested_hz : null,
         saved: false
       };
+      state.result = { r: req.r, f: req.f, reading: req.reading, snapshot: state.snapshot, entryId: entry.id };
+      state.resultKey = settingsKey(req.r, req.f) + '#' + String(req.reading);
       state.history.unshift(entry);
+      if (state.history.length > HISTORY_LIMIT) state.history.length = HISTORY_LIMIT;
       state.activeEntry = entry;
       renderReadouts();
       renderEntryMessage();
@@ -1285,6 +1968,7 @@
       renderFeedback();
       renderHistory();
       renderButtons();
+      publishState();
     }
 
     function isResultCurrent() {
@@ -1317,6 +2001,7 @@
       var mySeq = ++saveSeq;
       renderFeedback();
       renderButtons();
+      publishState();
       var res;
       try {
         res = await callApi('labs/' + detail.id + '/measure', { idx: idx, value: value });
@@ -1326,6 +2011,7 @@
         state.saveError = safeErrorMessage(error, 'The reading could not be saved. Please retry.');
         renderFeedback();
         renderButtons();
+        publishState();
         return;
       }
       if (disposed || mySeq !== saveSeq) return;
@@ -1333,10 +2019,19 @@
       state.saving = false;
       state.saved = true;
       state.savedStatus = res && typeof res.status === 'string' ? res.status : 'recorded';
-      if (state.activeEntry) state.activeEntry.saved = true;
+      var savedTarget = null;
+      for (var i = 0; i < state.history.length; i++) {
+        if (state.history[i].id === state.result.entryId) {
+          savedTarget = state.history[i];
+          break;
+        }
+      }
+      if (savedTarget) savedTarget.saved = true;
+      else if (state.activeEntry) state.activeEntry.saved = true;
       renderFeedback({ fallbackElement: els.nextBtn });
       renderHistory();
       renderButtons();
+      publishState();
     }
 
     function applyFrequency(hz, opts) {
@@ -1354,6 +2049,7 @@
       renderReadouts();
       renderEntryMessage();
       renderInstrument();
+      renderHistory();
       renderFeedback({ noFallback: !!(opts && opts.fromAction) });
       renderButtons();
       if (opts && opts.fromAction) {
@@ -1373,6 +2069,7 @@
       clearPreviewTimer();
       previewSeq += 1;
       previewInFlightKey = null;
+      stateResetId += 1;
       state.r = NOMINAL_R;
       state.f = NOMINAL_F;
       state.probe = 'out';
@@ -1388,6 +2085,7 @@
       renderReadouts();
       renderEntryMessage();
       renderInstrument();
+      renderHistory();
       renderFeedback({ noFallback: true });
       renderButtons();
       if (opts && opts.focusReading) {
@@ -1404,27 +2102,27 @@
       renderReadouts();
       renderEntryMessage();
       renderInstrument();
+      renderHistory();
       renderFeedback({ noFallback: true });
       renderButtons();
+      publishState();
       try { els.reading.focus({ preventScroll: true }); } catch (error) { els.reading.focus(); }
     }
 
     function handleSettingEdit(source, immediate) {
       if (disposed) return;
-      if (immediate) {
-        var earlyR = parseSetting(els.rInput.value, R_MIN, R_MAX, 'R1');
-        var earlyF = parseSetting(els.fInput.value, F_MIN, F_MAX, 'Frequency');
-        if (earlyR.ok && earlyF.ok) {
-          var earlyKey = settingsKey(earlyR.value, earlyF.value);
-          if (state.previewStatus === 'ready' && state.snapshotKey === earlyKey && !state.checking && state.verdict === null && state.result === null && !state.saving) {
-            state.r = earlyR.value;
-            state.f = earlyF.value;
-            renderReadouts();
-            return;
-          }
-          if (state.previewStatus === 'loading' && previewInFlightKey === earlyKey && !state.checking) {
-            state.r = earlyR.value;
-            state.f = earlyF.value;
+      var earlyR = parseSetting(els.rInput.value, R_MIN, R_MAX, 'R1');
+      var earlyF = parseSetting(els.fInput.value, F_MIN, F_MAX, 'Frequency');
+      if (earlyR.ok && earlyF.ok) {
+        var earlyKey = settingsKey(earlyR.value, earlyF.value);
+        if (state.r === earlyR.value && state.f === earlyF.value) {
+          var sameReady = state.previewStatus === 'ready' && state.snapshot && state.snapshotKey === earlyKey;
+          var sameInFlight = state.previewStatus === 'loading' && previewInFlightKey === earlyKey;
+          var sameCheck = state.checking && state.pendingCheck && settingsKey(state.pendingCheck.r, state.pendingCheck.f) === earlyKey;
+          var sameSave = state.saving && state.result && settingsKey(state.result.r, state.result.f) === earlyKey;
+          if (sameReady || sameInFlight || sameCheck || sameSave) {
+            if (source === 'rRange') els.rInput.value = els.rRange.value;
+            if (source === 'fRange') els.fInput.value = els.fRange.value;
             renderReadouts();
             return;
           }
@@ -1454,6 +2152,7 @@
         state.previewError = null;
         renderAllExceptFeedback();
         renderFeedback();
+        publishState();
         return;
       }
       if (!fp.ok) {
@@ -1464,6 +2163,7 @@
         state.previewError = null;
         renderAllExceptFeedback();
         renderFeedback();
+        publishState();
         return;
       }
       state.inputError = '';
@@ -1471,6 +2171,7 @@
       state.previewStatus = 'loading';
       renderAllExceptFeedback();
       renderFeedback();
+      publishState();
       if (immediate) {
         requestPreview();
       } else {
@@ -1488,7 +2189,9 @@
       state.readingError = null;
       renderEntryMessage();
       renderFeedback();
+      renderHistory();
       renderButtons();
+      publishState();
     }
 
     els.rInput.addEventListener('input', function () { handleSettingEdit('rInput', false); });
@@ -1554,6 +2257,30 @@
       }
     });
 
+    els.toolsToggle.addEventListener('click', function () {
+      if (disposed) return;
+      if (tools.open) {
+        tools.opener = els.toolsToggle;
+        closeDrawerInternal({ restore: true });
+      } else {
+        openDrawerInternal(null, { focus: true, opener: els.toolsToggle });
+      }
+    });
+    els.toolsClose.addEventListener('click', function () {
+      if (disposed) return;
+      closeDrawerInternal({ restore: true });
+    });
+    els.toolsTabsRow.addEventListener('keydown', handleToolsTablistKeydown);
+    S2_MODULES.forEach(function (mod) {
+      var tab = els.toolsTabs[mod.key];
+      if (!tab) return;
+      tab.addEventListener('click', function () {
+        if (disposed) return;
+        activateToolsTab(mod.key, { focus: false });
+      });
+    });
+    view.addEventListener('keydown', handleViewKeydown);
+
     function dispose() {
       if (disposed) return;
       disposed = true;
@@ -1565,17 +2292,25 @@
         try { activeAnim.cancel(); } catch (error) { /* already gone */ }
         activeAnim = null;
       }
+      destroyAllModules();
+      if (view) {
+        try { view.removeEventListener('keydown', handleViewKeydown); } catch (error) { /* ignore */ }
+      }
       destroyInstrument();
+      currentPublishedState = null;
+      lastPublishedSignature = null;
       if (view && view.parentNode) view.parentNode.removeChild(view);
     }
 
     root.replaceChildren(view);
+    renderToolsTabs();
     renderReadouts();
     renderEntryMessage();
     renderHistory();
     renderFeedback();
     renderButtons();
     renderInstrument();
+    publishState(true);
     requestPreview();
 
     return dispose;
