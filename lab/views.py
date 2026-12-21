@@ -609,13 +609,86 @@ def act(req, pk, action):
         from .trace import transfer
 
         return Response(transfer(filedata(req), json.loads(d["options"])))
-    if action in ("scope-channels", "scope-transfer", "bode-analyze", "bode-compare", "bode-sweep"):
-        from . import bode_service
+    if action in (
+        "scope-channels",
+        "scope-transfer",
+        "bode-analyze",
+        "bode-compare",
+        "bode-sweep",
+        "bode-load",
+        "bode-save",
+        "bode-report",
+    ):
+        from . import bode_persistence, bode_reports, bode_service
 
-        if not req.user.is_staff and locked:
+        if action not in ("bode-load", "bode-report") and not req.user.is_staff and locked:
             existing = Session.objects.filter(student=req.user, lab=lab).first()
             if _exam_submitted(lab, existing or Session(student=req.user, lab=lab)):
                 raise ValueError("This exam has already been submitted.")
+        if action == "bode-load":
+            return Response(
+                bode_persistence.load_session(lab, req.user, d, hide_theory=hide)
+            )
+        if action == "bode-save":
+            try:
+                return Response(
+                    bode_persistence.save_session(lab, req.user, d, hide_theory=hide)
+                )
+            except bode_persistence.RevisionConflict as conflict:
+                return Response(
+                    {
+                        "detail": str(conflict),
+                        "conflict": True,
+                        "current_revision": conflict.current_revision,
+                        "current_state": conflict.current_state,
+                        "current_saved_at": conflict.current_saved_at,
+                    },
+                    status=409,
+                )
+        if action == "bode-report":
+            report_format = str(d.get("format", "json")).strip().lower()
+            context_source = d.get("context") if isinstance(d.get("context"), dict) else d
+            if "state" in d:
+                if not isinstance(d.get("state"), dict):
+                    raise ValueError("Bode Studio report state must be an object.")
+                state = bode_persistence.clean_state(
+                    d["state"], compute_analysis=False
+                )
+            else:
+                state, _ = bode_persistence.load_saved_state(lab, req.user, context_source)
+                if state is None:
+                    raise ValueError(
+                        "No saved Bode Studio session is available to export."
+                    )
+            assignment, section, context_key = bode_persistence.resolve_context(
+                lab, req.user, context_source
+            )
+            context = bode_persistence.context_payload(
+                lab, assignment, section, context_key
+            )
+            theory_ac = None if hide else (ref.get("ac") if isinstance(ref, dict) else None)
+            report = bode_reports.build_report(
+                lab,
+                req.user,
+                state,
+                context=context,
+                hide_theory=hide,
+                theory_ac=theory_ac,
+                policy_info=policy.public_policy(pol, staff=bool(req.user.is_staff)),
+            )
+            content, content_type, extension, inline = bode_reports.render_report(
+                report, report_format
+            )
+            disposition = "inline" if inline else "attachment"
+            return HttpResponse(
+                content,
+                content_type=content_type,
+                headers={
+                    "Content-Disposition": (
+                        f'{disposition}; filename="ScopeSense-Bode-Report.{extension}"'
+                    )
+                },
+            )
         if action == "scope-channels":
             return Response(bode_service.discover_channels(filedata(req)))
         if action == "scope-transfer":
