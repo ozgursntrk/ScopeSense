@@ -1140,7 +1140,7 @@
           const xHyp = ctx.f / fcHyp;
           const magHyp = 1 / Math.sqrt(1 + xHyp * xHyp);
           line += ' At the current frequency ' + fmtHz(ctx.f) + ', x = f / fc would be ' + xHyp.toFixed(3) + ' and |H| would be about ' + magHyp.toFixed(3) +
-            ' (calculated), so OUT would be attenuated ' + (magHyp < 1 ? 'more' : 'similarly') + '; set it in the workspace to read the matching simulated preview.';
+            ' (calculated), so OUT would keep about ' + (magHyp * 100).toFixed(1) + '% of the input amplitude; set it in the workspace to read the matching simulated preview.';
         }
         paragraphs.push(line);
         actions.push(resistanceHypothesisAction(ctx, rHyp));
@@ -2055,9 +2055,9 @@
       try { return doc.activeElement || null; } catch (error) { return null; }
     }
 
-    function focusElement(node) {
+    function focusElement(node, allowScroll) {
       if (!node || destroyed || !isActive || typeof node.focus !== 'function') return;
-      try { node.focus({ preventScroll: true }); } catch (error) { try { node.focus(); } catch (e2) {} }
+      try { node.focus(allowScroll ? undefined : { preventScroll: true }); } catch (error) { try { node.focus(); } catch (e2) {} }
     }
 
     function replaceChildrenKeepingFocus(container, nodes, fallback) {
@@ -2494,7 +2494,7 @@
       if (name === 'walk-start') {
         startWalkthrough();
       } else if (name === 'walk-focus') {
-        if (walk.active) focusElement(el.walkTitle);
+        if (walk.active) focusElement(el.walkTitle, true);
       } else if (name === 'walk-confirm') {
         if (!walk.active || walk.step !== 'follow') return;
         walk.confirmed = true;
@@ -2590,7 +2590,7 @@
         var options = [
           { value: 'a', text: 'The capacitor\u2019s reactance falls as frequency rises, so OUT is attenuated more and lags IN.' },
           { value: 'b', text: 'The resistor blocks only DC, so OUT must always be larger than IN.' },
-          { value: 'c', text: 'A reading that fits the IN band proves the probe is connected to the wrong node.' }
+          { value: 'c', text: 'A reading that fits the IN band is enough to conclude the probe is connected to the wrong node.' }
         ];
         options.forEach(function (opt) {
           var label = make('label', 's2-coach-walk-option');
@@ -2639,7 +2639,7 @@
 
       if (isActive && !destroyed) {
         if (opts.focus === 'title') {
-          focusElement(el.walkTitle);
+          focusElement(el.walkTitle, true);
         } else if (opts.focus === 'feedback') {
           focusElement(el.walkFeedback || el.walkTitle);
         } else if (bodyHadFocus) {
@@ -2681,10 +2681,6 @@
         if (speech.voices[i].key === speech.selectedKey) return speech.voices[i];
       }
       return speech.voices.length ? speech.voices[0] : null;
-    }
-
-    function voiceLabel(entry) {
-      return entry ? entry.name + ' (' + entry.lang + ')' : 'no local English voice';
     }
 
     function speechSentences() {
@@ -2800,10 +2796,9 @@
     }
 
     function updateSpeechStatus() {
-      var defaultNote = 'Read aloud uses only an English voice marked localService === true by this browser; it starts only when you press Read aloud. The three sentences above are the text walkthrough.';
+      var defaultNote = 'Local English voices only (localService === true, language en or en-*). Starts only when you press Read aloud; the three sentences above are the text walkthrough.';
       var text;
       var note = defaultNote;
-      var selected = selectedVoiceEntry();
       if (!speech.supported) {
         text = 'Read aloud unavailable: this browser does not provide speech synthesis. Use the three sentences above as your text walkthrough.';
         note = 'Text walkthrough: read the three sentences above without audio. No microphone, remote voice or download is used.';
@@ -2811,11 +2806,11 @@
         text = 'Read aloud unavailable: no local English voice was found (localService === true and language tag en or en-*). Use the three sentences above as your text walkthrough.';
         note = 'Text walkthrough: read the three sentences above without audio. No microphone, remote voice or download is used.';
       } else if (speech.state === 'speaking') {
-        text = 'Reading sentence ' + (Math.max(0, speech.currentIndex) + 1) + ' of ' + speech.currentCount + ' with ' + voiceLabel(selected) + '.';
+        text = 'Reading sentence ' + (Math.max(0, speech.currentIndex) + 1) + ' of ' + speech.currentCount + '.';
       } else if (speech.state === 'paused') {
         text = 'Paused at sentence ' + (Math.max(0, speech.currentIndex) + 1) + ' of ' + speech.currentCount + '. Press Resume to continue or Stop to end.';
       } else {
-        text = speech.statusText || ('Ready to read the three sentences above with ' + voiceLabel(selected) + '.');
+        text = speech.statusText || 'Ready to read the three sentences above.';
       }
       el.speechStatus.textContent = text;
       el.speechNote.textContent = note;
@@ -2911,7 +2906,7 @@
     }
 
     function startSpeech() {
-      if (destroyed || !isActive) return;
+      if (destroyed || !isActive || speech.state !== 'idle') return;
       refreshVoices();
       if (!speech.available) {
         syncSpeechControls();

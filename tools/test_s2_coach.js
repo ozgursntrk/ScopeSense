@@ -2068,6 +2068,7 @@ function contrastRatio(hexA, hexB) {
           rateDisabled: g('rate').disabled,
           options: [...g('voice').options].map((o) => o.textContent),
           selected: g('voice').value,
+          selectedLabel: g('voice').selectedOptions && g('voice').selectedOptions[0] ? g('voice').selectedOptions[0].textContent : '',
           rate: g('rate').value,
           highlighted: [...root.querySelectorAll('.s2-coach-sentence')].map((s, i) => ({ i, on: s.classList.contains('s2-coach-speaking'), attr: s.getAttribute('data-speaking'), text: s.textContent })),
           active: document.activeElement ? document.activeElement.getAttribute('data-coach') : null
@@ -2128,7 +2129,8 @@ function contrastRatio(hexA, hexB) {
         assert.equal(facts.startDisabled, false);
         assert.equal(facts.voiceDisabled, false);
         assert.equal(facts.rateDisabled, false);
-        assert.match(facts.status, /Ready to read the three sentences above with Local English \(en-US\)\./);
+        assert.equal(facts.status, 'Ready to read the three sentences above.');
+        assert.equal(facts.selectedLabel, 'Local English (en-US)');
         assert.equal(logs.speak, 0, 'voiceschanged must not auto-speak');
         assert.equal(logs.listeners, 1, 'no duplicate voiceschanged listeners');
 
@@ -2136,7 +2138,8 @@ function contrastRatio(hexA, hexB) {
         await page.selectOption(sel + ' [data-coach="rate"]', '1.25');
         await page.selectOption(sel + ' [data-coach="voice"]', { label: 'Local English GB (en-GB)' });
         facts = await readSpeech(page, sel);
-        assert.match(facts.status, /Ready to read the three sentences above with Local English GB \(en-GB\)\./);
+        assert.equal(facts.selectedLabel, 'Local English GB (en-GB)');
+        assert.equal(facts.status, 'Ready to read the three sentences above.');
         assert.equal(await page.evaluate(() => window.__speech.logs.speak.length), 0);
         const sentences = facts.highlighted.map((h) => h.text);
 
@@ -2155,10 +2158,11 @@ function contrastRatio(hexA, hexB) {
         assert.equal(facts.pauseHidden, false);
         assert.equal(facts.resumeHidden, true);
         assert.equal(facts.stopHidden, false);
-        assert.match(facts.status, /Reading sentence 1 of 3 with Local English GB \(en-GB\)\./);
+        assert.equal(facts.status, 'Reading sentence 1 of 3.');
         assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), [0]);
         assert.equal(facts.highlighted[0].attr, 'true');
         assert.equal(facts.active, 'speak-pause', 'focus moves to Pause when Read aloud hides');
+        await shot(page, '1366-speech-speaking');
 
         // Sentence highlight follows real mock start/end events; natural finish resets controls/focus.
         await page.evaluate(() => { window.__speech.start(1); });
@@ -2312,7 +2316,7 @@ function contrastRatio(hexA, hexB) {
         await page.evaluate(() => { window.__speech.setVoices([{ name: 'Local English', lang: 'en-US', localService: true, voiceURI: 'local-en-us' }]); window.__speech.emitVoicesChanged(); });
         facts = await readSpeech(page, sel);
         assert.equal(facts.startDisabled, false);
-        assert.match(facts.status, /Ready to read the three sentences above with Local English \(en-US\)\./);
+        assert.equal(facts.status, 'Ready to read the three sentences above.');
         const beforeHidden = await page.evaluate(() => window.__speech.logs.speak.length);
         assert.equal(beforeHidden, 6, 'voiceschanged recovery never auto-speaks');
 
@@ -2390,7 +2394,7 @@ function contrastRatio(hexA, hexB) {
         if (real.supported && real.eligible.length > 0) {
           assert.equal(uiEnabled, true, 'eligible real local English voices enable Read aloud');
           assert.equal(facts.options.length, new Set(real.eligible.map((v) => [v.name, v.lang].join('|'))).size);
-          assert.match(facts.status, /^Ready to read the three sentences above with /);
+          assert.equal(facts.status, 'Ready to read the three sentences above.');
         } else {
           assert.equal(uiEnabled, false, 'without eligible real local English voices Read aloud stays disabled');
           assert.match(facts.status, /unavailable/);
@@ -2398,6 +2402,396 @@ function contrastRatio(hexA, hexB) {
         }
         assert.equal(errors.length, 0, errors.join('; '));
       } finally { await rig.context.close(); }
+    });
+
+    /* ------------------------- layout, zoom, long text --------------------- */
+
+    async function overflowFacts(page, rootSelector) {
+      return page.evaluate((rootSelector) => {
+        const root = document.querySelector(rootSelector);
+        const rootRect = root.getBoundingClientRect();
+        const offenders = [];
+        const all = [root, ...root.querySelectorAll('*')];
+        for (const el of all) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          const style = getComputedStyle(el);
+          if (style.visibility === 'hidden' || style.display === 'none') continue;
+          if (rect.right > window.innerWidth + 1 || rect.left < -1) {
+            offenders.push({ tag: el.tagName, cls: String(el.className || ''), left: Math.round(rect.left), right: Math.round(rect.right) });
+          } else if (rect.right > rootRect.right + 4 || rect.left < rootRect.left - 4) {
+            offenders.push({ tag: el.tagName, cls: String(el.className || ''), left: Math.round(rect.left), right: Math.round(rect.right), root: Math.round(rootRect.right) });
+          }
+          if (el.scrollWidth > el.clientWidth + 2 && style.overflowX === 'visible' && !['INPUT', 'SELECT', 'OPTION'].includes(el.tagName)) {
+            offenders.push({ tag: el.tagName, cls: String(el.className || ''), scroll: el.scrollWidth, client: el.clientWidth });
+          }
+        }
+        const targets = [];
+        for (const el of root.querySelectorAll('button, a[href], input:not([type="radio"]), select, textarea, .s2-coach-walk-option')) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          const style = getComputedStyle(el);
+          if (style.visibility === 'hidden' || style.display === 'none') continue;
+          targets.push({ tag: el.tagName, coach: el.getAttribute('data-coach'), w: Math.round(rect.width), h: Math.round(rect.height) });
+        }
+        return {
+          innerWidth: window.innerWidth,
+          docScrollWidth: document.documentElement.scrollWidth,
+          bodyScrollWidth: document.body.scrollWidth,
+          rootLeft: Math.round(rootRect.left),
+          rootRight: Math.round(rootRect.right),
+          rootWidth: Math.round(rootRect.width),
+          rootHeight: Math.round(rootRect.height),
+          offenders: offenders.slice(0, 12),
+          minTargetH: Math.min(...targets.map((t) => t.h)),
+          minTargetW: Math.min(...targets.map((t) => t.w)),
+          smallTargets: targets.filter((t) => t.h < 44 || t.w < 44).slice(0, 12)
+        };
+      }, rootSelector);
+    }
+
+    await test('layout 360/390/768/1366/1920: no horizontal overflow, >=44px targets, quiet first view and screenshots', async () => {
+      const viewports = [
+        [360, 800], [390, 844], [768, 1024], [1366, 768], [1920, 1080]
+      ];
+      evidence.viewports = {};
+      for (const [width, height] of viewports) {
+        const rig = await openHost(browser, { width, height });
+        const { page, errors } = rig;
+        try {
+          await page.locator('[data-s2="tools"] > summary').click();
+          await page.click('[data-s2="tab-coach"]');
+          await page.fill('[data-host="reading"]', '1.69');
+          await page.click('[data-host="check"]');
+          await page.waitForFunction(() => window.__host.getState().snapshot && window.__host.getState().snapshot.verdict === 'consistent');
+          await page.waitForFunction(() => document.querySelector('#coach-root [data-s2="coach"]').getAttribute('data-kind') === 'consistent');
+          const quiet = await overflowFacts(page, '#coach-root [data-s2="coach"]');
+          assert.ok(quiet.docScrollWidth <= width + 1, width + 'px quiet doc overflow: ' + quiet.docScrollWidth);
+          assert.ok(quiet.bodyScrollWidth <= width + 1, width + 'px quiet body overflow: ' + quiet.bodyScrollWidth);
+          assert.deepEqual(quiet.offenders, [], width + 'px quiet offenders');
+          assert.deepEqual(quiet.smallTargets, [], width + 'px quiet targets under 44px');
+          assert.ok(quiet.rootLeft >= 0 && quiet.rootRight <= width + 1, width + 'px quiet root bounds');
+          await shot(page, width + '-quiet');
+
+          // Full state: explain layer open, answer visible, walkthrough active.
+          await page.click('#coach-root [data-layer="explain"]');
+          await page.fill('#coach-root [data-coach="ask-input"]', 'Why does bigger R change the result?');
+          await page.press('#coach-root [data-coach="ask-input"]', 'Enter');
+          await page.click('#coach-root [data-coach="walkthrough-start"]');
+          const full = await overflowFacts(page, '#coach-root [data-s2="coach"]');
+          assert.ok(full.docScrollWidth <= width + 1, width + 'px full doc overflow: ' + full.docScrollWidth);
+          assert.ok(full.bodyScrollWidth <= width + 1, width + 'px full body overflow: ' + full.bodyScrollWidth);
+          assert.deepEqual(full.offenders, [], width + 'px full offenders');
+          assert.deepEqual(full.smallTargets, [], width + 'px full targets under 44px');
+          assert.ok(full.rootHeight > quiet.rootHeight, width + 'px full state adds content below the quiet first view');
+          if (width === 360 || width === 390 || width === 768 || width === 1366 || width === 1920) {
+            if (width === 360 || width === 1366) await shot(page, width + '-full');
+          }
+          if (width === 1366) {
+            assert.ok(quiet.rootHeight < height, 'quiet first view fits in a 768px-high desktop viewport: ' + quiet.rootHeight);
+          }
+          evidence.viewports[width + 'x' + height] = {
+            quietHeight: quiet.rootHeight, fullHeight: full.rootHeight,
+            quietDocWidth: quiet.docScrollWidth, fullDocWidth: full.docScrollWidth,
+            minTargetH: Math.min(quiet.minTargetH, full.minTargetH),
+            minTargetW: Math.min(quiet.minTargetW, full.minTargetW),
+            offenders: 0
+          };
+          assert.equal(errors.length, 0, errors.join('; '));
+        } finally { await rig.context.close(); }
+      }
+    });
+
+    await test('zoom equivalent 200%, long question and long local voice names do not overflow', async () => {
+      // 200% zoom of a 1366x768 window has 683x384 CSS pixels.
+      const zoomRig = await openHost(browser, { width: 683, height: 384 });
+      try {
+        const { page, errors } = zoomRig;
+        await page.locator('[data-s2="tools"] > summary').click();
+        await page.click('[data-s2="tab-coach"]');
+        await page.fill('[data-host="reading"]', '1.69');
+        await page.click('[data-host="check"]');
+        await page.waitForFunction(() => window.__host.getState().snapshot && window.__host.getState().snapshot.verdict === 'consistent');
+        await page.waitForFunction(() => document.querySelector('#coach-root [data-s2="coach"]').getAttribute('data-kind') === 'consistent');
+        const zoom = await overflowFacts(page, '#coach-root [data-s2="coach"]');
+        assert.ok(zoom.docScrollWidth <= 684, '200% zoom equivalent doc overflow: ' + zoom.docScrollWidth);
+        assert.deepEqual(zoom.offenders, [], 'zoom offenders');
+        assert.deepEqual(zoom.smallTargets, [], 'zoom targets');
+        await shot(page, '683-zoom200');
+        evidence.viewports.zoom200 = { cssWidth: 683, docWidth: zoom.docScrollWidth, rootHeight: zoom.rootHeight, offenders: 0 };
+        assert.equal(errors.length, 0, errors.join('; '));
+      } finally { await zoomRig.context.close(); }
+
+      const rig = await openPage(browser, { init: SPEECH_MOCK, width: 360, height: 800 });
+      const { page, errors } = rig;
+      try {
+        await mountRig(page, 'long', 'full');
+        await rigUpdate(page, 'long', makeState(makeSnap(fixture, '1000-1000', null)));
+        const longVoice = 'Local English ' + 'VeryLongVoiceNameWithoutSpaces'.repeat(5);
+        await page.evaluate((name) => {
+          window.__speech.setVoices([{ name: name, lang: 'en-US', localService: true, voiceURI: 'long-voice' }]);
+          window.__speech.emitVoicesChanged();
+        }, longVoice);
+        const rootSel = '#rig-long [data-s2="coach"]';
+        const longQ = 'x'.repeat(390);
+        await page.evaluate(({ sel, q }) => {
+          const input = document.querySelector(sel + ' [data-coach="ask-input"]');
+          input.value = q;
+          document.querySelector(sel + ' [data-coach="ask-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        }, { sel: rootSel, q: longQ });
+        const long = await overflowFacts(page, rootSel);
+        assert.ok(long.docScrollWidth <= 361, 'long text doc overflow: ' + long.docScrollWidth);
+        assert.deepEqual(long.offenders, [], 'long text/voice offenders');
+        assert.match(await page.textContent(rootSel + ' [data-coach="answer-title"]'), /Outside this guide/);
+        await shot(page, '360-long-text');
+        evidence.viewports.longText = { width: 360, docWidth: long.docScrollWidth, questionLength: longQ.length, longVoiceLength: longVoice.length, offenders: 0 };
+        assert.equal(errors.length, 0, errors.join('; '));
+      } finally { await rig.context.close(); }
+    });
+
+    /* --------------------------- keyboard & focus -------------------------- */
+
+    await test('keyboard: tab order, Space/Enter controls, visible focus ring, focus preserved during updates and restored', async () => {
+      const rig = await openHost(browser, { width: 1366, height: 768 });
+      const { page, errors } = rig;
+      try {
+        // Keyboard-only: open disclosure and Guide tab.
+        await page.focus('[data-s2="tools"] > summary');
+        await page.keyboard.press('Enter');
+        await page.focus('[data-s2="tab-coach"]');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => window.__host.getState().active === 'coach' && window.__host.hasRoot());
+        // Tab order inside the module starts at the header control and reaches everything essential.
+        const order = [];
+        for (let i = 0; i < 14; i++) {
+          await page.keyboard.press('Tab');
+          order.push(await page.evaluate(() => {
+            const a = document.activeElement;
+            if (!a) return null;
+            return a.getAttribute('data-coach') || a.getAttribute('data-layer') || a.getAttribute('data-question') || a.tagName;
+          }));
+        }
+        for (const expected of ['walkthrough-start', 'layer-hint', 'layer-explain', 'layer-calc', 'ask-input', 'ask-submit']) {
+          assert.ok(order.includes(expected), 'tab order includes ' + expected + ': ' + order.join(' > '));
+        }
+        assert.ok(order.indexOf('walkthrough-start') < order.indexOf('ask-input'), 'header -> main -> ask order');
+        // Visible focus ring on keyboard focus.
+        await page.focus('#coach-root [data-coach="layer-hint"]');
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Shift+Tab');
+        const ring = await page.evaluate(() => {
+          const el = document.activeElement;
+          const cs = getComputedStyle(el);
+          return { coach: el.getAttribute('data-coach'), outlineStyle: cs.outlineStyle, outlineWidth: parseFloat(cs.outlineWidth), visible: el.matches(':focus-visible') };
+        });
+        assert.equal(ring.coach, 'layer-hint');
+        assert.equal(ring.visible, true);
+        assert.notEqual(ring.outlineStyle, 'none');
+        assert.ok(ring.outlineWidth >= 2, 'focus ring at least 2px: ' + ring.outlineWidth);
+        // Space toggles layer.
+        await page.keyboard.press('Space');
+        assert.equal(await page.getAttribute('#coach-root [data-coach="layer-hint"]', 'aria-expanded'), 'true');
+        assert.equal(await page.isVisible('#coach-root .s2-coach-layer-body'), true);
+        await page.keyboard.press('Enter');
+        assert.equal(await page.getAttribute('#coach-root [data-coach="layer-hint"]', 'aria-expanded'), 'false');
+        // Enter in Ask input submits and keeps focus in the input.
+        await page.focus('#coach-root [data-coach="ask-input"]');
+        await page.keyboard.type('What is the cutoff frequency?');
+        await page.keyboard.press('Enter');
+        let facts = await page.evaluate(() => ({
+          title: document.querySelector('#coach-root [data-coach="answer-title"]').textContent,
+          active: document.activeElement.getAttribute('data-coach'),
+          value: document.querySelector('#coach-root [data-coach="ask-input"]').value
+        }));
+        assert.match(facts.title, /Cutoff frequency/);
+        assert.equal(facts.active, 'ask-input');
+        assert.equal(facts.value, 'What is the cutoff frequency?');
+        // Keyboard walkthrough reflection: radio via Space, Tab to Check answer, Enter completes.
+        await page.fill('[data-host="reading"]', '1.69');
+        await page.click('[data-host="check"]');
+        await page.waitForFunction(() => window.__host.getState().snapshot && window.__host.getState().snapshot.verdict === 'consistent');
+        await page.focus('#coach-root [data-coach="walkthrough-start"]');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.querySelector('#coach-root [data-coach="walk-step"]').textContent === 'Step 2 of 3');
+        await page.focus('#coach-root [data-coach="walk-actions"] button');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.querySelector('#coach-root [data-coach="walk-step"]').textContent === 'Step 3 of 3');
+        await page.focus('#coach-root .s2-coach-walk-option input[value="a"]');
+        await page.keyboard.press('Space');
+        assert.equal(await page.isChecked('#coach-root .s2-coach-walk-option input[value="a"]'), true);
+        await page.keyboard.press('Tab');
+        const beforeCheck = await page.evaluate(() => document.activeElement.textContent);
+        assert.equal(beforeCheck, 'Check answer');
+        await page.keyboard.press('Enter');
+        assert.match(await page.textContent('#coach-root [data-coach="walk-title"]'), /Walkthrough complete/);
+        assert.equal(errors.length, 0, errors.join('; '));
+
+        // Focus stays in Ask input while state updates arrive; action button loss restores focus to guidance.
+        await page.evaluate(() => window.__host.closeTools());
+        await mountRig(page, 'kb', 'full');
+        await rigUpdate(page, 'kb', checkedState(fixture, '1000-100', 2.0));
+        const kbSel = '#rig-kb [data-s2="coach"]';
+        await page.focus(kbSel + ' [data-coach="ask-input"]');
+        await page.keyboard.type('wh');
+        await rigUpdate(page, 'kb', checkedState(fixture, '1000-100', 2.0, { revision: 5 }));
+        facts = await page.evaluate((sel) => ({
+          active: document.activeElement.getAttribute('data-coach'),
+          value: document.querySelector(sel + ' [data-coach="ask-input"]').value
+        }), kbSel);
+        assert.equal(facts.active, 'ask-input', 'state broadcast does not steal focus from Ask input');
+        assert.equal(facts.value, 'wh', 'typing is preserved across state broadcasts');
+        // Focus on guidance action; when the action disappears on the next state, focus moves to guidance region.
+        await page.focus(kbSel + ' [data-coach="guidance-actions"] button');
+        await page.keyboard.press('Enter');
+        assert.match(await page.textContent(kbSel + ' [data-coach="bridge-note"]'), /Requested 1 kHz/);
+        await rigUpdate(page, 'kb', makeState(makeSnap(fixture, '1000-1000', null), { revision: 6 }));
+        facts = await page.evaluate((sel) => ({
+          active: document.activeElement ? document.activeElement.getAttribute('data-coach') : null,
+          hasAction: !!document.querySelector(sel + ' [data-coach="guidance-actions"] button')
+        }), kbSel);
+        assert.equal(facts.hasAction, false);
+        assert.equal(facts.active, 'guidance', 'focus restored to guidance region when its action disappears');
+        assert.equal(errors.length, 0, errors.join('; '));
+      } finally { await rig.context.close(); }
+    });
+
+    /* -------------------------------- motion -------------------------------- */
+
+    await test('motion: 160ms guidance animation, rapid updates cancel safely, hidden skips, reduced motion uses instant updates', async () => {
+      const rig = await openPage(browser, { width: 1366, height: 768 });
+      const { page, errors } = rig;
+      try {
+        await mountRig(page, 'mot', 'full');
+        await rigUpdate(page, 'mot', makeState(makeSnap(fixture, '1000-1000', null)));
+        await page.evaluate(() => {
+          window.__animLog = [];
+          const original = Element.prototype.animate;
+          Element.prototype.animate = function (keyframes, options) {
+            const anim = original.call(this, keyframes, options);
+            window.__animLog.push({ cls: String(this.className || ''), duration: options && options.duration, t: performance.now() });
+            return anim;
+          };
+        });
+        const sel = '#rig-mot [data-s2="coach"]';
+        await rigUpdate(page, 'mot', checkedState(fixture, '1000-1000', 1.69, { revision: 3 }));
+        let anims = await page.evaluate(() => window.__animLog.slice());
+        assert.equal(anims.length, 1);
+        assert.match(anims[0].cls, /s2-coach-guidance/);
+        assert.equal(anims[0].duration, 160);
+        assert.ok(await page.evaluate((sel) => document.querySelector(sel + ' .s2-coach-guidance').getAnimations().length >= 1, sel));
+        await sleep(260);
+        assert.equal(await page.evaluate((sel) => document.querySelector(sel + ' .s2-coach-guidance').getAnimations().length, sel), 0);
+        // Rapid updates: at most one guidance animation alive at a time; settles cleanly.
+        await rigUpdate(page, 'mot', checkedState(fixture, '1000-1000', 2.0, { revision: 4 }));
+        await rigUpdate(page, 'mot', checkedState(fixture, '1000-1000', 0.5, { revision: 5 }));
+        await rigUpdate(page, 'mot', makeState(makeSnap(fixture, '2200-1000', null), { revision: 6 }));
+        const alive = await page.evaluate((sel) => document.querySelector(sel + ' .s2-coach-guidance').getAnimations().length, sel);
+        assert.ok(alive <= 1, 'at most one live guidance animation during rapid updates: ' + alive);
+        await sleep(260);
+        assert.equal(await page.evaluate((sel) => document.querySelector(sel + ' .s2-coach-guidance').getAnimations().length, sel), 0);
+        // Hidden module must not animate; reduced-motion preference skips WAAPI entirely.
+        const beforeHidden = await page.evaluate(() => window.__animLog.length);
+        await rigUpdate(page, 'mot', makeState(null, { revision: 7, status: 'loading', active: 'compare' }));
+        assert.equal(await page.evaluate(() => window.__animLog.length), beforeHidden, 'hidden state change does not animate');
+        evidence.motion.normal = { durationMs: anims[0].duration, totalAnimations: beforeHidden, liveAfterSettle: 0, hiddenAnimations: 0 };
+        assert.equal(errors.length, 0, errors.join('; '));
+      } finally { await rig.context.close(); }
+
+      const reduced = await openPage(browser, { width: 1366, height: 768, reducedMotion: 'reduce' });
+      try {
+        const { page, errors } = reduced;
+        await mountRig(page, 'red', 'full');
+        await rigUpdate(page, 'red', makeState(makeSnap(fixture, '1000-1000', null)));
+        const prefs = await page.evaluate(() => ({ reduce: window.matchMedia('(prefers-reduced-motion: reduce)').matches, transition: getComputedStyle(document.querySelector('#rig-red [data-layer="hint"]')).transitionDuration }));
+        assert.equal(prefs.reduce, true);
+        const zero = /^(0s|0ms|0\.0+s|1e-05s)$/i.test(prefs.transition.trim()) || parseFloat(prefs.transition) <= 0.001;
+        assert.ok(zero, 'CSS transition effectively disabled under reduced motion: ' + prefs.transition);
+        await page.evaluate(() => {
+          window.__animLog = [];
+          const original = Element.prototype.animate;
+          Element.prototype.animate = function (keyframes, options) {
+            const anim = original.call(this, keyframes, options);
+            window.__animLog.push({ cls: String(this.className || ''), duration: options && options.duration });
+            return anim;
+          };
+        });
+        const sel = '#rig-red [data-s2="coach"]';
+        await rigUpdate(page, 'red', checkedState(fixture, '1000-1000', 1.69, { revision: 3 }));
+        const anims = await page.evaluate(() => window.__animLog.slice());
+        assert.equal(anims.length, 0, 'reduced motion skips WAAPI guidance animation');
+        assert.match(await page.textContent(sel + ' .s2-coach-observation'), /1\.69 Vpp/);
+        assert.equal(await page.evaluate((sel) => document.querySelector(sel + ' .s2-coach-guidance').getAnimations().length, sel), 0);
+        evidence.motion.reduced = { reduceMatches: prefs.reduce, cssTransition: prefs.transition, animationsStarted: anims.length, contentUpdatedInstantly: true };
+        assert.equal(errors.length, 0, errors.join('; '));
+      } finally { await reduced.context.close(); }
+    });
+
+    /* --------------------------- live API snapshot ------------------------- */
+
+    await test('live API snapshot: real rc-preview response renders and suggests a real frequency for 4.7 kΩ at 100 Hz', async () => {
+      if (!live || !live.samples) {
+        evidence.liveSnapshots.note = (evidence.liveSnapshots.note || '') + ' | fixture-only run (no live snapshots file)';
+        return;
+      }
+      const s1000 = live.samples['1000-1000'];
+      const s4700 = live.samples['4700-100'];
+      assert.ok(s1000 && s4700, 'live snapshot set includes 1000-1000 and 4700-100');
+      for (const snap of [s1000, s4700]) {
+        assert.ok(Array.isArray(snap.drive) && snap.drive.length >= 128 && Array.isArray(snap.wave) && snap.wave.length >= 128);
+        assert.equal(snap.verdict, 'preview');
+        assert.equal(snap.reading_vpp, null);
+        assert.ok(Number.isFinite(snap.output_vpp) && Number.isFinite(snap.cutoff_hz));
+      }
+      assert.ok(Math.abs(s1000.output_vpp - 1.69333) < 0.002, 'live 1 kHz output matches expected simulation');
+      assert.ok(Math.abs(s1000.cutoff_hz - 1591.549) < 0.01);
+      const rig = await openPage(browser, { width: 1366, height: 768 });
+      const { page, errors } = rig;
+      try {
+        await mountRig(page, 'live', 'full');
+        const sel = '#rig-live [data-s2="coach"]';
+        const mkLive = (snap) => makeState(clone(snap), { revision: 1, r: snap.resistance_ohm, f: snap.frequency_hz });
+        await rigUpdate(page, 'live', mkLive(s1000));
+        let obs = await page.textContent(sel + ' .s2-coach-observation');
+        assert.match(obs, /No check yet at 1 k\u03a9 and 1 kHz/);
+        assert.match(obs, /OUT = 1\.69 Vpp/);
+        assert.match(await page.textContent(sel + ' .s2-coach-explanation'), /1\.59 kHz/);
+        await rigUpdate(page, 'live', mkLive(s4700));
+        const facts = await page.evaluate((sel) => {
+          const root = document.querySelector(sel);
+          return {
+            obs: root.querySelector('.s2-coach-observation').textContent,
+            actions: [...root.querySelectorAll('[data-coach="guidance-actions"] button')].filter((b) => !b.hidden).map((b) => b.textContent)
+          };
+        }, sel);
+        assert.match(facts.obs, /No check yet at 4\.7 k\u03a9 and 100 Hz/);
+        assert.match(facts.obs, /bands overlap/);
+        assert.deepEqual(facts.actions, ['Try 200 Hz']);
+        await page.click(sel + ' [data-coach="guidance-actions"] button');
+        assert.deepEqual(await rigCalls(page, 'live'), [{ method: 'setCircuit', arg: { r: 4700, f: 200 } }]);
+        evidence.liveSnapshots.rendered = { settings: ['1000-1000', '4700-100'], suggestedAt4700_100: s4700.suggested_hz, action: 'Try 200 Hz' };
+        assert.equal(errors.length, 0, errors.join('; '));
+      } finally { await rig.context.close(); }
+    });
+
+    await test('live Django static assets (optional): rc_coach.js/css served locally; host 01 gap recorded', async () => {
+      const base = process.env.S2_LIVE_BASE;
+      if (!base) {
+        evidence.liveStatic = { ran: false, note: 'S2_LIVE_BASE not set' };
+        return;
+      }
+      const jsRes = await fetch(base + '/static/rc_coach.js');
+      const cssRes = await fetch(base + '/static/rc_coach.css');
+      const indexRes = await fetch(base + '/');
+      const jsText = await jsRes.text();
+      const cssText = await cssRes.text();
+      const indexText = await indexRes.text();
+      assert.equal(jsRes.status, 200, 'rc_coach.js served by Django static');
+      assert.equal(cssRes.status, 200, 'rc_coach.css served by Django static');
+      assert.equal(indexRes.status, 200, 'app shell served');
+      assert.match(jsText, /window\.ScopeCoach = Object\.freeze\(\{ mount: mount \}\)/);
+      assert.match(cssText, /\[data-s2="coach"\]/);
+      assert.ok(!indexText.includes('data-s2="tools"') && !indexText.includes('rc_coach.js'), 'host 01 assets are not present in this branch (expected gap)');
+      evidence.liveStatic = { ran: true, base, jsStatus: jsRes.status, cssStatus: cssRes.status, indexStatus: indexRes.status, hostPresentInIndex: false };
     });
 
     /* ------------------------------ contrast ------------------------------- */
