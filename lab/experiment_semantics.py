@@ -57,8 +57,8 @@ _VOLT_UNIT = r"(?:mV|uV|µV|μV|kV|V)"
 _VOLTAGE_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9.])"
     r"(?P<sign>[+-]?)(?P<num>(?:\d+(?:[.,]\d+)?|\.\d+))"
-    r"\s*(?P<scale>mV|uV|µV|μV|kV|V)?"
-    r"\s*(?P<mod>\(?pp\)?|\(?p-p\)?|\(?peak[\s-]*to[\s-]*peak\)?|"
+    r"[\s-]*(?P<scale>mV|uV|µV|μV|kV|V)?"
+    r"[\s-]*(?P<mod>\(?pp\)?|\(?p-p\)?|\(?peak[\s-]*to[\s-]*peak\)?|"
     r"\(?peak\)?|\(?pk\)?|\(?rms\)?|\(?dc\)?|\(?ac\)?)?"
     r"(?![A-Za-z])"
 )
@@ -68,7 +68,7 @@ _SUPPLY_VOLT_RE = re.compile(
 )
 _SUPPLY_VOLT_PATTERN = _SUPPLY_VOLT_RE.pattern.replace("(?i)", "", 1)
 _FREQ_RE = re.compile(
-    r"(?i)(?<![A-Za-z0-9.])([+-]?(?:\d+(?:[.,]\d+)?|\.\d+))\s*"
+    r"(?i)(?<![A-Za-z0-9.])([+-]?(?:\d+(?:[.,]\d+)?|\.\d+))[\s-]*"
     r"(GHz|MHz|kHz|Hz)\b"
 )
 _R_VALUE = (
@@ -2676,6 +2676,19 @@ def _extract_variants_from_units(
                     item["evidence"][0]["ambiguity_reason"] = item["ambiguity_reason"]
                     item["evidence"][0]["requires_instructor_confirmation"] = True
                     item["evidence"][0]["confidence"] = item["confidence"]
+                profile = dict(item.get("confidence_profile") or {})
+                item["confidence_profile"] = dc.make_confidence_profile(
+                    explicit=profile.get("explicit"),
+                    derived=profile.get("derived"),
+                    ambiguous=item["confidence"],
+                    conflicting=(
+                        item["confidence"]
+                        if len(matches) > 1
+                        else profile.get("conflicting")
+                    ),
+                    overall=item["confidence"],
+                    method=profile.get("method") or "experiment_variant",
+                )
                 dc.ensure_evidence_fields(item, item.get("evidence") or [])
             variants.extend(ambiguous_variant)
             continue

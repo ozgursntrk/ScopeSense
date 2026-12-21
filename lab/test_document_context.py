@@ -424,3 +424,29 @@ class StructuralHeadingTests(SimpleTestCase):
         self.assertTrue(
             any("intended as a design project" in unit["text"] for unit in units)
         )
+
+
+class Phase3ConfidenceConsistencyTests(SimpleTestCase):
+    def test_applied_association_has_profile_and_synced_confidence(self):
+        pages = [
+            "Experiment 1: RC filter\n"
+            "Figure 1. RC low-pass filter.\n"
+            "Table 1. Component values for Figure 1\n"
+            "Component Value\n"
+            "R1 10kΩ\n"
+            "C1 100nF\n"
+        ]
+        result = dc.resolve_component_values(pages)
+        self.assertTrue(result["applied_associations"])
+        for association in result["applied_associations"] + result["associations"]:
+            evidence = association["evidence"]
+            self.assertTrue(evidence)
+            self.assertEqual(association["confidence"], evidence[0]["confidence"])
+            self.assertIsInstance(association["confidence_profile"], dict)
+            self.assertEqual(
+                association["confidence_profile"]["overall"],
+                association["confidence"],
+            )
+            for key in ("explicit", "derived", "ambiguous", "conflicting"):
+                self.assertIn(key, association["confidence_profile"])
+        json.dumps(result)

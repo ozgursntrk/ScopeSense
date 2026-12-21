@@ -799,3 +799,29 @@ class ExperimentVariantTests(SimpleTestCase):
         self.assertTrue(result["base_circuits"])
         self.assertEqual(result["variants"], [])
         json.dumps(result)
+
+    def test_ambiguous_variant_without_base_keeps_confidence_sync(self):
+        result = es.extract_experiment_variants(["Replace R1 with 10k."])
+        self.assertTrue(result["variants"])
+        for variant in result["variants"]:
+            self.assertEqual(variant["confidence"], variant["evidence"][0]["confidence"])
+            self.assertEqual(
+                variant["confidence_profile"]["overall"], variant["confidence"]
+            )
+            self.assertFalse(variant["auto_applicable"])
+            self.assertTrue(variant["requires_instructor_confirmation"])
+        json.dumps(result)
+
+    def test_hyphenated_frequency_and_voltage_units(self):
+        record = es.extract_signal_settings_from_text(
+            "Apply a 1-kHz 10-mVpp sinusoid and find the small-signal gain."
+        )[0]
+        self.assertEqual(record["waveform"], "sine")
+        self.assertEqual(record["frequency_hz"], 1000.0)
+        self.assertAlmostEqual(record["vpp_v"], 0.01)
+        self.assertAlmostEqual(record["peak_voltage_v"], 0.005)
+        self.assertAlmostEqual(record["rms_voltage_v"], 0.003535534, places=6)
+        self.assertEqual(record["confidence"], record["evidence"][0]["confidence"])
+        self.assertEqual(
+            record["confidence_profile"]["overall"], record["confidence"]
+        )

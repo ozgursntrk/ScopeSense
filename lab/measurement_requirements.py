@@ -172,6 +172,7 @@ _CATEGORY_DEFINITIONS = {
         r"output\s+(?:voltage\s+)?swing\b",
         r"\b(?:maximum\s+|max\.?\s+)?(?:undistorted\s+)?(?:output\s+)?swing\b",
         r"\bclipping\s+(?:level|point|voltage)\b",
+        r"\bvsw\b",
         r"\b(?:ç[ıi]k[ıi][şs]\s+)?(?:gerilim\s+)?sal[ıi]n[ıi]m\w*\b",
         r"\bmaksimum\s+(?:ç[ıi]k[ıi][şs]\s+)?(?:gerilim\s+)?sal[ıi]n[ıi]m\w*\b",
     ),
@@ -186,8 +187,8 @@ _CATEGORY_DEFINITIONS = {
         r"\bbandwidth\b",
         r"\b(?:f_?l|f_?h|f_?low|f_?high|fc|fl|fh)\b",
         r"-3\s*dB\b",
-        r"\b(?:frekans\s+yan[ıi]t[ıi]|frekans\s+tarama|kesim\s+frekans\w*|"
-        r"k[öo][şs]e\s+frekans\w*|bant\s+geni[şs]li[ğg]i)\b",
+        r"\b(?:frekans\s+yan[ıi]t\w*|frekans\s+tarama\w*|kesim\s+frekans\w*|"
+        r"k[öo][şs]e\s+frekans\w*|bant\s+geni[şs]li[ğg]\w*)\b",
     ),
     "distortion": (
         r"\b(?:thd|total\s+harmonic\s+distortion)\b",

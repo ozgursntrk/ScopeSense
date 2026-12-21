@@ -4,6 +4,7 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 from . import document_context as dc
+from . import instruction_scope as scope_engine
 from . import measurement_requirements as mr
 
 
@@ -660,3 +661,57 @@ class RealHandoutRequirementSmokeTests(SimpleTestCase):
             self.assertIn("output_voltage_swing", categories)
             self.assertTrue(result["comparison_tasks"])
             self.assertTrue(result["design_tasks"])
+
+
+class Phase3ScopeAndRequirementRegressionTests(SimpleTestCase):
+    def test_turkish_connector_and_frequency_response_requirements(self):
+        dc_result = mr.extract_requirements_from_text(
+            "Kutuplama noktasını belirleyin."
+        )
+        self.assertEqual(
+            [item["category"] for item in dc_result["measurement_requirements"]],
+            ["dc_operating_point"],
+        )
+        plot_result = mr.extract_requirements_from_text("Frekans yanıtını çizin.")
+        self.assertEqual(
+            [item["category"] for item in plot_result["measurement_requirements"]],
+            ["frequency_response"],
+        )
+
+    def test_multi_category_list_with_oxford_comma_and_vsw(self):
+        result = mr.extract_requirements_from_text(
+            "Measure rin, rout, gm, av, and VSW for this design."
+        )
+        self.assertEqual(
+            sorted(item["category"] for item in result["measurement_requirements"]),
+            [
+                "input_impedance",
+                "output_impedance",
+                "output_voltage_swing",
+                "voltage_gain",
+            ],
+        )
+
+    def test_scope_boundaries_for_advice_notes_optional_and_restriction(self):
+        cases = (
+            ("We advise to keep C1 unchanged.", "recommendation", False),
+            ("If desired, change the frequency to 2 kHz.", "optional", False),
+            ("Bu adım isteğe bağlıdır.", "optional", False),
+            ("You are not required to build and test this circuit.", "optional", False),
+            ("No less than 1 kΩ may be used.", "restriction", False),
+            (
+                "Important Note #2: Two of the BJTs on the IC are matched; consult the data sheet.",
+                "warning",
+                False,
+            ),
+            ("Çıkış kırpılırsa frekansı 2 kHz yapın.", "conditional", False),
+        )
+        for text, expected_kind, expected_auto in cases:
+            with self.subTest(text=text):
+                scope = scope_engine.analyze_instruction_scope(text)
+                self.assertEqual(scope["scope_kind"], expected_kind)
+                self.assertEqual(scope["auto_applicable"], expected_auto)
+        self.assertEqual(
+            scope_engine.analyze_instruction_scope("R1'i 33k yapın.")["scope_kind"],
+            "operative",
+        )

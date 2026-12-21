@@ -870,6 +870,40 @@ def _classify_single_action(text, *, component_names=None):
                 )
 
     # ---- Change DC bias / supplies ----
+    bias_handled = False
+    pos_supply_match = _re_search(
+        r"\b(?:vcc|vdd|vpos|positive\s+supply|positive\s+rail)\b[^.;]{0,25}?"
+        r"(?:to|at|=|:)?\s*[+-]?\d+(?:[.,]\d+)?\s*(?:mV|uV|µV|μV|kV|V)\b",
+        sentence,
+    )
+    neg_supply_match = _re_search(
+        r"\b(?:vee|vss|vneg|negative\s+supply|negative\s+rail)\b[^.;]{0,25}?"
+        r"(?:to|at|=|:)?\s*[+-]?\d+(?:[.,]\d+)?\s*(?:mV|uV|µV|μV|kV|V)\b",
+        sentence,
+    )
+    if pos_supply_match and neg_supply_match:
+        pos_tokens = _voltage_tokens(pos_supply_match.group(0))
+        neg_tokens = _voltage_tokens(neg_supply_match.group(0))
+        if pos_tokens and neg_tokens:
+            for target, match, tokens in (
+                ("positive_supply_v", pos_supply_match, pos_tokens),
+                ("negative_supply_v", neg_supply_match, neg_tokens),
+            ):
+                value = tokens[-1]["value"]
+                add(
+                    "change_dc_bias",
+                    physical=False,
+                    parameter=target,
+                    bias_quantity=target,
+                    operation="set",
+                    kind="source_parameter",
+                    value_kind="source_parameter",
+                    value=value,
+                    voltage_v=value,
+                    raw_value=match.group(0),
+                    resolved=True,
+                )
+            bias_handled = True
     bias_target = None
     if _re_search(
         r"\b(?:dc\s+offset|offset(?:\s+voltage)?|dc\s+bias|bias\s+voltage|"
@@ -888,7 +922,7 @@ def _classify_single_action(text, *, component_names=None):
         r"negatif\s+besleme|eksi\s+besleme)\b", sentence
     ):
         bias_target = "negative_supply_v"
-    if bias_target:
+    if bias_target and not bias_handled:
         v_tokens = _voltage_tokens(sentence)
         bias_verbs = _re_search(
             r"\b(?:change|set|adjust|increase|decrease|reduce|raise|lower|"
@@ -960,18 +994,16 @@ def _classify_single_action(text, *, component_names=None):
             matched = str(change.get("matched_text") or sentence)
             physical_replace = bool(
                 _re_search(
-                    r"\b(?:replace|change|swap|convert|update|"
-                    r"de[ğg]i[şs]tir|yerine)\b",
+                    r"(?:\b(?:replac(?:e|es|ed|ing)|chang(?:e|es|ed|ing)|"
+                    r"swap(?:s|ped|ping)?|convert(?:s|ed|ing)?|"
+                    r"updat(?:e|es|ed|ing)|de[ğg]i[şs]tir\w*|yap\w*|"
+                    r"d[öo]n[üu][şs]t[üu]r\w*)\b|\byerine\b)",
                     sentence,
                 )
             ) and not _re_search(
                 r"\b(?:set|assign|program|capacitance|de[ğg]eri\w*)\b",
                 sentence,
             )
-            if _re_search(r"\b(?:set|assign|program)\b", sentence) or _re_search(
-                r"\b(?:capacitance|de[ğg]eri\w*)\b", sentence
-            ):
-                physical_replace = False
             action_type = "replace_component" if physical_replace else "set_component_value"
             old_value = change.get("old_value")
             old_canonical = _normalize_value(old_value, _component_type(component, sentence) or "R") if old_value else None
@@ -1549,6 +1581,13 @@ def classify_electrical_modification(
             if requires:
                 action["requires_instructor_confirmation"] = True
                 action["ambiguity_reason"] = ambiguity or "unresolved_modification_fields"
+                action["auto_applicable"] = False
+                if not (
+                    action["conditional"]
+                    or action["alternative"]
+                    or action["student_selected"]
+                ):
+                    action["operative"] = False
             _action_evidence_fields(
                 action,
                 page=page,
@@ -2179,6 +2218,17 @@ def _apply_electrical_actions(
     for action in actions:
         action_type = action.get("action_type")
         if not action.get("auto_applicable", True) or not action.get("operative", True):
+            if not action.get("resolved", True) or action.get(
+                "requires_instructor_confirmation"
+            ):
+                unresolved_actions.append(
+                    {
+                        **copy.deepcopy(action),
+                        "applied": False,
+                        "reason": action.get("ambiguity_reason")
+                        or "unresolved_modification",
+                    }
+                )
             continue
         if not action.get("resolved", True) or action.get(
             "requires_instructor_confirmation"

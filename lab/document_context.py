@@ -3577,6 +3577,8 @@ def resolve_component_values(source, *, circuits=None, tables=None):
             assoc["requires_instructor_confirmation"] = True
             assoc["ambiguity_reason"] = "conflicting_values_with_another_source"
     applied_now = [assoc for assoc in associations if assoc.get("auto_applied")]
+    for assoc in associations:
+        ensure_evidence_fields(assoc, assoc.get("evidence") or [])
 
     # Attach resolved view to circuits (without private keys).
     output_circuits = []

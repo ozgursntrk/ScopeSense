@@ -98,13 +98,26 @@ _TARGET_RE = _re_compile(_TARGET_PATTERN)
 _STOP_TARGETS = {"DC", "AC", "CE", "CB", "CC", "CS", "CD", "IC", "OP"}
 
 _ACTION_CUE_RE = _re_compile(
-    r"\b(?:replace|change|set|adjust|apply|connect|disconnect|remove|delete|"
-    r"omit|open|short|bypass|measure|record|observe|plot|capture|print|calculate|"
-    r"compute|determine|compare|contrast|discuss|explain|comment|describe|design|"
-    r"choose|select|increase|decrease|reduce|raise|lower|double|halve|restore|"
-    r"reset|repeat|keep|leave|retain|preserve|use|construct|build|reverse|flip|"
-    r"swap|insert|place|add|attach|wire|sweep|vary|report|save|show|find|"
-    r"state|indicate|note)\b|"
+    r"\b(?:replac(?:e|es|ed|ing)|chang(?:e|es|ed|ing)|set|adjust|appl(?:y|ies|ied|ying)|"
+    r"connect(?:s|ed|ing)?|disconnect(?:s|ed|ing)?|remov(?:e|es|ed|ing)|"
+    r"delet(?:e|es|ed|ing)|omit(?:s|ted|ting)?|open(?:s|ed|ing)?|"
+    r"short(?:s|ed|ing|[\s-]?circuit)?|bypass(?:es|ed|ing)?|"
+    r"measur(?:e|es|ed|ing|ement)|record(?:s|ed|ing)?|observ(?:e|es|ed|ing)|"
+    r"plot(?:s|ted|ting)?|captur(?:e|es|ed|ing)|print(?:s|ed|ing)?|"
+    r"calculat(?:e|es|ed|ing)|comput(?:e|es|ed|ing)|determin(?:e|es|ed|ing)|"
+    r"compar(?:e|es|ed|ing)|contrast(?:s|ed|ing)?|discuss(?:es|ed|ing)?|"
+    r"explain(?:s|ed|ing)?|comment(?:s|ed|ing)?|describ(?:e|es|ed|ing)|"
+    r"design(?:s|ed|ing)?|choos(?:e|es|ing)|select(?:s|ed|ing)?|"
+    r"increas(?:e|es|ed|ing)|decreas(?:e|es|ed|ing)|reduc(?:e|es|ed|ing)|"
+    r"rais(?:e|es|ed|ing)|lower(?:s|ed|ing)?|doubl(?:e|es|ed|ing)|"
+    r"halv(?:e|es|ed|ing)|restor(?:e|es|ed|ing)|reset(?:s|ting)?|"
+    r"repeat(?:s|ed|ing)?|keep(?:s|ing)?|leav(?:e|es|ing)|retain(?:s|ed|ing)?|"
+    r"preserv(?:e|es|ed|ing)|use|construct(?:s|ed|ing)?|build(?:s|ing)?|"
+    r"revers(?:e|es|ed|ing)|flip(?:s|ped|ping)?|swap(?:s|ped|ping)?|"
+    r"insert(?:s|ed|ing)?|plac(?:e|es|ed|ing)|add(?:s|ed|ing)?|"
+    r"attach(?:es|ed|ing)?|wir(?:e|es|ed|ing)|sweep(?:s|ing)?|"
+    r"vary|varies|varied|report(?:s|ed|ing)?|save(?:s|d|ing)?|show(?:s|n|ing)?|"
+    r"find(?:s|ing)?|state(?:s|d|ing)?|indicat(?:e|es|ed|ing)|not(?:e|es|ed|ing))\b|"
     r"\b(?:de[ğg]i[şs]tir(?:in(?:iz)?|elim)?|ayarla(?:y[ıi]n(?:[ıi]z)?)?|"
     r"uygula(?:y[ıi]n(?:[ıi]z)?)?|kullan(?:[ıi]n(?:[ıi]z)?)?|"
     r"kald[ıi]r(?:[ıi]n(?:[ıi]z)?)?|[çc][ıi]kar(?:[ıi]n(?:[ıi]z)?)?|"
@@ -209,7 +222,7 @@ _RESTRICTION_PATTERNS = (
         _re_compile(
             r"\b(?:do\s+not\s+exceed|must\s+not\s+exceed|should\s+not\s+"
             r"exceed|not\s+exceed|no\s+more\s+than|at\s+most|up\s+to|"
-            r"limited\s+to|not\s+greater\s+than|maximum(?:\s+allowed)?|"
+            r"limited\s+to|not\s+(?:be\s+)?greater\s+than|maximum(?:\s+allowed)?|"
             r"max\.?)\s*(?:(?:input|output|amplitude|voltage|current|frequency|"
             r"power|signal|load|resistance)\s+)?(?:of|=|:|is)?\s*" + _RESTRICTION_BOUND
         ),
@@ -273,8 +286,8 @@ _RESTRICTION_PATTERNS = (
 )
 
 _WARNING_PREFIX_RE = _re_compile(
-    r"^\s*(?:warning|caution|important|note|uyar[ıi]|dikkat|not)\s*"
-    r"[:;\-–—]\s*(?P<message>.*)$"
+    r"^\s*(?:(?:warning|caution|important(?:\s+note)?|note)(?:\s*#?\s*\d+)?|"
+    r"uyar[ıi]|dikkat|not)\s*[:;\-–—]\s*(?P<message>.*)$"
 )
 _WARNING_ANY_RE = _re_compile(
     r"\b(?:be\s+careful|caution|warning|uyar[ıi]|dikkat\s+edin|"
@@ -284,7 +297,8 @@ _HYPOTHETICAL_RE = _re_compile(
     r"\b(?:for\s+example|for\s+instance|e\.?g\.?|suppose|assume|"
     r"hypothetically|as\s+an?\s+(?:hypothetical\s+)?example|imagine|"
     r"consider\s+for\s+example|örne[ğg]in|ornegin|s[oö]z\s+gelimi|"
-    r"varsay[ıi]l[ıi]m|varsay[ıi]m|diyelim\s+ki|farz\s+edelim|misal)\b"
+    r"varsay[ıi]l[ıi]m|varsay[ıi]m|varsayal[ıi]m|diyelim\s+ki|"
+    r"farz\s+edelim|misal)\b"
 )
 _HISTORICAL_RE = _re_compile(
     r"\b(?:in\s+the\s+previous|previous(?:ly)?|earlier|last\s+(?:run|week|"
@@ -293,8 +307,8 @@ _HISTORICAL_RE = _re_compile(
     r"recorded|replaced|changed)|were\s+(?:measured|observed|found|recorded|"
     r"replaced|changed)|have\s+been\s+(?:measured|observed|found|recorded)|"
     r"had\s+been\s+(?:measured|observed|found|recorded)|used\s+to\s+be|"
-    r"previously\s+(?:measured|observed)|önceki|ge[çc]en\s+(?:deney|lab|"
-    r"hafta|sefer)|daha\s+önce|az\s+önce|önceki\s+deneyde|önceki\s+sonu[çc]|"
+    r"previously\s+(?:measured|observed)|önceki|ge[çc]en\s+(?:deney|lab\w*|"
+    r"laboratuvar\w*|hafta|sefer)|daha\s+önce|az\s+önce|önceki\s+deneyde|önceki\s+sonu[çc]|"
     r"öl[çc]tük|g[oö]zlemledik|bulduk|kaydettik|g[oö]rdük|hesapladık|"
     r"öl[çc][üu]ld[üu]|g[oö]zlemlendi|kaydedildi|bulundu|yap[ıi]lm[ıi][şs]t[ıi])\b"
 )
@@ -326,9 +340,9 @@ _OPTIONAL_RE = _re_compile(
     r"\b(?:optional(?:ly)?|you\s+may|you\s+can|may\s+be\s+(?:replaced|"
     r"changed|set|used|connected|removed|omitted|shorted|bypassed)|"
     r"can\s+be\s+(?:replaced|changed|set|used|connected|removed|omitted|"
-    r"shorted|bypassed)|if\s+desired|as\s+an\s+option|is\s+not\s+required|"
+    r"shorted|bypassed)|if\s+desired|as\s+an\s+option|(?:is|are)\s+not\s+required|"
     r"need\s+not|does\s+not\s+have\s+to|free\s+to|optional\s+step|"
-    r"iste[ğg]e\s+ba[ğg]l[ıi]|opsiyonel|iste[ğg]inize\s+ba[ğg]l[ıi]|"
+    r"iste[ğg]e\s+ba[ğg]l[ıi]\w*|opsiyonel|iste[ğg]inize\s+ba[ğg]l[ıi]\w*|"
     r"yapabilirsiniz|kullanabilirsiniz|de[ğg]i[şs]tirebilirsiniz|"
     r"se[çc]ebilirsiniz|gerekli\s+de[ğg]il|zorunlu\s+de[ğg]il)\b"
 )
@@ -338,7 +352,7 @@ _ALTERNATIVE_RE = _re_compile(
     r"either|otherwise|on\s+the\s+other\s+hand|"
     r"alternatif\s+olarak|ba[şs]ka\s+bir\s+se[çc]enek|di[ğg]er\s+bir\s+"
     r"se[çc]enek|se[çc]enek\s*[AB12])\b|"
-    r"^\s*(?:or|veya|ya\s+da)\b|"
+    r"^\s*(?:or|instead|veya|ya\s+da)\b|"
     r"(?:\b\w+\s*=\s*)?\d+(?:[.,]\d+)?\s*[A-Za-zµΩ]*\s+"
     r"(?:or|veya|ya\s+da)\s+(?:\w+\s*=\s*)?\d+"
 )
@@ -350,11 +364,13 @@ _STUDENT_SELECTED_RE = _re_compile(
     r"select\s+(?:a\s+|an\s+)?(?:value|resistor|capacitor|component|"
     r"appropriate\s+value|suitable\s+value)|"
     r"to\s+be\s+(?:chosen|selected|determined)\s+by\s+(?:the\s+)?student|"
-    r"appropriate\s+value|suitable\s+value|any\s+reasonable\s+value|"
-    r"you\s+(?:choose|select|decide)|fill\s+in\s+the\s+value|"
+    r"(?:appropriate|suitable)\s+(?:value|resistor|capacitor|component|part)|"
+    r"any\s+reasonable\s+value|you\s+(?:choose|select|decide)|"
+    r"fill\s+in\s+the\s+value|"
     r"value\s+(?:chosen|selected)\s+by\s+(?:the\s+)?student|"
     r"ö[ğg]renci\s+se[çc]imi|siz\s+(?:belirleyin|se[çc]in)|kendi\s+"
-    r"de[ğg]erinizi|uygun\s+(?:bir\s+)?de[ğg]er\s+se[çc]in|"
+    r"de[ğg]erinizi|uygun\s+(?:bir\s+)?(?:de[ğg]er|diren[çc]\w*|"
+    r"kondansat[oö]r\w*|bile[şs]en\w*|par[çc]a\w*)\s+se[çc](?:in|me)\w*|"
     r"de[ğg]eri\s+siz\s+belirleyin|istedi[ğg]iniz\s+de[ğg]eri|"
     r"serbest\s+se[çc]im)\b"
 )
@@ -363,18 +379,23 @@ _EXCEPTION_RE = _re_compile(
     r"exception\s+of|other\s+than|apart\s+from|hari[çc]|istisna\s+olarak|"
     r"d[ıi][şs][ıi]nda)\b"
 )
+_DISCOURSE_PREFIX = (
+    r"(?:(?:please|finally|also|then|next|now|again|first|second|lastly|"
+    r"to\s+begin|in\s+particular)[,\s]+)?"
+)
 _TASK_COMPARISON_EN_RE = _re_compile(
-    r"^\s*(?:please\s+)?(?:compare|contrast)\b"
+    r"^\s*" + _DISCOURSE_PREFIX + r"(?:compare|contrast)\b"
 )
 _TASK_DISCUSSION_EN_RE = _re_compile(
-    r"^\s*(?:please\s+)?(?:discuss|explain|comment|describe|interpret|"
+    r"^\s*" + _DISCOURSE_PREFIX + r"(?:discuss|explain|comment|describe|interpret|"
     r"justify|summarize|why|what\s+(?:is|are)|how\s+(?:does|do|is|are))\b"
 )
 _TASK_DESIGN_EN_RE = _re_compile(
-    r"^\s*(?:please\s+)?(?:design\b|(?:choose|select)\b"
-    r"(?=[^.!?]{0,90}\b(?:to\s+(?:achieve|meet|satisfy|obtain|get|have)|"
-    r"such\s+that|so\s+that|for\s+a\s+[^.!?]{0,35}\b(?:gain|cutoff|"
-    r"frequency|impedance|bandwidth|filter|amplifier)\b)))"
+    r"^\s*" + _DISCOURSE_PREFIX + r"(?:design\b|(?:choose|select|determine|find|size|"
+    r"specify)\b(?=[^.!?]{0,110}\b(?:to\s+(?:achieve|meet|satisfy|obtain|get|"
+    r"have|deliver|provide|produce)|such\s+that|so\s+that|for\s+a\s+"
+    r"[^.!?]{0,35}\b(?:gain|cutoff|frequency|impedance|bandwidth|filter|"
+    r"amplifier)\b)))"
 )
 _TASK_TR_PATTERNS = (
     (
@@ -427,7 +448,7 @@ _CONDITION_SUFFIX_RE = _re_compile(
     r"olursa|olsa|ise|sa|se)\b"
 )
 _CONNECTOR_SPLIT_RE = _re_compile(
-    r"\s*[,;]?\s*(?P<conn>but|however|yet|whereas|ancak|fakat|ama)\b\s*",
+    r"\s*[,;]?\s*\b(?P<conn>but|however|yet|whereas|ancak|fakat|ama)\b\s*",
     re.IGNORECASE,
 )
 _AND_NEGATION_SPLIT_RE = _re_compile(
@@ -527,6 +548,12 @@ def _split_conditional(raw):
         return None
     match = _CONDITION_LEAD_EN_RE.match(text)
     if match:
+        # "If desired" / "if needed" express optionality, not a semantic
+        # conditional branch around an experiment action.
+        if _re_match(
+            r"^\s*if\s+(?:desired|needed|wanted|you\s+wish)\b", text
+        ):
+            return None
         split = _split_condition_prefix(text, match)
         if split:
             return split
@@ -557,11 +584,18 @@ def _split_conditional(raw):
             "condition_polarity": "if",
         }
     # Turkish SOV: "Çıkış kırpılırsa R1'i 33k yapın." (suffix on the first clause)
+    # Do not treat English words ending in "ise" ("advise") or "sa"/"se" as
+    # Turkish conditional suffixes.
     lead_suffix = _re_match(
         r"^(?P<condition>[^,;:]*?\b[\wçğıöşü]{2,}(?:ırsa|irse|ursa|ürse|"
-        r"arsa|erse|yorsa|yorsa|olursa|olsa|ise)\b)\s+(?P<action>.+)$",
+        r"arsa|erse|yorsa|yorsa|olursa|olsa)\b)\s+(?P<action>.+)$",
         text,
     )
+    if lead_suffix is None:
+        lead_suffix = _re_match(
+            r"^(?P<condition>[^,;:]*(?:^|\s)ise)\s+(?P<action>.+)$",
+            text,
+        )
     if lead_suffix and _ACTION_CUE_RE.search(lead_suffix.group("action")):
         return {
             "condition_text": lead_suffix.group("condition").strip(" ,;:"),
@@ -578,7 +612,17 @@ def _split_connectors(segment):
     if not text:
         return []
     result = []
-    raw_parts = _re_split(r"\s*;\s*|\s*,\s*and\s+|\s+and\s+remember\s+to\s+", text)
+    # Split ", and" only when it joins another clause, not an Oxford-comma
+    # list item such as "enumerate rin, rout, av, and VSW".
+    raw_parts = _re_split(
+        r"\s*;\s*|\s*,\s*and\s+(?=(?:do\s+not|don't|dont|never|must\s+not|"
+        r"should\s+not|avoid|replace|change|set|adjust|measure|record|plot|"
+        r"calculate|compute|determine|connect|disconnect|remove|delete|short|"
+        r"bypass|reverse|swap|insert|place|add|apply|increase|decrease|reduce|"
+        r"raise|lower|double|halve|restore|repeat|compare|discuss|explain|"
+        r"design|choose|select|keep|leave|use)\b)|\s+and\s+remember\s+to\s+",
+        text,
+    )
     for raw_part in raw_parts:
         raw_part = raw_part.strip()
         if not raw_part:
@@ -757,6 +801,10 @@ def _has_negative_fragment(segment, connector, flag):
     text = str(segment or "").strip()
     if flag or connector == "not":
         return True
+    # "Note: ..." / "Not: ..." warning prefixes are not English negative
+    # fragments ("Not: R1'i değiştirmeyin." was misread as a fragment).
+    if _WARNING_PREFIX_RE.match(text):
+        return False
     if _NEGATION_FRAGMENT_EN_RE.match(text):
         return True
     if _re_match(r"^\s*de[ğg]il\b", text):
@@ -868,6 +916,7 @@ def _classify_segment(
         negated_cue = bool(
             _PROHIBITION_NEGATION_EN_RE.search(work_text)
             or _NEGATION_TR_RE.search(work_text)
+            or _re_search(r"\bnot\s+(?:to\s+\w+|exceed|cause|allow)\b", work_text)
         )
         if restriction_bounds:
             package["restriction"] = True
@@ -991,8 +1040,9 @@ def _classify_segment(
             package["exception_targets"] = _targets(raw[exception_match.start() :])
         return package
 
-    # Optional actions (May / optional / can be ...).
-    if _OPTIONAL_RE.search(work_text):
+    # Optional actions (May / optional / can be ...).  A minimum/maximum bound
+    # such as "No less than 1 kΩ may be used" is a restriction, not an option.
+    if _OPTIONAL_RE.search(work_text) and not _extract_restrictions(work_text):
         package.update(
             scope_kind="optional",
             optional=True,
@@ -1052,11 +1102,21 @@ def _classify_segment(
         package["negated_targets"] = list(targets)
         change_verb = bool(
             _re_search(
-                r"\b(?:change|modify|alter|replace|short|remove|disconnect|"
-                r"bypass|swap|reverse|connect|set|use|apply|delete|omit|"
-                r"open|increase|decrease|reduce|double|halve)\b|"
+                r"\b(?:chang(?:e|es|ed|ing)|modif(?:y|ies|ied|ying)|"
+                r"alter(?:s|ed|ing)?|replac(?:e|es|ed|ing)|"
+                r"short(?:s|ed|ing|[\s-]?circuit)?|"
+                r"remov(?:e|es|ed|ing)|disconnect(?:s|ed|ing)?|"
+                r"bypass(?:es|ed|ing)?|swap(?:s|ped|ping)?|"
+                r"revers(?:e|es|ed|ing)|connect(?:s|ed|ing)?|set|"
+                r"measur(?:e|es|ed|ing|ement)|record(?:s|ed|ing)?|"
+                r"us(?:e|es|ed|ing)|appl(?:y|ies|ied|ying)|"
+                r"delet(?:e|es|ed|ing)|omit(?:s|ted|ting)?|"
+                r"open(?:s|ed|ing)?|increas(?:e|es|ed|ing)|"
+                r"decreas(?:e|es|ed|ing)|reduc(?:e|es|ed|ing)|"
+                r"doubl(?:e|es|ed|ing)|halv(?:e|es|ed|ing))\b|"
                 r"de[ğg]i[şs]tir|kullan|yap|kald[ıi]r|k[ıi]sa\s+devre|"
-                r"ba[ğg]la|kes|a[çc]|uygula|art[ıi]r|azalt|d[uü][şs][uü]r",
+                r"ba[ğg]la|kes|a[çc]|uygula|art[ıi]r|azalt|d[uü][şs][uü]r|"
+                r"[öo]l[çc]",
                 work_text,
             )
         )
@@ -1135,6 +1195,18 @@ def _split_clauses(text):
     raw = str(text or "").strip()
     if not raw:
         return []
+    # A prefixed warning/note applies to the complete sentence even when its
+    # message contains semicolons or contrast connectors.
+    if _WARNING_PREFIX_RE.match(raw):
+        return [
+            {
+                "text": raw,
+                "connector": None,
+                "condition_info": None,
+                "forced_hypothetical": bool(_HYPOTHETICAL_RE.search(raw)),
+                "_negative_fragment": False,
+            }
+        ]
     # Top-level semicolons always separate independent clauses.  Analyze the
     # conditional relation per semicolon segment so
     # "Replace R2; if the output clips, replace R1" keeps R2 operative.

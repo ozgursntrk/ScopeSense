@@ -528,3 +528,31 @@ class ExperimentSequenceSemanticsTests(SimpleTestCase):
             or steps[6]["scope_kind"] in ("historical", "measured_observation")
         )
         json.dumps(result)
+
+
+class Phase3ElectricalRegressionTests(SimpleTestCase):
+    def test_dual_supply_and_passive_replacement_actions(self):
+        actions = seq.classify_electrical_modification(
+            "Set Vcc to 12 V and Vee to -12 V.",
+            component_names=["R1", "C1"],
+        )
+        self.assertEqual(len(actions), 2)
+        by_parameter = {item["parameter"]: item for item in actions}
+        self.assertEqual(by_parameter["positive_supply_v"]["value"], 12.0)
+        self.assertEqual(by_parameter["negative_supply_v"]["value"], -12.0)
+        for action in actions:
+            self.assertEqual(action["action_type"], "change_dc_bias")
+            self.assertTrue(action["auto_applicable"])
+            self.assertEqual(action["confidence"], action["evidence"][0]["confidence"])
+            self.assertEqual(
+                action["confidence_profile"]["overall"], action["confidence"]
+            )
+        passive = seq.classify_electrical_modification(
+            "R1 remains unchanged while R2 is replaced with 4.7k.",
+            component_names=["R1", "R2"],
+        )
+        self.assertEqual(len(passive), 1)
+        self.assertEqual(passive[0]["action_type"], "replace_component")
+        self.assertTrue(passive[0]["physical"])
+        self.assertEqual(passive[0]["component"], "R2")
+        self.assertEqual(passive[0]["value"], "4.7k")
