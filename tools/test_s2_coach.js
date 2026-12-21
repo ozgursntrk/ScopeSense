@@ -568,6 +568,78 @@ const HOST_HTML = `<!doctype html>
 </html>`;
 
 /* ------------------------------------------------------------------ */
+/* Explicit test double for speechSynthesis (mock events, not real voices) */
+/* ------------------------------------------------------------------ */
+
+const SPEECH_MOCK = String.raw`
+(function () {
+  'use strict';
+  var logs = { speak: [], pause: 0, resume: 0, cancel: 0, added: 0, removed: 0, listeners: {} };
+  var voices = [];
+  var throwSpeak = false;
+  function FakeUtterance(text) {
+    this.text = text;
+    this.lang = '';
+    this.voice = null;
+    this.rate = 1;
+    this.pitch = 1;
+    this.volume = 1;
+    this.onstart = null;
+    this.onend = null;
+    this.onerror = null;
+  }
+  var synth = {
+    getVoices: function () { return voices.slice(); },
+    speak: function (u) { if (throwSpeak) throw new Error('audio device unavailable'); logs.speak.push(u); },
+    pause: function () { logs.pause += 1; },
+    resume: function () { logs.resume += 1; },
+    cancel: function () { logs.cancel += 1; },
+    addEventListener: function (type, fn) {
+      logs.added += 1;
+      logs.listeners[type] = logs.listeners[type] || [];
+      if (logs.listeners[type].indexOf(fn) === -1) logs.listeners[type].push(fn);
+    },
+    removeEventListener: function (type, fn) {
+      logs.removed += 1;
+      var arr = logs.listeners[type] || [];
+      var i = arr.indexOf(fn);
+      if (i >= 0) arr.splice(i, 1);
+    }
+  };
+  Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true, writable: true });
+  window.SpeechSynthesisUtterance = FakeUtterance;
+  window.__speech = {
+    logs: logs,
+    setVoices: function (list) { voices = list.slice(); },
+    emitVoicesChanged: function () {
+      var arr = (logs.listeners.voiceschanged || []).slice();
+      arr.forEach(function (fn) { fn({ type: 'voiceschanged' }); });
+    },
+    listenerCount: function () { return (logs.listeners.voiceschanged || []).length; },
+    setThrowSpeak: function (v) { throwSpeak = !!v; },
+    start: function (i) { var u = logs.speak[i]; if (u && u.onstart) u.onstart({ type: 'start' }); },
+    end: function (i) { var u = logs.speak[i]; if (u && u.onend) u.onend({ type: 'end' }); },
+    error: function (i, code) { var u = logs.speak[i]; if (u && u.onerror) u.onerror({ error: code || 'synthesis-failed' }); },
+    resetLogs: function () { logs.speak.length = 0; logs.pause = 0; logs.resume = 0; logs.cancel = 0; }
+  };
+})();
+`;
+
+const MOCK_VOICES = [
+  { name: 'Local English', lang: 'en-US', localService: true, voiceURI: 'local-en-us' },
+  { name: 'Local English GB', lang: 'en-GB', localService: true, voiceURI: 'local-en-gb' },
+  { name: 'Bare English', lang: 'en', localService: true, voiceURI: 'local-en' },
+  { name: 'Remote English', lang: 'en-US', localService: false, voiceURI: 'remote-en' },
+  { name: 'String Local', lang: 'en-US', localService: 'true', voiceURI: 'string-local' },
+  { name: 'Missing Local', lang: 'en-US', voiceURI: 'missing-local' },
+  { name: 'Local Spanish', lang: 'es-ES', localService: true, voiceURI: 'local-es' },
+  { name: 'Bad Tag English', lang: 'english', localService: true, voiceURI: 'bad-tag' },
+  { name: 'Underscore English', lang: 'en_US', localService: true, voiceURI: 'underscore' },
+  { name: 'Local French', lang: 'fr-FR', localService: true, voiceURI: 'local-fr' },
+  { name: 'Mixed Case EN', lang: 'EN-gb', localService: true, voiceURI: 'upper-en' }
+];
+
+/* ------------------------------------------------------------------ */
 /* Local static server (loopback only)                                  */
 /* ------------------------------------------------------------------ */
 
@@ -1974,6 +2046,356 @@ function contrastRatio(hexA, hexB) {
         await rigUpdate(page, 'walkm', checkedState(fixture, '1000-1000', 0.4, { probe: 'out', revision: 9, active: null }));
         assert.equal(await page.getAttribute(msel, 'data-active'), 'false');
         assert.equal(await page.evaluate((s) => document.querySelector(s).hasAttribute('inert'), msel), true);
+        assert.equal(errors.length, 0, errors.join('; '));
+      } finally { await rig.context.close(); }
+    });
+
+    /* ------------------------------ Read aloud ----------------------------- */
+
+    async function readSpeech(page, sel) {
+      return page.evaluate((sel) => {
+        const root = document.querySelector(sel);
+        const g = (name) => root.querySelector('[data-coach="' + name + '"]');
+        return {
+          status: g('speech-status').textContent,
+          note: g('speech-note').textContent,
+          startHidden: g('speak-start').hidden,
+          startDisabled: g('speak-start').disabled,
+          pauseHidden: g('speak-pause').hidden,
+          resumeHidden: g('speak-resume').hidden,
+          stopHidden: g('speak-stop').hidden,
+          voiceDisabled: g('voice').disabled,
+          rateDisabled: g('rate').disabled,
+          options: [...g('voice').options].map((o) => o.textContent),
+          selected: g('voice').value,
+          rate: g('rate').value,
+          highlighted: [...root.querySelectorAll('.s2-coach-sentence')].map((s, i) => ({ i, on: s.classList.contains('s2-coach-speaking'), attr: s.getAttribute('data-speaking'), text: s.textContent })),
+          active: document.activeElement ? document.activeElement.getAttribute('data-coach') : null
+        };
+      }, sel);
+    }
+
+    await test('Read aloud: missing speech API falls back to accessible text walkthrough', async () => {
+      const rig = await openPage(browser, {
+        init: "Object.defineProperty(window, 'speechSynthesis', { value: undefined, configurable: true }); Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: undefined, configurable: true });"
+      });
+      const { page, errors } = rig;
+      try {
+        await mountRig(page, 'nospeech', 'full');
+        const sel = '#rig-nospeech [data-s2="coach"]';
+        await rigUpdate(page, 'nospeech', checkedState(fixture, '1000-1000', 1.69));
+        const facts = await readSpeech(page, sel);
+        assert.match(facts.status, /Read aloud unavailable: this browser does not provide speech synthesis\. Use the three sentences above as your text walkthrough\./);
+        assert.match(facts.note, /Text walkthrough/);
+        assert.equal(facts.startDisabled, true);
+        assert.equal(facts.startHidden, false);
+        assert.equal(facts.voiceDisabled, true);
+        assert.equal(facts.rateDisabled, true);
+        assert.deepEqual(facts.options, ['Not available']);
+        assert.equal(facts.highlighted.length, 3);
+        for (const sentence of facts.highlighted) {
+          assert.ok(sentence.text.length > 20, 'text walkthrough sentences are present and readable');
+          assert.equal(sentence.on, false);
+        }
+        assert.equal(errors.length, 0, errors.join('; '));
+      } finally { await rig.context.close(); }
+    });
+
+    await test('Read aloud mock: local English voice gate, voiceschanged, explicit start, highlight, rate/voice, pause/resume/stop, natural finish', async () => {
+      const rig = await openPage(browser, { init: SPEECH_MOCK });
+      const { page, errors } = rig;
+      try {
+        await mountRig(page, 'sp', 'full');
+        const sel = '#rig-sp [data-s2="coach"]';
+        await rigUpdate(page, 'sp', makeState(makeSnap(fixture, '1000-1000', null)));
+        let facts = await readSpeech(page, sel);
+        let logs = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel, added: window.__speech.logs.added, removed: window.__speech.logs.removed, listeners: window.__speech.listenerCount() }));
+        assert.match(facts.status, /no local English voice was found/);
+        assert.match(facts.note, /Text walkthrough/);
+        assert.equal(facts.startDisabled, true);
+        assert.deepEqual(facts.options, ['No local English voice']);
+        assert.equal(facts.rateDisabled, true);
+        assert.equal(logs.speak, 0, 'no speech before explicit user action');
+        assert.equal(logs.cancel, 0, 'no cancel before explicit user action');
+        assert.equal(logs.listeners, 1, 'voiceschanged listener attached while active');
+
+        // voiceschanged introduces local and remote/invalid voices; only localService===true and en/en-* survive.
+        await page.evaluate((voices) => { window.__speech.setVoices(voices); window.__speech.emitVoicesChanged(); }, MOCK_VOICES);
+        facts = await readSpeech(page, sel);
+        logs = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel, added: window.__speech.logs.added, listeners: window.__speech.listenerCount() }));
+        assert.deepEqual(facts.options, ['Local English (en-US)', 'Local English GB (en-GB)', 'Bare English (en)', 'Mixed Case EN (EN-gb)']);
+        assert.ok(!facts.options.some((o) => /Remote|String Local|Missing Local|Spanish|French|Bad Tag|Underscore/.test(o)), 'ineligible voices are never listed');
+        assert.equal(facts.startDisabled, false);
+        assert.equal(facts.voiceDisabled, false);
+        assert.equal(facts.rateDisabled, false);
+        assert.match(facts.status, /Ready to read the three sentences above with Local English \(en-US\)\./);
+        assert.equal(logs.speak, 0, 'voiceschanged must not auto-speak');
+        assert.equal(logs.listeners, 1, 'no duplicate voiceschanged listeners');
+
+        // Changing voice and rate are explicit selections, still no speech.
+        await page.selectOption(sel + ' [data-coach="rate"]', '1.25');
+        await page.selectOption(sel + ' [data-coach="voice"]', { label: 'Local English GB (en-GB)' });
+        facts = await readSpeech(page, sel);
+        assert.match(facts.status, /Ready to read the three sentences above with Local English GB \(en-GB\)\./);
+        assert.equal(await page.evaluate(() => window.__speech.logs.speak.length), 0);
+        const sentences = facts.highlighted.map((h) => h.text);
+
+        // Explicit Read aloud starts exactly three sentence utterances with chosen voice/rate.
+        await page.click(sel + ' [data-coach="speak-start"]');
+        facts = await readSpeech(page, sel);
+        let spoken = await page.evaluate(() => window.__speech.logs.speak.map((u) => ({ text: u.text, lang: u.lang, rate: u.rate, voice: u.voice ? u.voice.name : null })));
+        assert.equal(spoken.length, 3);
+        assert.deepEqual(spoken.map((u) => u.text), sentences);
+        for (const u of spoken) {
+          assert.equal(u.lang, 'en-GB');
+          assert.equal(u.rate, 1.25);
+          assert.equal(u.voice, 'Local English GB');
+        }
+        assert.equal(facts.startHidden, true);
+        assert.equal(facts.pauseHidden, false);
+        assert.equal(facts.resumeHidden, true);
+        assert.equal(facts.stopHidden, false);
+        assert.match(facts.status, /Reading sentence 1 of 3 with Local English GB \(en-GB\)\./);
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), [0]);
+        assert.equal(facts.highlighted[0].attr, 'true');
+        assert.equal(facts.active, 'speak-pause', 'focus moves to Pause when Read aloud hides');
+
+        // Sentence highlight follows real mock start/end events; natural finish resets controls/focus.
+        await page.evaluate(() => { window.__speech.start(1); });
+        facts = await readSpeech(page, sel);
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), [1]);
+        assert.match(facts.status, /Reading sentence 2 of 3/);
+        await page.evaluate(() => { window.__speech.end(1); window.__speech.start(2); });
+        facts = await readSpeech(page, sel);
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), [2]);
+        await page.evaluate(() => { window.__speech.end(2); });
+        facts = await readSpeech(page, sel);
+        assert.equal(facts.startHidden, false);
+        assert.equal(facts.stopHidden, true);
+        assert.equal(facts.status, 'Finished reading the guidance.');
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), []);
+        assert.equal(facts.active, 'speak-start', 'focus restored to Read aloud after natural finish');
+
+        // Pause / Resume / Stop lifecycle.
+        await page.evaluate(() => window.__speech.resetLogs());
+        await page.click(sel + ' [data-coach="speak-start"]');
+        assert.equal(await page.evaluate(() => window.__speech.logs.speak.length), 3);
+        await page.evaluate(() => { window.__speech.start(0); });
+        await page.click(sel + ' [data-coach="speak-pause"]');
+        facts = await readSpeech(page, sel);
+        logs = await page.evaluate(() => ({ pause: window.__speech.logs.pause, resume: window.__speech.logs.resume, cancel: window.__speech.logs.cancel, speak: window.__speech.logs.speak.length }));
+        assert.equal(logs.pause, 1);
+        assert.equal(facts.pauseHidden, true);
+        assert.equal(facts.resumeHidden, false);
+        assert.equal(facts.stopHidden, false);
+        assert.match(facts.status, /Paused at sentence 1 of 3\. Press Resume to continue or Stop to end\./);
+        assert.equal(facts.active, 'speak-resume');
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), [0], 'highlight stays on paused sentence');
+        await page.click(sel + ' [data-coach="speak-resume"]');
+        facts = await readSpeech(page, sel);
+        logs = await page.evaluate(() => ({ pause: window.__speech.logs.pause, resume: window.__speech.logs.resume, cancel: window.__speech.logs.cancel, speak: window.__speech.logs.speak.length }));
+        assert.equal(logs.resume, 1);
+        assert.equal(facts.pauseHidden, false);
+        assert.equal(facts.resumeHidden, true);
+        assert.match(facts.status, /Reading sentence 1 of 3/);
+        assert.equal(facts.active, 'speak-pause');
+        await page.click(sel + ' [data-coach="speak-stop"]');
+        facts = await readSpeech(page, sel);
+        logs = await page.evaluate(() => ({ pause: window.__speech.logs.pause, resume: window.__speech.logs.resume, cancel: window.__speech.logs.cancel, speak: window.__speech.logs.speak.length }));
+        assert.equal(logs.cancel, 2, 'cancel at start of speaking plus Stop');
+        assert.equal(logs.speak, 3, 'no extra utterance after stop');
+        assert.equal(facts.status, 'Stopped reading.');
+        assert.equal(facts.startHidden, false);
+        assert.equal(facts.stopHidden, true);
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), []);
+        assert.equal(facts.active, 'speak-start');
+        // Late events from canceled utterances are ignored.
+        await page.evaluate(() => { window.__speech.start(0); window.__speech.end(2); window.__speech.error(0, 'synthesis-failed'); });
+        facts = await readSpeech(page, sel);
+        assert.equal(facts.status, 'Stopped reading.');
+        assert.equal(facts.startHidden, false);
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), []);
+
+        // Rate selection applies on the next explicit start.
+        await page.selectOption(sel + ' [data-coach="rate"]', '0.75');
+        await page.click(sel + ' [data-coach="speak-start"]');
+        const rates = await page.evaluate(() => window.__speech.logs.speak.map((u) => u.rate));
+        assert.equal(rates.length, 6);
+        assert.ok(rates.slice(3).every((r) => r === 0.75), 'new rate applied to the new utterances');
+        await page.click(sel + ' [data-coach="speak-stop"]');
+        evidence.speech.mock = { voicesListed: facts.options.length, sentencesSpoken: 6, pauseResumeStop: true, naturalFinish: true, focusRestored: true };
+        assert.equal(errors.length, 0, errors.join('; '));
+      } finally { await rig.context.close(); }
+    });
+
+    await test('Read aloud mock: error, throw, rapid updates cancel without auto-speak, voices lost, hidden and destroy cleanup', async () => {
+      const rig = await openPage(browser, { init: SPEECH_MOCK });
+      const { page, errors } = rig;
+      try {
+        await mountRig(page, 'sp3', 'full');
+        const sel = '#rig-sp3 [data-s2="coach"]';
+        await rigUpdate(page, 'sp3', makeState(makeSnap(fixture, '1000-1000', null)));
+        await page.evaluate((voices) => { window.__speech.setVoices(voices); window.__speech.emitVoicesChanged(); }, MOCK_VOICES);
+        await page.evaluate(() => window.__speech.resetLogs());
+
+        // Voice error resets cleanly and allows retry.
+        await page.click(sel + ' [data-coach="speak-start"]');
+        await page.evaluate(() => window.__speech.error(0, 'synthesis-failed'));
+        let facts = await readSpeech(page, sel);
+        assert.match(facts.status, /Read aloud failed \(synthesis-failed\)\. Use the three sentences above as your text walkthrough\./);
+        assert.equal(facts.startHidden, false);
+        assert.equal(facts.startDisabled, false);
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), []);
+        assert.equal(facts.active, 'speak-start');
+        // Retry works.
+        await page.click(sel + ' [data-coach="speak-start"]');
+        assert.equal(await page.evaluate(() => window.__speech.logs.speak.length), 6);
+        await page.evaluate(() => { window.__speech.start(3); });
+        facts = await readSpeech(page, sel);
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), [0]);
+        await page.click(sel + ' [data-coach="speak-stop"]');
+
+        // speak() throwing is handled as an error state, not an uncaught exception.
+        await page.evaluate(() => window.__speech.setThrowSpeak(true));
+        await page.click(sel + ' [data-coach="speak-start"]');
+        facts = await readSpeech(page, sel);
+        assert.match(facts.status, /Read aloud failed \(audio device unavailable\)\. Use the three sentences above as your text walkthrough\./);
+        assert.equal(facts.startHidden, false);
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), []);
+        await page.evaluate(() => window.__speech.setThrowSpeak(false));
+
+        // Rapid state updates cancel speech once, never auto-speak, and keep status honest.
+        await page.evaluate(() => window.__speech.resetLogs());
+        await page.click(sel + ' [data-coach="speak-start"]');
+        let base = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel }));
+        assert.equal(base.speak, 3);
+        await rigUpdate(page, 'sp3', checkedState(fixture, '1000-1000', 1.69, { revision: 3 }));
+        facts = await readSpeech(page, sel);
+        let counts = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel }));
+        assert.equal(facts.status, 'The guidance changed. Press Read aloud to hear the updated text.');
+        assert.equal(facts.startHidden, false);
+        assert.equal(facts.active, 'speak-start');
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), []);
+        assert.equal(counts.speak, 3, 'no auto-speak after guidance change');
+        assert.equal(counts.cancel, base.cancel + 1);
+        // More rapid updates while idle do not spawn speech or extra cancels.
+        await rigUpdate(page, 'sp3', checkedState(fixture, '1000-1000', 2.0, { revision: 4 }));
+        await rigUpdate(page, 'sp3', checkedState(fixture, '1000-1000', 0.5, { revision: 5 }));
+        await rigUpdate(page, 'sp3', makeState(null, { revision: 6, status: 'ready', snapshot: null, r: 1000, f: 1000, history: [] }));
+        counts = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel }));
+        assert.equal(counts.speak, 3);
+        assert.equal(counts.cancel, base.cancel + 1);
+        // Explicit start reads the fresh (stale-state) guidance text.
+        await page.click(sel + ' [data-coach="speak-start"]');
+        const staleSpoken = await page.evaluate(() => window.__speech.logs.speak.slice(3).map((u) => u.text));
+        assert.equal(staleSpoken.length, 3);
+        assert.match(staleSpoken[0], /still updating/);
+        // An update with identical guidance (revision only) does not cancel speech.
+        counts = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel }));
+        await rigUpdate(page, 'sp3', makeState(null, { revision: 7, status: 'ready', snapshot: null, r: 1000, f: 1000, history: [], busy: false }));
+        facts = await readSpeech(page, sel);
+        const sameCounts = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel }));
+        assert.equal(facts.startHidden, true, 'still speaking after identical guidance update');
+        assert.equal(sameCounts.cancel, counts.cancel);
+        assert.equal(sameCounts.speak, counts.speak);
+
+        // Voices removed while speaking cancels and falls back to text.
+        await page.evaluate(() => { window.__speech.setVoices([]); window.__speech.emitVoicesChanged(); });
+        facts = await readSpeech(page, sel);
+        assert.match(facts.status, /no local English voice was found/);
+        assert.equal(facts.startDisabled, true);
+        assert.deepEqual(facts.options, ['No local English voice']);
+        assert.equal(facts.startHidden, false);
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), []);
+        assert.equal(await page.evaluate(() => window.__speech.listenerCount()), 1);
+        // Voices return via voiceschanged; no auto-speak.
+        await page.evaluate(() => { window.__speech.setVoices([{ name: 'Local English', lang: 'en-US', localService: true, voiceURI: 'local-en-us' }]); window.__speech.emitVoicesChanged(); });
+        facts = await readSpeech(page, sel);
+        assert.equal(facts.startDisabled, false);
+        assert.match(facts.status, /Ready to read the three sentences above with Local English \(en-US\)\./);
+        const beforeHidden = await page.evaluate(() => window.__speech.logs.speak.length);
+        assert.equal(beforeHidden, 6, 'voiceschanged recovery never auto-speaks');
+
+        // Hidden panel: speaking stops, listener removed, hidden clicks ignored, no auto-speak on return.
+        await page.click(sel + ' [data-coach="speak-start"]');
+        await page.evaluate(() => { window.__speech.start(6); });
+        const beforeHide = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel, added: window.__speech.logs.added, removed: window.__speech.logs.removed }));
+        await rigUpdate(page, 'sp3', makeState(null, { revision: 8, status: 'ready', snapshot: null, r: 1000, f: 1000, history: [], active: 'compare' }));
+        let afterHide = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel, added: window.__speech.logs.added, removed: window.__speech.logs.removed, listeners: window.__speech.listenerCount() }));
+        assert.equal(afterHide.cancel, beforeHide.cancel + 1, 'hiding cancels active speech');
+        assert.equal(afterHide.listeners, 0, 'voiceschanged listener removed when hidden');
+        facts = await readSpeech(page, sel);
+        assert.equal(facts.startHidden, false);
+        assert.deepEqual(facts.highlighted.filter((h) => h.on).map((h) => h.i), []);
+        // Hidden update and programmatic click are ignored.
+        await rigUpdate(page, 'sp3', makeState(null, { revision: 9, status: 'ready', snapshot: null, r: 1000, f: 1000, history: [], active: 'compare' }));
+        await page.evaluate((s) => { document.querySelector(s + ' [data-coach="speak-start"]').click(); }, sel);
+        afterHide = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel }));
+        assert.equal(afterHide.speak, beforeHide.speak, 'hidden module never speaks');
+        assert.equal(afterHide.cancel, beforeHide.cancel + 1);
+        // Return to active: listener attached again, ready state, no auto-speak.
+        await rigUpdate(page, 'sp3', makeState(null, { revision: 10, status: 'ready', snapshot: null, r: 1000, f: 1000, history: [], active: 'coach' }));
+        facts = await readSpeech(page, sel);
+        assert.equal(await page.evaluate(() => window.__speech.listenerCount()), 1);
+        assert.equal(facts.startHidden, false);
+        assert.equal(facts.startDisabled, false);
+        assert.equal(await page.evaluate(() => window.__speech.logs.speak.length), beforeHide.speak);
+        // Destroy while speaking cancels and removes the listener; no leftover globals.
+        await page.click(sel + ' [data-coach="speak-start"]');
+        const beforeDestroy = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel }));
+        await page.evaluate(() => window.__rig.destroy('sp3'));
+        const afterDestroy = await page.evaluate(() => ({ speak: window.__speech.logs.speak.length, cancel: window.__speech.logs.cancel, listeners: window.__speech.listenerCount(), hasRoot: !!document.querySelector('#rig-sp3 [data-s2="coach"]') }));
+        assert.equal(afterDestroy.cancel, beforeDestroy.cancel + 1);
+        assert.equal(afterDestroy.listeners, 0);
+        assert.equal(afterDestroy.hasRoot, false);
+        assert.equal(afterDestroy.speak, beforeDestroy.speak);
+        await page.evaluate(() => window.__rig.update('sp3', { active: 'coach', revision: 99, resetId: 0, status: 'ready', r: 1000, f: 1000, probe: 'out', snapshot: null, history: [], busy: false }));
+        assert.equal(await page.evaluate(() => window.__speech.logs.speak.length), beforeDestroy.speak);
+        assert.equal(errors.length, 0, errors.join('; '));
+      } finally { await rig.context.close(); }
+    });
+
+    await test('Read aloud real Chrome: actual local voice availability is reported separately from mock events', async () => {
+      const rig = await openPage(browser);
+      const { page, errors } = rig;
+      try {
+        await mountRig(page, 'real', 'full');
+        const sel = '#rig-real [data-s2="coach"]';
+        await rigUpdate(page, 'real', makeState(makeSnap(fixture, '1000-1000', null)));
+        // Chrome may deliver getVoices() asynchronously through voiceschanged; wait briefly for the real browser voice list.
+        await page.waitForFunction(() => {
+          const synth = window.speechSynthesis;
+          return !synth || typeof synth.getVoices !== 'function' || synth.getVoices().length > 0;
+        }, null, { timeout: 1500 }).catch(() => {});
+        await sleep(80);
+        const facts = await readSpeech(page, sel);
+        const real = await page.evaluate(() => {
+          const synth = window.speechSynthesis;
+          if (!synth || typeof synth.getVoices !== 'function') return { supported: false, voices: [], eligible: [] };
+          const voices = synth.getVoices().map((v) => ({ name: v.name, lang: v.lang, localService: v.localService, voiceURI: v.voiceURI }));
+          const eligible = voices.filter((v) => v.localService === true && /^en(?:-|$)/i.test(String(v.lang || '').trim()));
+          return { supported: true, voices, eligible };
+        });
+        const uiEnabled = facts.startDisabled === false;
+        evidence.speech.real = {
+          supported: real.supported,
+          realVoiceCount: real.voices.length,
+          realVoices: real.voices.map((v) => ({ name: v.name, lang: v.lang, localService: v.localService })),
+          eligibleLocalEnglishCount: real.eligible.length,
+          eligibleNames: real.eligible.map((v) => v.name + ' (' + v.lang + ')'),
+          uiEnabled: uiEnabled,
+          status: facts.status,
+          options: facts.options
+        };
+        if (real.supported && real.eligible.length > 0) {
+          assert.equal(uiEnabled, true, 'eligible real local English voices enable Read aloud');
+          assert.equal(facts.options.length, new Set(real.eligible.map((v) => [v.name, v.lang].join('|'))).size);
+          assert.match(facts.status, /^Ready to read the three sentences above with /);
+        } else {
+          assert.equal(uiEnabled, false, 'without eligible real local English voices Read aloud stays disabled');
+          assert.match(facts.status, /unavailable/);
+          assert.match(facts.note, /Text walkthrough/);
+        }
         assert.equal(errors.length, 0, errors.join('; '));
       } finally { await rig.context.close(); }
     });

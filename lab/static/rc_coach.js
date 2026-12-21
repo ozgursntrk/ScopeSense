@@ -1682,6 +1682,23 @@
       feedbackOk: false
     };
 
+    var speech = {
+      supported: false,
+      available: false,
+      voices: [],
+      selectedKey: null,
+      rate: 1,
+      state: 'idle',
+      currentIndex: -1,
+      currentCount: 3,
+      token: 0,
+      utterances: [],
+      spokenKey: '',
+      statusText: '',
+      voiceListenerAttached: false,
+      voiceListenerSynth: null
+    };
+
     var el = {};
     var wrap = make('article', 's2-coach');
     wrap.setAttribute('data-s2', 'coach');
@@ -1901,6 +1918,73 @@
     askSection.appendChild(el.answer);
     side.appendChild(askSection);
 
+    var readSection = make('section', 's2-coach-read');
+    readSection.setAttribute('aria-label', 'Read aloud');
+    var readHead = make('div', 's2-coach-read-head');
+    var readTitle = make('h3', 's2-coach-subhead', 'Read aloud');
+    el.speechStatus = make('p', 's2-coach-read-status', '');
+    el.speechStatus.id = uid + '-speech-status';
+    el.speechStatus.setAttribute('data-coach', 'speech-status');
+    el.speechStatus.setAttribute('role', 'status');
+    el.speechStatus.setAttribute('aria-live', 'polite');
+    readHead.appendChild(readTitle);
+    readHead.appendChild(el.speechStatus);
+    readSection.appendChild(readHead);
+    var readControls = make('div', 's2-coach-read-controls');
+    var voiceField = make('div', 's2-coach-field');
+    var voiceLabelEl = make('label', 's2-coach-label', 'English voice');
+    voiceLabelEl.setAttribute('for', uid + '-voice');
+    el.voiceSelect = make('select', 's2-coach-select');
+    el.voiceSelect.id = uid + '-voice';
+    el.voiceSelect.setAttribute('data-coach', 'voice');
+    el.voiceSelect.setAttribute('aria-describedby', uid + '-speech-note');
+    voiceField.appendChild(voiceLabelEl);
+    voiceField.appendChild(el.voiceSelect);
+    var rateField = make('div', 's2-coach-field s2-coach-field--rate');
+    var rateLabel = make('label', 's2-coach-label', 'Rate');
+    rateLabel.setAttribute('for', uid + '-rate');
+    el.rateSelect = make('select', 's2-coach-select');
+    el.rateSelect.id = uid + '-rate';
+    el.rateSelect.setAttribute('data-coach', 'rate');
+    [['0.75', '0.75\u00d7'], ['1', '1\u00d7'], ['1.25', '1.25\u00d7'], ['1.5', '1.5\u00d7']].forEach(function (opt) {
+      var option = make('option', '', opt[1]);
+      option.value = opt[0];
+      if (opt[0] === '1') option.selected = true;
+      el.rateSelect.appendChild(option);
+    });
+    rateField.appendChild(rateLabel);
+    rateField.appendChild(el.rateSelect);
+    el.speechBtns = make('div', 's2-coach-speech-btns');
+    el.speakStart = make('button', 's2-coach-btn s2-coach-btn--outline', 'Read aloud');
+    el.speakStart.type = 'button';
+    el.speakStart.setAttribute('data-coach', 'speak-start');
+    el.speakStart.setAttribute('aria-describedby', uid + '-speech-note ' + uid + '-speech-status');
+    el.speakPause = make('button', 's2-coach-btn s2-coach-btn--outline', 'Pause');
+    el.speakPause.type = 'button';
+    el.speakPause.setAttribute('data-coach', 'speak-pause');
+    el.speakPause.hidden = true;
+    el.speakResume = make('button', 's2-coach-btn s2-coach-btn--outline', 'Resume');
+    el.speakResume.type = 'button';
+    el.speakResume.setAttribute('data-coach', 'speak-resume');
+    el.speakResume.hidden = true;
+    el.speakStop = make('button', 's2-coach-btn s2-coach-btn--outline', 'Stop');
+    el.speakStop.type = 'button';
+    el.speakStop.setAttribute('data-coach', 'speak-stop');
+    el.speakStop.hidden = true;
+    el.speechBtns.appendChild(el.speakStart);
+    el.speechBtns.appendChild(el.speakPause);
+    el.speechBtns.appendChild(el.speakResume);
+    el.speechBtns.appendChild(el.speakStop);
+    readControls.appendChild(voiceField);
+    readControls.appendChild(rateField);
+    readControls.appendChild(el.speechBtns);
+    readSection.appendChild(readControls);
+    el.speechNote = make('p', 's2-coach-read-note', '');
+    el.speechNote.id = uid + '-speech-note';
+    el.speechNote.setAttribute('data-coach', 'speech-note');
+    readSection.appendChild(el.speechNote);
+    side.appendChild(readSection);
+
     layout.appendChild(side);
     wrap.appendChild(layout);
     root.appendChild(wrap);
@@ -1934,6 +2018,37 @@
       renderAnswer(false);
       setNote('answer', '');
       focusElement(el.askInput);
+    });
+    el.speakStart.addEventListener('click', function () {
+      if (destroyed || !isActive) return;
+      startSpeech();
+    });
+    el.speakPause.addEventListener('click', function () {
+      if (destroyed || !isActive) return;
+      pauseSpeech();
+    });
+    el.speakResume.addEventListener('click', function () {
+      if (destroyed || !isActive) return;
+      resumeSpeech();
+    });
+    el.speakStop.addEventListener('click', function () {
+      if (destroyed || !isActive) return;
+      stopSpeech({ cancelSynth: true, status: 'Stopped reading.', clearHighlight: true });
+    });
+    el.voiceSelect.addEventListener('change', function () {
+      if (destroyed || !isActive) return;
+      var key = el.voiceSelect.value;
+      var exists = speech.voices.some(function (v) { return v.key === key; });
+      if (exists) speech.selectedKey = key;
+      if (speech.state === 'idle') {
+        speech.statusText = '';
+      }
+      updateSpeechStatus();
+    });
+    el.rateSelect.addEventListener('change', function () {
+      if (destroyed || !isActive) return;
+      var value = Number(el.rateSelect.value);
+      if (Number.isFinite(value) && value >= 0.5 && value <= 2) speech.rate = value;
     });
 
     function activeElement() {
@@ -2534,6 +2649,387 @@
       }
     }
 
+    /* ----------------------------- Read aloud --------------------------- */
+
+    function getSynth() {
+      try {
+        var synth = window.speechSynthesis;
+        return synth && typeof synth === 'object' ? synth : null;
+      } catch (error) {
+        return null;
+      }
+    }
+
+    function getUtteranceCtor() {
+      try {
+        return typeof window.SpeechSynthesisUtterance === 'function' ? window.SpeechSynthesisUtterance : null;
+      } catch (error) {
+        return null;
+      }
+    }
+
+    function speechSupportedNow() {
+      var synth = getSynth();
+      var Ctor = getUtteranceCtor();
+      return !!(synth && Ctor &&
+        typeof synth.speak === 'function' && typeof synth.cancel === 'function' &&
+        typeof synth.getVoices === 'function' && typeof synth.pause === 'function' && typeof synth.resume === 'function');
+    }
+
+    function selectedVoiceEntry() {
+      for (var i = 0; i < speech.voices.length; i++) {
+        if (speech.voices[i].key === speech.selectedKey) return speech.voices[i];
+      }
+      return speech.voices.length ? speech.voices[0] : null;
+    }
+
+    function voiceLabel(entry) {
+      return entry ? entry.name + ' (' + entry.lang + ')' : 'no local English voice';
+    }
+
+    function speechSentences() {
+      if (lastModel && lastModel.sentences) {
+        return lastModel.sentences.slice(0, 3).map(function (s) { return String(s); });
+      }
+      return [el.obsSpan.textContent, el.expSpan.textContent, el.nextSpan.textContent];
+    }
+
+    function updateSentenceHighlight(index) {
+      speech.currentIndex = index;
+      var spans = [el.obsSpan, el.expSpan, el.nextSpan];
+      spans.forEach(function (span, i) {
+        var on = index === i;
+        span.classList.toggle('s2-coach-speaking', on);
+        if (on) span.setAttribute('data-speaking', 'true');
+        else span.removeAttribute('data-speaking');
+      });
+    }
+
+    function voiceChangedHandler() {
+      if (destroyed || !isActive) return;
+      refreshVoices();
+    }
+
+    function detachVoiceListener() {
+      if (speech.voiceListenerAttached && speech.voiceListenerSynth &&
+          typeof speech.voiceListenerSynth.removeEventListener === 'function') {
+        try { speech.voiceListenerSynth.removeEventListener('voiceschanged', voiceChangedHandler); } catch (error) {}
+      }
+      speech.voiceListenerAttached = false;
+      speech.voiceListenerSynth = null;
+    }
+
+    function attachVoiceListener() {
+      var synth = getSynth();
+      if (!synth || typeof synth.addEventListener !== 'function' || !speechSupportedNow()) return;
+      if (speech.voiceListenerAttached && speech.voiceListenerSynth === synth) return;
+      detachVoiceListener();
+      try {
+        synth.addEventListener('voiceschanged', voiceChangedHandler);
+        speech.voiceListenerAttached = true;
+        speech.voiceListenerSynth = synth;
+      } catch (error) {
+        speech.voiceListenerAttached = false;
+        speech.voiceListenerSynth = null;
+      }
+    }
+
+    function renderVoiceOptions() {
+      while (el.voiceSelect.firstChild) el.voiceSelect.removeChild(el.voiceSelect.firstChild);
+      if (!speech.available) {
+        var none = make('option', '', speech.supported ? 'No local English voice' : 'Not available');
+        none.value = '';
+        el.voiceSelect.appendChild(none);
+        el.voiceSelect.disabled = true;
+        el.voiceSelect.value = '';
+        return;
+      }
+      speech.voices.forEach(function (entry) {
+        var option = make('option', '', entry.name + ' (' + entry.lang + ')');
+        option.value = entry.key;
+        if (entry.key === speech.selectedKey) option.selected = true;
+        el.voiceSelect.appendChild(option);
+      });
+      el.voiceSelect.disabled = false;
+      el.voiceSelect.value = speech.selectedKey || speech.voices[0].key;
+    }
+
+    function syncSpeechControls() {
+      var active = activeElement();
+      var focusWasBtn = !!(active && el.speechBtns.contains(active));
+      var focusedBtnKey = focusWasBtn && active.getAttribute ? active.getAttribute('data-coach') : null;
+      var focusWasSelect = !!(active && (active === el.voiceSelect || active === el.rateSelect));
+
+      if (!speech.available) {
+        el.speakStart.hidden = false;
+        el.speakStart.disabled = true;
+        el.speakStart.setAttribute('aria-disabled', 'true');
+        el.speakPause.hidden = true;
+        el.speakResume.hidden = true;
+        el.speakStop.hidden = true;
+        el.rateSelect.disabled = true;
+      } else {
+        el.speakStart.disabled = false;
+        el.speakStart.removeAttribute('aria-disabled');
+        el.rateSelect.disabled = false;
+        el.speakPause.hidden = speech.state !== 'speaking';
+        el.speakResume.hidden = speech.state !== 'paused';
+        el.speakStop.hidden = speech.state === 'idle';
+        el.speakStart.hidden = speech.state !== 'idle';
+      }
+
+      if (isActive && !destroyed) {
+        if (focusWasBtn) {
+          var stillVisible = null;
+          if (focusedBtnKey) {
+            var candidate = el.speechBtns.querySelector('[data-coach="' + focusedBtnKey + '"]');
+            if (candidate && !candidate.hidden && !candidate.disabled) stillVisible = candidate;
+          }
+          if (!stillVisible) {
+            var target = null;
+            if (!speech.available) target = el.guidance;
+            else if (speech.state === 'speaking') target = el.speakPause;
+            else if (speech.state === 'paused') target = el.speakResume;
+            else target = el.speakStart.hidden ? el.speakStop : el.speakStart;
+            if (target) focusElement(target);
+          }
+        } else if (focusWasSelect && !speech.available) {
+          focusElement(el.guidance);
+        }
+      }
+    }
+
+    function updateSpeechStatus() {
+      var defaultNote = 'Read aloud uses only an English voice marked localService === true by this browser; it starts only when you press Read aloud. The three sentences above are the text walkthrough.';
+      var text;
+      var note = defaultNote;
+      var selected = selectedVoiceEntry();
+      if (!speech.supported) {
+        text = 'Read aloud unavailable: this browser does not provide speech synthesis. Use the three sentences above as your text walkthrough.';
+        note = 'Text walkthrough: read the three sentences above without audio. No microphone, remote voice or download is used.';
+      } else if (!speech.available) {
+        text = 'Read aloud unavailable: no local English voice was found (localService === true and language tag en or en-*). Use the three sentences above as your text walkthrough.';
+        note = 'Text walkthrough: read the three sentences above without audio. No microphone, remote voice or download is used.';
+      } else if (speech.state === 'speaking') {
+        text = 'Reading sentence ' + (Math.max(0, speech.currentIndex) + 1) + ' of ' + speech.currentCount + ' with ' + voiceLabel(selected) + '.';
+      } else if (speech.state === 'paused') {
+        text = 'Paused at sentence ' + (Math.max(0, speech.currentIndex) + 1) + ' of ' + speech.currentCount + '. Press Resume to continue or Stop to end.';
+      } else {
+        text = speech.statusText || ('Ready to read the three sentences above with ' + voiceLabel(selected) + '.');
+      }
+      el.speechStatus.textContent = text;
+      el.speechNote.textContent = note;
+    }
+
+    function refreshVoices() {
+      var synth = getSynth();
+      speech.supported = speechSupportedNow();
+      var voices = [];
+      if (speech.supported) {
+        var list = [];
+        try { list = synth.getVoices(); } catch (error) { list = []; }
+        if (Array.isArray(list)) {
+          var seen = {};
+          list.forEach(function (voice) {
+            if (!voice || voice.localService !== true) return;
+            var lang = typeof voice.lang === 'string' ? voice.lang.trim() : '';
+            if (!/^en(?:-|$)/i.test(lang)) return;
+            var key = [typeof voice.voiceURI === 'string' ? voice.voiceURI : '', typeof voice.name === 'string' ? voice.name : '', lang].join('|');
+            if (seen[key]) return;
+            seen[key] = true;
+            voices.push({
+              voice: voice,
+              key: key,
+              name: typeof voice.name === 'string' && voice.name.trim() ? voice.name.trim() : 'English local voice',
+              lang: lang
+            });
+          });
+        }
+      }
+      speech.voices = voices;
+      var previous = speech.selectedKey;
+      speech.selectedKey = null;
+      if (voices.length) {
+        var keep = false;
+        if (previous) {
+          for (var i = 0; i < voices.length; i++) if (voices[i].key === previous) keep = true;
+        }
+        speech.selectedKey = keep ? previous : voices[0].key;
+      }
+      speech.available = speech.supported && voices.length > 0;
+      if (!speech.available && speech.state !== 'idle') {
+        speech.token += 1;
+        if (synth && typeof synth.cancel === 'function') { try { synth.cancel(); } catch (error) {} }
+        speech.utterances = [];
+        speech.state = 'idle';
+        updateSentenceHighlight(-1);
+      }
+      if (speech.state === 'idle') speech.statusText = '';
+      renderVoiceOptions();
+      syncSpeechControls();
+      updateSpeechStatus();
+    }
+
+    function stopSpeech(opts) {
+      opts = opts || {};
+      speech.token += 1;
+      if (opts.cancelSynth) {
+        var synth = getSynth();
+        if (synth && typeof synth.cancel === 'function') { try { synth.cancel(); } catch (error) {} }
+      }
+      speech.utterances = [];
+      speech.state = 'idle';
+      if (opts.clearHighlight !== false) updateSentenceHighlight(-1);
+      if (opts.status !== undefined) speech.statusText = opts.status;
+      syncSpeechControls();
+      updateSpeechStatus();
+    }
+
+    function finishSpeech(token) {
+      if (token !== speech.token) return;
+      speech.token += 1;
+      speech.utterances = [];
+      speech.state = 'idle';
+      updateSentenceHighlight(-1);
+      speech.statusText = 'Finished reading the guidance.';
+      syncSpeechControls();
+      updateSpeechStatus();
+    }
+
+    function failSpeech(token, detail) {
+      if (token !== speech.token) return;
+      speech.token += 1;
+      var synth = getSynth();
+      if (synth && typeof synth.cancel === 'function') { try { synth.cancel(); } catch (error) {} }
+      speech.utterances = [];
+      speech.state = 'idle';
+      updateSentenceHighlight(-1);
+      var safe = detail ? String(detail).replace(/\s+/g, ' ').slice(0, 80) : '';
+      speech.statusText = 'Read aloud failed' + (safe ? ' (' + safe + ')' : '') + '. Use the three sentences above as your text walkthrough.';
+      syncSpeechControls();
+      updateSpeechStatus();
+    }
+
+    function startSpeech() {
+      if (destroyed || !isActive) return;
+      refreshVoices();
+      if (!speech.available) {
+        syncSpeechControls();
+        updateSpeechStatus();
+        return;
+      }
+      var synth = getSynth();
+      var Ctor = getUtteranceCtor();
+      var entry = selectedVoiceEntry();
+      if (!synth || !Ctor || !entry) {
+        failSpeech(speech.token, 'voice unavailable');
+        return;
+      }
+      var parts = speechSentences().filter(function (text) { return typeof text === 'string' && text.length > 0; });
+      if (!parts.length) return;
+      speech.token += 1;
+      var token = speech.token;
+      try { synth.cancel(); } catch (error) {}
+      speech.utterances = [];
+      speech.state = 'speaking';
+      speech.currentCount = parts.length;
+      speech.currentIndex = 0;
+      speech.spokenKey = parts.join('\u0001');
+      speech.statusText = '';
+      updateSentenceHighlight(0);
+      syncSpeechControls();
+      updateSpeechStatus();
+      for (var i = 0; i < parts.length; i++) {
+        if (speech.token !== token) break;
+        var utterance;
+        try {
+          utterance = new Ctor(parts[i]);
+        } catch (error) {
+          failSpeech(token, 'could not create utterance');
+          break;
+        }
+        try {
+          utterance.lang = entry.lang;
+          utterance.voice = entry.voice;
+          utterance.rate = speech.rate;
+          utterance.pitch = 1;
+          utterance.volume = 1;
+        } catch (propError) {}
+        (function (index, u) {
+          u.onstart = function () {
+            if (token !== speech.token || destroyed || !isActive) return;
+            speech.currentIndex = index;
+            updateSentenceHighlight(index);
+            updateSpeechStatus();
+          };
+          u.onend = function () {
+            if (token !== speech.token || destroyed || !isActive) return;
+            if (index === parts.length - 1) finishSpeech(token);
+          };
+          u.onerror = function (event) {
+            if (token !== speech.token || destroyed || !isActive) return;
+            var code = event && event.error ? String(event.error) : '';
+            if (code === 'canceled' || code === 'interrupted') return;
+            failSpeech(token, code || 'voice error');
+          };
+        })(i, utterance);
+        speech.utterances.push(utterance);
+        try {
+          synth.speak(utterance);
+        } catch (error) {
+          failSpeech(token, error && error.message ? error.message : 'speak failed');
+          break;
+        }
+      }
+    }
+
+    function pauseSpeech() {
+      if (destroyed || !isActive || speech.state !== 'speaking' || !speech.available) return;
+      var synth = getSynth();
+      if (!synth || typeof synth.pause !== 'function') {
+        failSpeech(speech.token, 'pause unavailable');
+        return;
+      }
+      var token = speech.token;
+      try { synth.pause(); } catch (error) { failSpeech(token, 'pause failed'); return; }
+      if (token !== speech.token) return;
+      speech.state = 'paused';
+      speech.statusText = '';
+      syncSpeechControls();
+      updateSpeechStatus();
+    }
+
+    function resumeSpeech() {
+      if (destroyed || !isActive || speech.state !== 'paused' || !speech.available) return;
+      var synth = getSynth();
+      if (!synth || typeof synth.resume !== 'function') {
+        failSpeech(speech.token, 'resume unavailable');
+        return;
+      }
+      var token = speech.token;
+      try { synth.resume(); } catch (error) { failSpeech(token, 'resume failed'); return; }
+      if (token !== speech.token) return;
+      speech.state = 'speaking';
+      speech.statusText = '';
+      syncSpeechControls();
+      updateSpeechStatus();
+    }
+
+    function speechOnHide() {
+      if (speech.state !== 'idle' || speech.utterances.length) {
+        speech.token += 1;
+        var synth = getSynth();
+        if (synth && typeof synth.cancel === 'function') { try { synth.cancel(); } catch (error) {} }
+        speech.utterances = [];
+        speech.state = 'idle';
+        updateSentenceHighlight(-1);
+      }
+      speech.statusText = '';
+      detachVoiceListener();
+      syncSpeechControls();
+      updateSpeechStatus();
+    }
+
     /* ------------------------------ update ------------------------------ */
 
     function update(nextState) {
@@ -2574,11 +3070,37 @@
       }
       refreshAnswer();
 
+      if (!isActive) {
+        speechOnHide();
+      } else if (!wasActive) {
+        attachVoiceListener();
+        speech.statusText = '';
+        refreshVoices();
+      } else {
+        var speechKey = model.sentences.join('\u0001');
+        if (speech.state !== 'idle' && speechKey !== speech.spokenKey) {
+          stopSpeech({
+            cancelSynth: true,
+            status: 'The guidance changed. Press Read aloud to hear the updated text.',
+            clearHighlight: true
+          });
+        }
+      }
+
       if (!isActive) cancelGuidanceAnim();
     }
 
     function destroy() {
       if (destroyed) return;
+      speech.token += 1;
+      if (speech.state !== 'idle' || speech.utterances.length) {
+        var synth = getSynth();
+        if (synth && typeof synth.cancel === 'function') { try { synth.cancel(); } catch (error) {} }
+      }
+      speech.utterances = [];
+      speech.state = 'idle';
+      detachVoiceListener();
+      updateSentenceHighlight(-1);
       destroyed = true;
       isActive = false;
       cancelGuidanceAnim();
