@@ -315,6 +315,19 @@ canvas.bode-canvas {
 .bode-tooltip b { color: #7cebd9; }
 .bode-tooltip .theory { color: #ffb45c; }
 .bode-tooltip .bad { color: #ff8d8d; }
+.bode-session-panel textarea {
+  min-height: 100px;
+}
+.bode-session-panel .bode-action-row {
+  margin-top: 10px;
+}
+.bode-engineering-deviations {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.bode-engineering-deviations ul {
+  margin: 6px 0 0;
+}
 .bode-launcher {
   margin-top: 18px;
 }

@@ -4,6 +4,7 @@ const BS_MIN_CONFIDENCE = 0.35;
 
 const bsState = {
   key: null,
+  policySignature: '',
   files: [],
   nextFileId: 1,
   dataset: null,
@@ -36,6 +37,23 @@ const bsState = {
   pendingFiles: null,
   resizeObserver: null,
   lastPlotData: null,
+  savedRevision: 0,
+  savedAt: null,
+  saveStatus: 'loading',
+  saveError: '',
+  conflict: null,
+  saving: false,
+  pendingSave: false,
+  autosaveTimer: null,
+  retryTimer: null,
+  localMutationSeq: 0,
+  loadSeq: 0,
+  loaded: false,
+  notes: '',
+  channelMetadata: [],
+  sourceFiles: [],
+  validatedLoopGain: false,
+  lastExport: null,
 };
 
 function bsEsc(value) {
@@ -82,9 +100,12 @@ function bsResetState(key) {
     bsState.resizeObserver.disconnect();
     bsState.resizeObserver = null;
   }
+  if (bsState.autosaveTimer) clearTimeout(bsState.autosaveTimer);
+  if (bsState.retryTimer) clearTimeout(bsState.retryTimer);
   const pending = bsState.pendingFiles;
   Object.assign(bsState, {
     key,
+    policySignature: '',
     files: [],
     nextFileId: 1,
     dataset: null,
@@ -116,14 +137,57 @@ function bsResetState(key) {
     hoverPanel: null,
     pendingFiles: pending,
     lastPlotData: null,
+    savedRevision: 0,
+    savedAt: null,
+    saveStatus: 'loading',
+    saveError: '',
+    conflict: null,
+    saving: false,
+    pendingSave: false,
+    autosaveTimer: null,
+    retryTimer: null,
+    localMutationSeq: 0,
+    loadSeq: bsState.loadSeq + 1,
+    loaded: false,
+    notes: '',
+    channelMetadata: [],
+    sourceFiles: [],
+    validatedLoopGain: false,
+    lastExport: null,
   });
+}
+
+function bsPolicySignature() {
+  const currentLab = typeof lab !== 'undefined' && lab ? lab : null;
+  const assignment = typeof currentAssignment !== 'undefined' && currentAssignment ? currentAssignment : null;
+  const policy = currentLab?.policy || {};
+  const assignmentPolicy = assignment?.policy || {};
+  return JSON.stringify([
+    currentLab?.id ?? null,
+    currentLab?.mode || '',
+    Boolean(currentLab?.submitted_at),
+    Boolean(policy.results_released),
+    policy.hide_expected !== false,
+    Boolean(policy.allow_photo_metrics),
+    Boolean(policy.allow_exploration),
+    assignment?.id ?? null,
+    assignment?.active_section_id ?? null,
+    Boolean(assignment?.submitted_at),
+    Boolean(assignmentPolicy.results_released),
+    assignmentPolicy.hide_expected !== false,
+  ]);
 }
 
 function bsPolicyState() {
   const locked = typeof isExamLocked === 'function' && typeof lab !== 'undefined' && lab ? isExamLocked(lab) : false;
   const hidden = typeof isExpectedHidden === 'function' && typeof lab !== 'undefined' && lab ? isExpectedHidden(lab) : false;
   const allowCsv = !(locked && lab && !lab.policy?.allow_photo_metrics);
-  return { locked, hidden, allowCsv };
+  const submitted = Boolean(
+    (typeof lab !== 'undefined' && lab && lab.submitted_at) ||
+    (typeof currentAssignment !== 'undefined' && currentAssignment && currentAssignment.submitted_at)
+  );
+  const readOnly = Boolean(locked && submitted);
+  return { locked, hidden, allowCsv, submitted, readOnly };
 }
 
 function bodeStudioHtml() {
@@ -175,14 +239,400 @@ function bodeStudioQuickUpload(files) {
 function initBodeStudio() {
   if (!$('bode-studio')) return;
   const key = bsLabKey();
-  if (bsState.key !== key) bsResetState(key);
+  const signature = bsPolicySignature();
+  const changed = bsState.key !== key;
+  if (changed) bsResetState(key);
+  const policyChanged = !changed && Boolean(bsState.policySignature) && bsState.policySignature !== signature;
+  bsState.policySignature = signature;
   if (bsState.pendingFiles) {
     const pending = bsState.pendingFiles;
     bsState.pendingFiles = null;
     bsSetFiles(pending);
+    bsRefreshRevisionOnly();
     return;
   }
   bsRenderStudio();
+  if (changed || policyChanged || !bsState.loaded) bsLoadSession();
+}
+
+function bsContextPayload() {
+  const context = {};
+  if (typeof currentAssignment !== 'undefined' && currentAssignment) {
+    context.assignment_id = currentAssignment.id;
+    context.section_id = currentAssignment.active_section_id || null;
+  } else if (typeof lab !== 'undefined' && lab && lab.section_id) {
+    context.section_id = lab.section_id;
+  }
+  return context;
+}
+
+function bsLocalDraftKey() {
+  return `scopesense.bode.draft.v1.${bsLabKey()}`;
+}
+
+function bsPointPersist(point) {
+  const payload = bsPointPayload(point);
+  payload.manual = Boolean(point.manual);
+  payload.reliable = point.reliable !== false;
+  if (point.warnings && point.warnings.length) payload.warnings = point.warnings.slice(0, 8);
+  return payload;
+}
+
+function bsBuildStateSnapshot() {
+  return {
+    version: 1,
+    points: bsState.points.map(bsPointPersist),
+    input_channel: bsState.inputChannel || '',
+    output_channel: bsState.outputChannel || '',
+    circuit_type: bsState.circuitType || 'auto',
+    gain_tolerance_db: bsState.gainTolerance,
+    phase_tolerance_deg: bsState.phaseTolerance,
+    duplicate_tolerance: 0.001,
+    min_confidence: BS_MIN_CONFIDENCE,
+    validated_loop_gain: Boolean(bsState.validatedLoopGain),
+    notes: bsState.notes || '',
+    channel_metadata: bsState.channelMetadata || [],
+    source_files: bsState.sourceFiles || [],
+  };
+}
+
+function bsStateFingerprint() {
+  return JSON.stringify(bsBuildStateSnapshot());
+}
+
+function bsSaveLocalDraft(dirty, baseRevision) {
+  try {
+    const key = bsLocalDraftKey();
+    if (!key) return;
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        dirty: Boolean(dirty),
+        baseRevision: baseRevision == null ? bsState.savedRevision : baseRevision,
+        savedAt: bsState.savedAt,
+        updatedAt: new Date().toISOString(),
+        snapshot: bsBuildStateSnapshot(),
+        experimental: bsState.experimental || null,
+      })
+    );
+  } catch (error) {
+    // Local storage may be unavailable or full; the in-memory state still remains intact.
+  }
+}
+
+function bsReadLocalDraft() {
+  try {
+    const raw = localStorage.getItem(bsLocalDraftKey());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function bsClearLocalDraft() {
+  try {
+    localStorage.removeItem(bsLocalDraftKey());
+  } catch (error) {
+    // ignore storage failures
+  }
+}
+
+function bsApplySnapshot(snapshot, experimental) {
+  const data = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  bsState.points = Array.isArray(data.points)
+    ? data.points.map((point) => ({ ...point, id: bsState.nextPointId++ }))
+    : [];
+  bsState.inputChannel = data.input_channel || '';
+  bsState.outputChannel = data.output_channel || '';
+  bsState.circuitType = data.circuit_type || 'auto';
+  if (Number.isFinite(Number(data.gain_tolerance_db))) bsState.gainTolerance = Number(data.gain_tolerance_db);
+  if (Number.isFinite(Number(data.phase_tolerance_deg))) bsState.phaseTolerance = Number(data.phase_tolerance_deg);
+  bsState.validatedLoopGain = Boolean(data.validated_loop_gain);
+  bsState.notes = typeof data.notes === 'string' ? data.notes : '';
+  bsState.channelMetadata = Array.isArray(data.channel_metadata) ? data.channel_metadata : [];
+  bsState.sourceFiles = Array.isArray(data.source_files) ? data.source_files : [];
+  bsState.experimental = experimental || null;
+  bsState.theory = null;
+  bsState.comparison = null;
+  bsState.errors = [];
+  bsState.analysisError = '';
+  bsState.view = null;
+  bsState.hoverLogF = null;
+  bsState.hoverPanel = null;
+  bsState.lastPlotData = null;
+}
+
+function bsApplyServerSession(response, { recoveredDraft = null } = {}) {
+  const policy = bsPolicyState();
+  if (recoveredDraft) {
+    bsApplySnapshot(recoveredDraft.snapshot, recoveredDraft.experimental);
+    bsState.savedRevision = Number(recoveredDraft.baseRevision || response.revision || 0);
+    bsState.savedAt = response.saved_at || null;
+    bsState.saveStatus = 'dirty';
+  } else {
+    bsApplySnapshot(response.state, response.state?.experimental);
+    bsState.savedRevision = Number(response.revision || 0);
+    bsState.savedAt = response.saved_at || null;
+    bsState.saveStatus = response.exists ? 'saved' : 'saved';
+  }
+  bsState.theoryHidden = Boolean(response.theory_hidden || policy.hidden);
+  bsState.theoryMessage = response.theory_message || '';
+  bsState.conflict = null;
+  bsState.loaded = true;
+  if (bsState.points.length) {
+    if (bsPolicyState().readOnly) {
+      // Submitted Exam sessions reject compare requests; keep the server-stored
+      // experimental analysis returned by bode-load instead of wiping it.
+      bsState.analyzing = false;
+    } else {
+      bsRunAnalysis({ fromLoad: true });
+    }
+  }
+}
+
+async function bsLoadSession({ forceServer = false } = {}) {
+  if (!$('bode-studio')) return;
+  const key = bsLabKey();
+  const seq = ++bsState.loadSeq;
+  const mutationAtStart = bsState.localMutationSeq;
+  bsState.loaded = false;
+  bsState.saveStatus = 'loading';
+  bsRefreshPersistenceUi();
+  let response;
+  try {
+    response = await act('bode-load', { ...bsContextPayload() });
+  } catch (error) {
+    if (seq !== bsState.loadSeq || key !== bsLabKey()) return;
+    const draft = forceServer ? null : bsReadLocalDraft();
+    if (draft && draft.dirty) {
+      bsApplySnapshot(draft.snapshot, draft.experimental);
+      bsState.savedRevision = Number(draft.baseRevision || 0);
+      bsState.savedAt = draft.savedAt || null;
+      bsState.saveStatus = 'error';
+      bsState.saveError = error.message || 'Could not load saved session; local draft restored.';
+      bsState.loaded = true;
+      bsRenderStudio();
+      if (bsState.points.length && !bsPolicyState().readOnly) bsRunAnalysis({ fromLoad: true });
+      return;
+    }
+    bsState.loaded = true;
+    bsState.saveStatus = 'error';
+    bsState.saveError = error.message || 'Could not load the saved Bode Studio session.';
+    bsRenderStudio();
+    return;
+  }
+  if (seq !== bsState.loadSeq || key !== bsLabKey()) return;
+  if (!forceServer && bsState.localMutationSeq !== mutationAtStart) {
+    bsState.savedRevision = Number(response.revision || 0);
+    bsState.savedAt = response.saved_at || null;
+    bsState.loaded = true;
+    return;
+  }
+  if (forceServer) {
+    bsClearLocalDraft();
+    bsApplyServerSession(response);
+    bsSaveLocalDraft(false, bsState.savedRevision);
+    bsRenderStudio();
+    return;
+  }
+  const draft = bsReadLocalDraft();
+  if (draft && draft.dirty) {
+    const serverRevision = Number(response.revision || 0);
+    const draftRevision = Number(draft.baseRevision || 0);
+    if (serverRevision > draftRevision) {
+      bsApplySnapshot(draft.snapshot, draft.experimental);
+      bsState.savedRevision = draftRevision;
+      bsState.savedAt = response.saved_at || null;
+      bsState.saveStatus = 'conflict';
+      bsState.conflict = {
+        current_revision: serverRevision,
+        current_state: response.state,
+        current_saved_at: response.saved_at,
+        detail: 'A newer revision was saved in another tab or device. Your local changes are preserved.',
+      };
+      bsState.theoryHidden = Boolean(response.theory_hidden || bsPolicyState().hidden);
+      bsState.theoryMessage = response.theory_message || '';
+      bsState.loaded = true;
+      bsRenderStudio();
+      if (bsState.points.length && !bsPolicyState().readOnly) bsRunAnalysis({ fromLoad: true });
+      return;
+    }
+    bsApplyServerSession(response, { recoveredDraft: draft });
+    bsRenderStudio();
+    return;
+  }
+  bsApplyServerSession(response);
+  bsSaveLocalDraft(false, bsState.savedRevision);
+  bsRenderStudio();
+}
+
+async function bsRefreshRevisionOnly() {
+  const key = bsLabKey();
+  const seq = ++bsState.loadSeq;
+  try {
+    const response = await act('bode-load', { ...bsContextPayload() });
+    if (key !== bsLabKey() || seq !== bsState.loadSeq) return;
+    bsState.savedRevision = Number(response.revision || 0);
+    bsState.savedAt = response.saved_at || null;
+    bsState.theoryHidden = Boolean(response.theory_hidden || bsPolicyState().hidden);
+    bsState.loaded = true;
+    bsState.saveStatus = 'dirty';
+    bsRefreshPersistenceUi();
+  } catch (error) {
+    bsState.loaded = true;
+    bsState.saveStatus = 'dirty';
+    bsRefreshPersistenceUi();
+  }
+}
+
+function bsTouchDirty() {
+  bsState.localMutationSeq += 1;
+  if (bsState.saving) bsState.pendingSave = true;
+  const policy = bsPolicyState();
+  if (policy.readOnly) {
+    bsState.saveStatus = 'saved';
+    bsSaveLocalDraft(false, bsState.savedRevision);
+    bsRefreshPersistenceUi();
+    return;
+  }
+  bsSaveLocalDraft(true, bsState.savedRevision);
+  bsState.saveStatus = bsState.conflict ? 'conflict' : 'dirty';
+  bsRefreshPersistenceUi();
+  bsScheduleAutosave();
+}
+
+function bsScheduleAutosave(delay = 900) {
+  if (bsPolicyState().readOnly || bsState.conflict) return;
+  if (bsState.autosaveTimer) clearTimeout(bsState.autosaveTimer);
+  bsState.autosaveTimer = setTimeout(() => {
+    bsState.autosaveTimer = null;
+    bsSaveSession(false);
+  }, delay);
+}
+
+async function bsSaveSession(manual = false) {
+  if (bsPolicyState().readOnly) {
+    bsState.saveStatus = 'saved';
+    bsRefreshPersistenceUi();
+    return;
+  }
+  if (bsState.conflict && !manual) return;
+  if (bsState.saving) {
+    bsState.pendingSave = true;
+    return;
+  }
+  const key = bsLabKey();
+  const sentFingerprint = bsStateFingerprint();
+  bsState.saving = true;
+  if (manual || bsState.saveStatus !== 'dirty') {
+    bsState.saveStatus = 'saving';
+    bsRefreshPersistenceUi();
+  }
+  let succeeded = false;
+  try {
+    const response = await act('bode-save', {
+      state: bsBuildStateSnapshot(),
+      expected_revision: bsState.savedRevision,
+      ...bsContextPayload(),
+    });
+    if (key !== bsLabKey()) return;
+    succeeded = true;
+    bsState.savedRevision = Number(response.revision || bsState.savedRevision + 1);
+    bsState.savedAt = response.saved_at || new Date().toISOString();
+    bsState.conflict = null;
+    bsState.saveError = '';
+    if (response.state && response.state.experimental) {
+      bsState.experimental = response.state.experimental;
+      bsState.theoryHidden = Boolean(response.theory_hidden || bsState.theoryHidden);
+    }
+    if (bsStateFingerprint() === sentFingerprint) {
+      bsState.saveStatus = 'saved';
+      bsSaveLocalDraft(false, bsState.savedRevision);
+    } else {
+      bsState.saveStatus = 'dirty';
+      bsSaveLocalDraft(true, bsState.savedRevision);
+      bsScheduleAutosave(400);
+    }
+  } catch (error) {
+    if (key !== bsLabKey()) return;
+    if (error.status === 409) {
+      bsState.saveStatus = 'conflict';
+      bsState.saveError = error.message || 'Revision conflict.';
+      bsSaveLocalDraft(true, bsState.savedRevision);
+      let latest = null;
+      try {
+        latest = await act('bode-load', { ...bsContextPayload() });
+      } catch (loadError) {
+        latest = null;
+      }
+      if (key !== bsLabKey()) return;
+      if (latest) {
+        bsState.conflict = {
+          current_revision: Number(latest.revision || 0),
+          current_state: latest.state,
+          current_saved_at: latest.saved_at,
+          detail: error.message || 'Revision conflict. Local changes were kept.',
+        };
+      } else if (!bsState.conflict) {
+        bsState.conflict = { current_revision: 0, current_state: null, detail: error.message };
+      }
+      bsRenderStudio();
+    } else {
+      bsState.saveStatus = 'error';
+      bsState.saveError = error.message || 'Could not save the Bode Studio session.';
+      bsSaveLocalDraft(true, bsState.savedRevision);
+      bsRefreshPersistenceUi();
+      if (manual) {
+        // keep the state intact; the local draft is preserved for reload/retry
+      }
+    }
+  } finally {
+    if (key === bsLabKey()) {
+      bsState.saving = false;
+      if (!succeeded && bsState.saveStatus === 'saved') bsState.saveStatus = 'dirty';
+      if (!bsState.conflict) bsRefreshPersistenceUi();
+      if (bsState.pendingSave && !bsPolicyState().readOnly && !bsState.conflict) {
+        bsState.pendingSave = false;
+        bsScheduleAutosave(250);
+      }
+    }
+  }
+}
+
+function bodeStudioSaveNow(btn) {
+  if (btn && typeof setButtonBusy === 'function') {
+    setButtonBusy(btn, true, 'Saving…');
+    bsSaveSession(true).finally(() => setButtonBusy(btn, false));
+  } else {
+    bsSaveSession(true);
+  }
+}
+
+function bodeStudioRetrySave(btn) {
+  bsState.saveError = '';
+  bodeStudioSaveNow(btn);
+}
+
+function bodeStudioReloadServer() {
+  bsState.conflict = null;
+  bsState.saveError = '';
+  bsLoadSession({ forceServer: true });
+}
+
+function bodeStudioOverwriteConflict(btn) {
+  if (!bsState.conflict) return;
+  bsState.savedRevision = Number(bsState.conflict.current_revision || 0);
+  bsState.conflict = null;
+  bsState.saveError = '';
+  bsState.lastExport = null;
+  bodeStudioSaveNow(btn);
+}
+
+function bodeStudioNotes(value) {
+  bsState.notes = value;
+  bsTouchDirty();
 }
 
 function bodeStudioSelectFiles(fileList) {
@@ -209,8 +659,17 @@ function bodeStudioRemoveFile(id) {
   bsState.discoverySeq += 1;
   bsState.analysisSeq += 1;
   bsState.lastPlotData = null;
+  bsState.channelMetadata = [];
+  bsState.sourceFiles = bsState.files.map((entry) => ({
+    name: entry.name,
+    size: entry.size,
+    type: entry.file?.type || '',
+  }));
   if (bsState.files.length) bsDiscoverChannels();
-  else bsRenderStudio();
+  else {
+    bsRenderStudio();
+    bsTouchDirty();
+  }
 }
 
 function bsSetFiles(files) {
@@ -248,8 +707,17 @@ function bsSetFiles(files) {
   bsState.view = null;
   bsState.hoverLogF = null;
   bsState.lastPlotData = null;
+  bsState.conflict = null;
+  bsState.sourceFiles = bsState.files.map((entry) => ({
+    name: entry.name,
+    size: entry.size,
+    type: entry.file?.type || '',
+  }));
+  bsState.channelMetadata = [];
   bsState.discoverySeq += 1;
   bsState.analysisSeq += 1;
+  bsState.loaded = true;
+  bsTouchDirty();
   bsDiscoverChannels();
 }
 
@@ -266,9 +734,11 @@ async function bsDiscoverChannels() {
       const data = await act('scope-channels', fd);
       if (seq !== bsState.discoverySeq) return;
       bsState.dataset = { ...data, fileName: entry.name };
+      bsState.channelMetadata = Array.isArray(data.channels) ? data.channels : [];
       bsState.discovering = false;
       if (!data.names.includes(bsState.inputChannel)) bsState.inputChannel = '';
       if (!data.names.includes(bsState.outputChannel)) bsState.outputChannel = '';
+      bsTouchDirty();
       bsRenderStudio();
       return;
     } catch (error) {
@@ -284,6 +754,7 @@ function bodeStudioSetChannel(kind, value) {
   if (kind === 'input') bsState.inputChannel = value;
   else if (kind === 'output') bsState.outputChannel = value;
   bsRenderStudio();
+  bsTouchDirty();
 }
 
 function bodeStudioDraft(key, value) {
@@ -300,12 +771,13 @@ function bodeStudioSetOption(key, value) {
     const number = Number(value);
     if (Number.isFinite(number) && number >= 0.01 && number <= 180) bsState.phaseTolerance = number;
   }
+  bsTouchDirty();
   if (bsState.points.length && bsState.experimental) bsRunAnalysis();
   else bsRenderStudio();
 }
 
 function bsPointUnreliable(point) {
-  return point.reliable === false || Number(point.confidence ?? 1) < BS_MIN_CONFIDENCE;
+  return point.reliable === false || point.anomalous === true || Number(point.confidence ?? 1) < BS_MIN_CONFIDENCE;
 }
 
 function bodeStudioAddPoint() {
@@ -347,6 +819,7 @@ function bodeStudioAddPoint() {
     manual: true,
   });
   bsState.manualDraft = { frequency: '', gain: '', phase: '', confidence: '1' };
+  bsTouchDirty();
   bsRenderStudio();
   bsRunAnalysis();
 }
@@ -382,12 +855,14 @@ function bodeStudioRemovePoint(id) {
     bsState.view = null;
     bsState.hoverLogF = null;
     bsState.lastPlotData = null;
+    bsTouchDirty();
     bsRenderStudio();
     return;
   }
   bsState.view = null;
   bsState.hoverLogF = null;
   bsRenderStudio();
+  bsTouchDirty();
   bsRunAnalysis();
 }
 
@@ -404,12 +879,14 @@ function bodeStudioRemoveUnreliable() {
     bsState.view = null;
     bsState.hoverLogF = null;
     bsState.lastPlotData = null;
+    bsTouchDirty();
     bsRenderStudio();
     return;
   }
   bsState.view = null;
   bsState.hoverLogF = null;
   bsRenderStudio();
+  bsTouchDirty();
   bsRunAnalysis();
 }
 
@@ -426,6 +903,7 @@ function bodeStudioClearPoints() {
   bsState.view = null;
   bsState.hoverLogF = null;
   bsState.lastPlotData = null;
+  bsTouchDirty();
   bsRenderStudio();
 }
 
@@ -488,6 +966,8 @@ async function bodeStudioAnalyzeFiles() {
     bsState.analysisError = '';
     bsState.view = null;
     bsState.hoverLogF = null;
+    bsState.conflict = null;
+    bsTouchDirty();
   } catch (error) {
     if (seq !== bsState.sweepSeq) return;
     bsState.analysisError = error.message || 'CSV analysis failed.';
@@ -499,12 +979,13 @@ async function bodeStudioAnalyzeFiles() {
   }
 }
 
-async function bsRunAnalysis() {
+async function bsRunAnalysis(options = {}) {
+  const fromLoad = Boolean(options.fromLoad);
   if (!bsState.points.length) return;
   const seq = ++bsState.analysisSeq;
   bsState.analyzing = true;
   bsState.analysisError = '';
-  bsRenderStudio();
+  if (!fromLoad) bsRenderStudio();
   const payload = {
     points: bsState.points.map(bsPointPayload),
     circuit_type: bsState.circuitType,
@@ -512,6 +993,7 @@ async function bsRunAnalysis() {
     min_confidence: BS_MIN_CONFIDENCE,
     gain_tolerance_db: bsState.gainTolerance,
     phase_tolerance_deg: bsState.phaseTolerance,
+    validated_loop_gain: Boolean(bsState.validatedLoopGain),
   };
   try {
     const data = await act('bode-compare', payload);
@@ -535,6 +1017,161 @@ async function bsRunAnalysis() {
       bsState.analyzing = false;
       bsRenderStudio();
     }
+  }
+}
+
+function bsTimeSeconds(value) {
+  if (value == null || value === '') return '—';
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '—';
+  const abs = Math.abs(number);
+  if (abs >= 1) return `${bsNum(number, 4)} s`;
+  if (abs >= 1e-3) return `${bsNum(number * 1e3, 4)} ms`;
+  if (abs >= 1e-6) return `${bsNum(number * 1e6, 4)} µs`;
+  if (abs >= 1e-9) return `${bsNum(number * 1e9, 4)} ns`;
+  return `${number.toExponential(3)} s`;
+}
+
+function bsUncertaintyText(uncertainty) {
+  if (!uncertainty || !uncertainty.available) return 'Not available';
+  const parts = [];
+  if (uncertainty.cutoff_uncertainty_hz != null) {
+    parts.push(`fc ± ${bsFreq(uncertainty.cutoff_uncertainty_hz)}`);
+  }
+  if (uncertainty.cutoff_relative_uncertainty_percent != null) {
+    parts.push(`±${bsNum(uncertainty.cutoff_relative_uncertainty_percent, 2)}%`);
+  }
+  if (uncertainty.gain_standard_uncertainty_db != null) {
+    parts.push(`gain σ ${bsNum(uncertainty.gain_standard_uncertainty_db, 2)} dB`);
+  }
+  if (uncertainty.phase_standard_uncertainty_deg != null) {
+    parts.push(`phase σ ${bsNum(uncertainty.phase_standard_uncertainty_deg, 2)}°`);
+  }
+  return parts.join(' · ') || 'Estimated from spacing';
+}
+
+function bsPersistenceStatusHtml() {
+  const policy = bsPolicyState();
+  if (policy.readOnly) {
+    return bsNotice('warn', '<b>Exam submitted.</b> The saved session is read-only. Reports remain available; theory comparison stays hidden unless released.');
+  }
+  if (bsState.saveStatus === 'loading') {
+    return bsNotice('info', '<span class="spinner" aria-hidden="true"></span> Loading saved Bode Studio session…');
+  }
+  if (bsState.conflict) {
+    const current = bsState.conflict.current_revision ?? '—';
+    return bsNotice(
+      'error',
+      `<b>Revision conflict.</b> ${bsEsc(bsState.conflict.detail || 'Another tab or device saved a newer revision.')} Server revision: ${bsEsc(String(current))}. Your local edits are preserved.` +
+        `<div class="bode-action-row"><button type="button" class="small" onclick="bodeStudioReloadServer()">Reload latest server version</button>` +
+        `<button type="button" class="alt small" onclick="bodeStudioOverwriteConflict(this)">Keep my edits &amp; save new revision</button></div>`
+    );
+  }
+  if (bsState.saveStatus === 'error') {
+    return bsNotice(
+      'warn',
+      `<b>Save failed.</b> ${bsEsc(bsState.saveError || 'The server could not be reached.')} Your measurements, notes and tolerances are kept locally and in this page.` +
+        `<div class="bode-action-row"><button type="button" class="small" onclick="bodeStudioRetrySave(this)">Retry save</button></div>`
+    );
+  }
+  if (bsState.saveStatus === 'saving') {
+    return bsNotice('info', '<span class="spinner" aria-hidden="true"></span> Saving session…');
+  }
+  if (bsState.saveStatus === 'dirty') {
+    return bsNotice('info', `Unsaved changes — autosave pending. Saved revision: ${bsState.savedRevision || 0}.`);
+  }
+  if (bsState.saveStatus === 'saved') {
+    const savedTime = bsState.savedAt ? new Date(bsState.savedAt).toLocaleString() : '—';
+    if (!bsState.savedRevision) {
+      return bsNotice('info', 'New session — changes autosave as you work. Raw CSV files are not stored.');
+    }
+    return bsNotice('info', `Saved · revision ${bsState.savedRevision || 0} · ${bsEsc(savedTime)}. Raw CSV files are not stored.`);
+  }
+  return '';
+}
+
+function bsPersistencePanelHtml() {
+  const policy = bsPolicyState();
+  const savedChannels = (bsState.inputChannel || bsState.outputChannel)
+    ? `<div class="bode-channel-meta"><span class="bode-chip"><strong>Saved selection</strong> · ${bsEsc(bsState.inputChannel || '—')} → ${bsEsc(bsState.outputChannel || '—')}</span>${(bsState.channelMetadata || []).map((channel) => `<span class="bode-chip">${bsEsc(channel.name || '')}${channel.samples != null ? ` · ${bsEsc(String(channel.samples))} samples` : ''}${channel.time_unit || channel.voltage_unit ? ` · ${bsEsc(channel.time_unit || '')} / ${bsEsc(channel.voltage_unit || '')}` : ''}</span>`).join('')}</div>`
+    : '';
+  const sources = bsState.sourceFiles?.length
+    ? `<p class="sm">Saved source metadata (no raw CSV): ${bsEsc(bsState.sourceFiles.map((entry) => entry.name).join(', '))}</p>`
+    : '';
+  return `<div class="bode-panel bode-session-panel" id="bode-session-panel">
+    <div class="bode-panel-title"><h3>Saved session &amp; engineering report</h3><span class="bode-badge neutral" id="bode-revision-badge">Revision ${bsState.savedRevision || 0}</span></div>
+    <div id="bode-persistence-panel">${bsPersistenceStatusHtml()}</div>
+    ${savedChannels}${sources}
+    <label>Student notes (saved with the session and included in reports)
+      <textarea id="bode-notes" rows="4" maxlength="5000" placeholder="Record observations, setup details and error analysis…" ${policy.readOnly ? 'disabled' : ''} oninput="bodeStudioNotes(this.value)">${bsEsc(bsState.notes || '')}</textarea>
+    </label>
+    <div class="bode-action-row">
+      ${policy.readOnly ? '' : '<button type="button" class="small" onclick="bodeStudioSaveNow(this)">Save now</button>'}
+      <button type="button" class="alt small" onclick="bodeStudioExportReport('csv',this)">Export CSV</button>
+      <button type="button" class="alt small" onclick="bodeStudioExportReport('json',this)">Export JSON</button>
+      <button type="button" class="alt small" onclick="bodeStudioExportReport('html',this)">Print HTML</button>
+      <button type="button" class="alt small" onclick="bodeStudioExportReport('pdf',this)">Export PDF</button>
+    </div>
+  </div>`;
+}
+
+function bsRefreshPersistenceUi() {
+  const panel = $('bode-persistence-panel');
+  if (panel) panel.innerHTML = bsPersistenceStatusHtml();
+  const badge = $('bode-revision-badge');
+  if (badge) badge.textContent = `Revision ${bsState.savedRevision || 0}`;
+}
+
+async function bodeStudioExportReport(format, btn) {
+  if (btn && typeof setButtonBusy === 'function') setButtonBusy(btn, true, 'Preparing…');
+  try {
+    const blob = await act(
+      'bode-report',
+      {
+        format,
+        state: bsBuildStateSnapshot(),
+        ...bsContextPayload(),
+      },
+      true
+    );
+    bsState.lastExport = { format, type: blob.type, size: blob.size };
+    if (format === 'html') {
+      const url = URL.createObjectURL(blob);
+      const view = window.open(url, '_blank');
+      if (view) {
+        setTimeout(() => {
+          try {
+            view.focus();
+            view.print();
+          } catch (error) {
+            // User can use the Print button inside the report page.
+          }
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+        }, 500);
+      } else {
+        bsDownloadBlob(blob, 'ScopeSense-Bode-Report.html');
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      }
+    } else {
+      const extension = { csv: 'csv', json: 'json', pdf: 'pdf' }[format] || format;
+      bsDownloadBlob(blob, `ScopeSense-Bode-Report.${extension}`);
+    }
+    if (typeof toast === 'function') toast(`Engineering report exported as ${String(format).toUpperCase()}.`);
+  } catch (error) {
+    if (typeof toast === 'function') toast(error.message || 'Report export failed.');
+    else throw error;
+  } finally {
+    if (btn && typeof setButtonBusy === 'function') setButtonBusy(btn, false);
+  }
+}
+
+function bodeStudioUseSuggestion(frequency) {
+  bsState.manualDraft.frequency = String(Number(Number(frequency).toPrecision(8)));
+  bsRenderStudio();
+  const input = $('bode-manual-freq');
+  if (input) {
+    input.focus();
+    input.select();
   }
 }
 
@@ -605,6 +1242,36 @@ function bsDashboardHtml() {
     ? `${Math.round(Number(exp.confidence) * 100)}%${exp.confidence_label ? ` (${exp.confidence_label})` : ''}`
     : '—';
   const confidenceNote = `${exp.reliable_point_count ?? 0} / ${exp.point_count ?? 0} reliable points`;
+  const resonanceFrequency = exp.circuit_type === 'bandstop' ? exp.notch_frequency_hz : exp.resonant_frequency_hz;
+  const resonanceLabel = exp.circuit_type === 'bandstop' ? 'Notch frequency' : 'Resonant frequency';
+  const resonanceValue = resonanceFrequency != null ? bsFreq(resonanceFrequency) : 'Not estimated';
+  const resonanceNote = exp.quality_factor_q != null ? `Q = ${bsNum(exp.quality_factor_q, 3)}` : (exp.resonance?.reason || '');
+  const qValue = exp.quality_factor_q != null ? bsNum(exp.quality_factor_q, 3) : 'Not estimated';
+  const rippleValue = exp.passband_ripple_db != null ? `${bsNum(exp.passband_ripple_db, 3)} dB` : 'Not estimated';
+  const stopAttValue = exp.stopband_attenuation_db != null ? `${bsNum(exp.stopband_attenuation_db, 2)} dB` : 'Not estimated';
+  const stopAttNote = exp.stopband_max_attenuation_db != null ? `Max ${bsNum(exp.stopband_max_attenuation_db, 2)} dB` : '';
+  const groupDelayValue = exp.group_delay_s != null ? bsTimeSeconds(exp.group_delay_s) : 'Not estimated';
+  const slopeValue = exp.gain_slope_db_per_decade != null ? `${bsNum(exp.gain_slope_db_per_decade, 2)} dB/dec` : 'Not estimated';
+  const slopeNote = exp.gain_slope_db_per_octave != null ? `${bsNum(exp.gain_slope_db_per_octave, 2)} dB/oct` : '';
+  const orderValue = exp.filter_order_estimate != null
+    ? `${bsNum(exp.filter_order_estimate, 2)}${exp.filter_order?.filter_order_rounded != null ? ` (~${exp.filter_order.filter_order_rounded})` : ''}`
+    : 'Not estimated';
+  const orderNote = exp.filter_order?.reason || '';
+  const uncertaintyValue = bsUncertaintyText(exp.measurement_uncertainty);
+  const uncertaintyNote = exp.measurement_uncertainty?.available
+    ? 'Robust noise + -3 dB bracket width'
+    : (exp.measurement_uncertainty?.reason || '');
+  const marginsReady = exp.validated_loop_gain && (exp.phase_margin_deg != null || exp.gain_margin_db != null);
+  const marginValue = marginsReady
+    ? [
+        exp.phase_margin_deg != null ? `PM ${bsNum(exp.phase_margin_deg, 2)}°` : '',
+        exp.gain_margin_db != null ? `GM ${bsNum(exp.gain_margin_db, 2)} dB` : '',
+      ].filter(Boolean).join(' · ')
+    : 'Not computed';
+  const marginNote = exp.validated_loop_gain
+    ? (exp.loop_margins?.reason || '')
+    : 'Requires validated loop-gain data';
+  const anomalyCount = Number(exp.anomalous_point_count || (exp.anomalies || []).length || 0);
   const items = [
     bsMetric('Theoretical cutoff', theoryCutoff, theoryNote, hidden || !theory),
     bsMetric('Experimental cutoff', expCutoff, expCutoffNote, exp.cutoff_frequency_hz == null),
@@ -615,6 +1282,16 @@ function bsDashboardHtml() {
     bsMetric('Gain MAE / RMSE', gainMae, hidden ? '' : 'Mean absolute / root mean square error', hidden || !comparison || comparison.gain_mae_db == null),
     bsMetric('Phase MAE / RMSE', phaseMae, hidden ? '' : 'Mean absolute / root mean square error', hidden || !comparison || comparison.phase_mae_deg == null),
     bsMetric('Measurement confidence', confidence, confidenceNote, exp.confidence == null),
+    bsMetric(resonanceLabel, resonanceValue, resonanceNote, resonanceFrequency == null),
+    bsMetric('Quality factor Q', qValue, exp.resonance?.reason || '', exp.quality_factor_q == null),
+    bsMetric('Passband ripple', rippleValue, exp.passband_ripple?.reason || '', exp.passband_ripple_db == null),
+    bsMetric('Stopband attenuation', stopAttValue, stopAttNote || exp.stopband_attenuation?.reason || '', exp.stopband_attenuation_db == null),
+    bsMetric('Group delay', groupDelayValue, exp.group_delay?.reason || '', exp.group_delay_s == null),
+    bsMetric('Gain slope', slopeValue, slopeNote || exp.gain_slope?.reason || '', exp.gain_slope_db_per_decade == null),
+    bsMetric('Filter order estimate', orderValue, orderNote, exp.filter_order_estimate == null),
+    bsMetric('Measurement uncertainty', uncertaintyValue, uncertaintyNote, !exp.measurement_uncertainty?.available),
+    bsMetric('Phase / gain margin', marginValue, marginNote, !marginsReady),
+    bsMetric('Anomalous points', String(anomalyCount), anomalyCount ? 'Excluded from feature fits; recheck these frequencies.' : 'No anomalies detected', false),
   ];
   let html = `<div class="bode-metrics-grid">${items.join('')}</div>`;
 
@@ -636,6 +1313,23 @@ function bsDashboardHtml() {
       : 'No reliable measurement points lie inside the simulated frequency range.';
     const status = comparison.overall_status === 'pass' ? 'inside' : comparison.overall_status === 'fail' ? 'warn' : 'warn';
     html += bsNotice(status, `<b>Theory comparison: ${bsEsc(String(comparison.overall_status || '').toUpperCase())}</b><br>${bsEsc(toleranceText)}${comparison.unreliable_points?.length ? `<br>${comparison.unreliable_points.length} unreliable point(s) flagged and excluded from comparison metrics.` : ''}${comparison.out_of_range_points?.length ? `<br>${comparison.out_of_range_points.length} point(s) outside the simulated range (no extrapolation).` : ''}`);
+    const engineeringDeviations = comparison.engineering_deviations || {};
+    const deviationKeys = Object.keys(engineeringDeviations);
+    if (deviationKeys.length) {
+      html += `<details class="bode-engineering-deviations"><summary>Theoretical deviations for engineering metrics</summary><ul>${deviationKeys.map((key) => {
+        const entry = engineeringDeviations[key] || {};
+        const percent = entry.deviation_percent != null ? ` (${bsNum(entry.deviation_percent, 2)}%)` : '';
+        return `<li>${bsEsc(key)}: measured ${bsEsc(bsNum(entry.measured, 4))}, theoretical ${bsEsc(bsNum(entry.theoretical, 4))}, deviation ${bsEsc(bsNum(entry.deviation, 4))}${bsEsc(percent)}</li>`;
+      }).join('')}</ul></details>`;
+    }
+  }
+  const suggestions = Array.isArray(exp.next_measurement_suggestions) ? exp.next_measurement_suggestions : [];
+  if (suggestions.length) {
+    html += bsNotice('info', `<b>Intelligent next measurement suggestions</b><ul>${suggestions.map((item) => {
+      const priority = String(item.priority || 'medium').toUpperCase();
+      const freq = Number(item.frequency_hz);
+      return `<li><b>${bsEsc(priority)}</b> · ${bsEsc(bsFreq(freq))} — ${bsEsc(item.reason || '')} <small>(${bsEsc(item.basis || 'experimental_data')})</small> ${Number.isFinite(freq) ? `<button type="button" class="text small" onclick="bodeStudioUseSuggestion(${freq})">Use frequency</button>` : ''}</li>`;
+    }).join('')}</ul>`);
   }
   return html;
 }
@@ -688,7 +1382,7 @@ function bsPointsTableHtml() {
       <td class="num">${bsEsc(bsNum(point.phase_deg, 3))}°</td>
       <td class="num">${Math.round(Number(point.confidence ?? 1) * 100)}%</td>
       <td>${bsEsc(source)}</td>
-      <td>${unreliable ? '<span class="bode-badge bad">Unreliable</span>' : '<span class="bode-badge ok">Reliable</span>'}${warningText}</td>
+      <td>${point.anomalous ? '<span class="bode-badge bad">Anomaly</span>' : (unreliable ? '<span class="bode-badge bad">Unreliable</span>' : '<span class="bode-badge ok">Reliable</span>')}${warningText}</td>
       <td class="bode-actions-cell"><button type="button" class="text small" onclick="bodeStudioRemovePoint('${bsEsc(point.id)}')">Remove</button></td>
     </tr>`;
   }).join('');
@@ -775,6 +1469,7 @@ function bsBodyHtml() {
   </div>`;
 
   return `<div id="bode-studio-messages">${bsState.busySweep ? bsNotice('info', '<span class="spinner" aria-hidden="true"></span> Analyzing uploaded CSV measurements through the local API…') : ''}</div>
+    ${bsPersistencePanelHtml()}
     ${uploadPanel}
     ${manualPanel}
     <div class="bode-panel" id="bode-dashboard-panel">
@@ -808,7 +1503,8 @@ function bsChartData() {
         phase: Number(point.phase_unwrapped_deg ?? point.phase_deg ?? 0),
         wrapped: Number(point.phase_wrapped_deg ?? point.phase_deg ?? 0),
         confidence: Number(point.confidence ?? 1),
-        reliable: point.reliable !== false,
+        reliable: point.reliable !== false && !point.anomalous,
+        anomalous: Boolean(point.anomalous),
         duplicate_count: Number(point.duplicate_count || 1),
         warnings: point.warnings || [],
       });
@@ -1283,6 +1979,7 @@ function bsUpdateTooltip() {
     html += exp.reliable
       ? `<br>Confidence: ${Math.round(exp.confidence * 100)}%`
       : `<br><span class="bad">Unreliable · confidence ${Math.round(exp.confidence * 100)}%</span>`;
+    if (exp.anomalous) html += '<br><span class="bad">Anomalous measurement flagged by local consistency check</span>';
     if (exp.warnings?.length) html += `<br><span class="bad">${bsEsc(String(exp.warnings[0]).slice(0, 120))}</span>`;
   } else {
     html += '<br>Experimental: no point nearby';
