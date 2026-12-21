@@ -580,7 +580,8 @@
     var lastSignature = '';
     var lastBId = 0;
     var lastPinSerial = 0;
-    var lastRenderAt = 0;
+    var lastFocused = null;
+    var revokeTimer = null;
     var activeAnim = null;
     var resizeObserver = null;
     var roObserved = false;
@@ -687,7 +688,7 @@
       '      <span class="s2-compare-readout-value"><b data-ref="valBIn">\u2014</b><span class="s2-compare-unit">V</span></span>',
       '    </div>',
       '  </div>',
-      '  <p class="s2-compare-hint" id="' + uid + '-hint" data-ref="hint">Drag on the plot or focus it and use the arrow keys to inspect both traces. Tap the plot to place or hide the cursor; tap the legend to show or hide A or B.</p>',
+      '  <p class="s2-compare-hint" id="' + uid + '-hint" data-ref="hint">Drag on the plot or focus it and use the arrow keys to inspect both traces. Cursor values are linearly interpolated between adjacent simulated samples and never extrapolated. Tap the plot to place or hide the cursor; tap the legend to show or hide A or B.</p>',
       '  <p class="s2-compare-coverage" data-ref="coverage"></p>',
       '  <div class="s2-compare-mode-note" data-ref="modeNote" hidden></div>',
       '</section>',
@@ -894,9 +895,18 @@
 
     /* --------------------------- focus ------------------------------- */
 
+    /* Track focus only through listeners on our own root (never read document.activeElement). */
+    section.addEventListener('focusin', function (event) {
+      if (event.target && event.target.nodeType === 1) lastFocused = event.target;
+    });
+    section.addEventListener('focusout', function (event) {
+      var next = event.relatedTarget;
+      if (!next || !section.contains(next)) lastFocused = null;
+    });
+
     function captureFocus() {
-      var el = document.activeElement;
-      if (!el || el === document.body || !section.contains(el)) return null;
+      var el = lastFocused;
+      if (!el || !section.contains(el)) return null;
       var key = el.getAttribute ? el.getAttribute('data-focus-key') : '';
       if (key) return { key: key };
       if (el === els.plotWrap) return { plot: true };
@@ -918,35 +928,43 @@
       return true;
     }
 
+    function applyFocus(el) {
+      if (!isUsableTarget(el)) return false;
+      try { el.focus({ preventScroll: true }); } catch (error) { try { el.focus(); } catch (e2) { return false; } }
+      return true;
+    }
+
+    function focusLogicalFallback(preferred) {
+      if (preferred && applyFocus(preferred)) return true;
+      if (applyFocus(els.pinBtn)) return true;
+      if (applyFocus(els.clearBtn)) return true;
+      if (applyFocus(els.plotWrap)) return true;
+      if (applyFocus(els.restoreBtn)) return true;
+      var buttons = section.querySelectorAll('button');
+      for (var i = 0; i < buttons.length; i += 1) {
+        if (applyFocus(buttons[i])) return true;
+      }
+      return false;
+    }
+
     function restoreFocus(token) {
       if (!token || destroyed || !active) return;
-      var target = null;
       if (token.key) {
-        target = findFocusKey(token.key);
-        if (isUsableTarget(target)) {
-          try { target.focus({ preventScroll: true }); } catch (error) { try { target.focus(); } catch (e2) {} }
-          return;
-        }
+        var target = findFocusKey(token.key);
+        if (isUsableTarget(target) && applyFocus(target)) return;
         if (token.key === 'clear' || token.key === 'export') {
-          var pin = isUsableTarget(els.clearBtn) ? els.clearBtn : (isUsableTarget(els.pinBtn) ? els.pinBtn : null);
-          if (pin) { try { pin.focus({ preventScroll: true }); } catch (e3) { try { pin.focus(); } catch (e4) {} } return; }
+          if (focusLogicalFallback(els.clearBtn)) return;
         }
         if (token.key.indexOf('suggest-') === 0) {
-          var fallback = isUsableTarget(els.restoreBtn) ? els.restoreBtn :
-            (isUsableTarget(els.pinBtn) ? els.pinBtn : (isUsableTarget(els.clearBtn) ? els.clearBtn : null));
-          if (fallback) { try { fallback.focus({ preventScroll: true }); } catch (e5) { try { fallback.focus(); } catch (e6) {} } return; }
+          if (focusLogicalFallback(els.restoreBtn)) return;
         }
         if (token.key.indexOf('legend-') === 0) {
-          if (isUsableTarget(els.plotWrap)) { try { els.plotWrap.focus({ preventScroll: true }); } catch (e7) {} return; }
+          if (focusLogicalFallback(els.plotWrap)) return;
         }
-        if (isUsableTarget(els.pinBtn)) { try { els.pinBtn.focus({ preventScroll: true }); } catch (e8) {} return; }
+        if (focusLogicalFallback(els.restoreBtn)) return;
       }
       if (token.plot) {
-        if (isUsableTarget(els.plotWrap)) {
-          try { els.plotWrap.focus({ preventScroll: true }); } catch (e9) { try { els.plotWrap.focus(); } catch (e10) {} }
-        } else if (isUsableTarget(els.pinBtn)) {
-          try { els.pinBtn.focus({ preventScroll: true }); } catch (e11) {}
-        }
+        if (focusLogicalFallback(els.plotWrap)) return;
       }
     }
 
@@ -1084,7 +1102,7 @@
           compact: 'A OUT'
         });
       }
-      if (model.hasB) {
+      if (model.hasA && model.hasB) {
         items.push({
           key: 'b-out', trace: 'b', interactive: true, pressed: model.showB,
           full: 'B OUT \u00b7 ' + formatOhm(model.B.r) + ' \u00b7 ' + formatHz(model.B.f),
@@ -1098,7 +1116,7 @@
           compact: 'A IN'
         });
       }
-      if (model.showInputRef && model.hasB) {
+      if (model.showInputRef && model.hasA && model.hasB) {
         items.push({
           key: 'b-in', trace: 'b', interactive: false,
           full: 'B IN ref \u00b7 ' + formatOhm(model.B.r) + ' \u00b7 ' + formatHz(model.B.f),
@@ -1173,11 +1191,17 @@
         return { label: label, width: Math.ceil(textW + swatchW + swatchGap + padX * 2 + 6) };
       }
       var fullTotal = 0;
+      var compactTotal = 0;
       items.forEach(function (item, idx) {
         fullTotal += natural(item, 'full').width;
-        if (idx > 0) fullTotal += gap;
+        compactTotal += natural(item, 'compact').width;
+        if (idx > 0) {
+          fullTotal += gap;
+          compactTotal += gap;
+        }
       });
       var labelMode = fullTotal <= available + 0.01 ? 'full' : 'compact';
+      var mustWrapRefs = labelMode === 'compact' && items.length === 4 && compactTotal > available + 0.01;
       var x = 0;
       var y = 0;
       var rowH = 0;
@@ -1185,7 +1209,8 @@
       items.forEach(function (item) {
         var nat = natural(item, labelMode);
         var w = Math.min(available, nat.width);
-        if (x > 0 && x + w > available + 0.01) {
+        var forceRefRow = mustWrapRefs && item.key === 'a-in' && x > 0;
+        if (forceRefRow || (x > 0 && x + w > available + 0.01)) {
           y += rowH + gap;
           x = 0;
           rowH = 0;
@@ -1349,7 +1374,7 @@
         return;
       }
       var xSpan = model.xSpan;
-      var targetTicks = Math.max(2, Math.min(8, Math.floor(plotW / 86)));
+      var targetTicks = Math.max(4, Math.min(8, Math.floor(plotW / 70)));
       var stepX = niceStep(xSpan / targetTicks);
       var eps = xSpan * 1e-9;
       var firstX = Math.ceil((model.xMin - eps) / stepX) * stepX;
@@ -1474,6 +1499,7 @@
       wrap.setAttribute('data-x-mode', model.mode);
       wrap.setAttribute('data-a-samples', String(A.n));
       wrap.setAttribute('data-b-samples', B ? String(B.n) : '0');
+      wrap.setAttribute('data-cursor-method', 'linear-between-adjacent-samples');
       wrap.setAttribute('data-has-overlap', model.cursorAvailable ? 'true' : 'false');
       if (model.cursorAvailable) {
         wrap.setAttribute('data-cursor-min', String(model.cursorMin));
@@ -1979,8 +2005,10 @@
             (isNum(resolved.f) ? formatHz(resolved.f) : '\u2014') + ' before deriving differences from A.';
         } else if (resolved.status === 'invalid') {
           text = 'The current settings are out of range or invalid, so no B difference is derived. Pinned A remains unchanged.';
-        } else if (resolved.status === 'error') {
+        } else if (resolved.status === 'error' && resolved.code === 'host-error') {
           text = 'The current preview is unavailable, so B cannot be compared yet. Pinned A remains unchanged and will be used again when the preview reconnects.';
+        } else if (resolved.status === 'error') {
+          text = 'The current preview data cannot be compared: ' + resolved.message + ' Pinned A remains unchanged.';
         } else {
           text = 'The current preview data is incomplete, so B cannot be compared. Pinned A remains unchanged.';
         }
@@ -2140,7 +2168,6 @@
       }
       lastSignature = signature;
       renderCount += 1;
-      lastRenderAt = Date.now();
       section.setAttribute('data-render-count', String(renderCount));
 
       currentModel = model;
@@ -2228,6 +2255,7 @@
         attachResizeObserver();
         renderCompare({ reason: 'show', force: true });
       } else {
+        lastFocused = null;
         cancelAnimation();
         if (drag) finishDrag(drag.pointerId, true);
         detachResizeObserver();
@@ -2384,8 +2412,7 @@
       var plotH = 300;
       var plotTop = plotBlockTop + 18;
       var plotBottom = plotTop + plotH;
-      var cardH = (plotBottom + 54) - cardTop;
-      layout.card = { x: cardX, y: cardTop, w: cardW, h: cardH };
+      layout.card = { x: cardX, y: cardTop, w: cardW, h: 0 };
       layout.legendItems = legendItems;
       layout.legendRows = legendRows;
       layout.plot = {
@@ -2393,9 +2420,38 @@
         w: plotW, h: plotH, yTicks: yTicks, yDec: yDec, yStep: yStep
       };
 
+      /* Cursor readout inside the card, wrapped with measured text widths. */
+      layout.cursor = (model.cursorAvailable && cursor.active) ? computeCursorSample(model, cursor.fraction) : null;
+      var cursorText;
+      if (layout.cursor) {
+        var cs0 = layout.cursor;
+        if (model.mode === 'cycles') {
+          cursorText = 'Cursor ' + formatCycles(cs0.x) + ' cycles (normalized; A t = ' + formatTraceTime(cs0.tA, model.A) +
+            ', B t = ' + formatTraceTime(cs0.tB, model.B) + ') \u00b7 A OUT ' +
+            (cs0.aOut == null ? '\u2014' : formatVolts4(cs0.aOut) + ' V') + ' \u00b7 B OUT ' +
+            (cs0.bOut == null ? '\u2014' : formatVolts4(cs0.bOut) + ' V');
+        } else {
+          cursorText = 'Cursor ' + formatTimeInUnit(cs0.x, { unit: model.xUnit, factor: model.xFactor, digits: model.xDigits }, false) +
+            ' (shared absolute time) \u00b7 A OUT ' + (cs0.aOut == null ? '\u2014' : formatVolts4(cs0.aOut) + ' V') +
+            ' \u00b7 B OUT ' + (cs0.bOut == null ? '\u2014' : formatVolts4(cs0.bOut) + ' V');
+        }
+        if (model.showInputRef) {
+          cursorText += ' \u00b7 A IN ' + (cs0.aIn == null ? '\u2014' : formatVolts4(cs0.aIn) + ' V') +
+            ' \u00b7 B IN ' + (cs0.bIn == null ? '\u2014' : formatVolts4(cs0.bIn) + ' V');
+        }
+      } else {
+        cursorText = 'Cursor off \u00b7 common voltage bounds \u00b1' + fixedNoNegZero(model.yMax, 2) + ' V \u00b7 ' +
+          (model.cursorAvailable ? 'shared inspection range available' : 'no shared inspection range');
+      }
+      layout.cursorLines = wrap(fSmall, cursorText, cardInnerW);
+      /* Keep the annotation baseline clearly below the x tick labels (which sit at plotBottom + 20). */
+      layout.cursorY = plotBottom + 46;
+      var cardH = layout.cursorY + (layout.cursorLines.length - 1) * 17 + 18 - cardTop;
+      layout.card.h = cardH;
+
       /* x ticks for the export canvas. */
       var xSpan = model.xSpan;
-      var targetTicks = Math.max(3, Math.min(9, Math.floor(plotW / 92)));
+      var targetTicks = Math.max(4, Math.min(9, Math.floor(plotW / 80)));
       var stepX = niceStep(xSpan / targetTicks);
       var eps = xSpan * 1e-9;
       var firstX = Math.ceil((model.xMin - eps) / stepX) * stepX;
@@ -2468,7 +2524,6 @@
         fBody: fBody, fValue: fValue, fLegend: fLegend, fLegendStatic: fLegendStatic, fTick: fTick, fAxis: fAxis,
         fCardTitle: fCardTitle, fMono: fMono, fFooter: fFooter };
       layout.measure = mw;
-      layout.cursor = (model.cursorAvailable && cursor.active) ? computeCursorSample(model, cursor.fraction) : null;
       return layout;
     }
 
@@ -2630,7 +2685,6 @@
       if (model.showB) paintTrace(model.B, 'out', COLORS.bOut, [8, 4.5], 2.4, 'butt');
 
       /* Cursor and card footer annotation. */
-      var footerY = card.y + card.h - 18;
       ctx.font = f.fSmall;
       if (layout.cursor) {
         var cs = layout.cursor;
@@ -2663,28 +2717,13 @@
         if (model.showInputRef && model.showB) marker(cs.bIn, COLORS.bIn, false);
         if (model.showA) marker(cs.aOut, COLORS.aOut, false);
         if (model.showB) marker(cs.bOut, COLORS.bOut, true);
-        var cursorBits;
-        if (model.mode === 'cycles') {
-          cursorBits = 'Cursor ' + formatCycles(cs.x) + ' cycles (normalized; A t = ' + formatTraceTime(cs.tA, model.A) +
-            ', B t = ' + formatTraceTime(cs.tB, model.B) + ') \u00b7 A OUT ' +
-            (cs.aOut == null ? '\u2014' : formatVolts4(cs.aOut) + ' V') + ' \u00b7 B OUT ' +
-            (cs.bOut == null ? '\u2014' : formatVolts4(cs.bOut) + ' V');
-        } else {
-          cursorBits = 'Cursor ' + formatTimeInUnit(cs.x, { unit: model.xUnit, factor: model.xFactor, digits: model.xDigits }, false) +
-            ' (shared) \u00b7 A OUT ' + (cs.aOut == null ? '\u2014' : formatVolts4(cs.aOut) + ' V') +
-            ' \u00b7 B OUT ' + (cs.bOut == null ? '\u2014' : formatVolts4(cs.bOut) + ' V');
-        }
-        if (model.showInputRef) {
-          cursorBits += ' \u00b7 A IN ' + (cs.aIn == null ? '\u2014' : formatVolts4(cs.aIn) + ' V') +
-            ' \u00b7 B IN ' + (cs.bIn == null ? '\u2014' : formatVolts4(cs.bIn) + ' V');
-        }
         ctx.fillStyle = '#c7ccd3';
-        ctx.fillText(cursorBits, card.x + 22, footerY);
       } else {
         ctx.fillStyle = '#aab0b9';
-        ctx.fillText('Cursor off \u00b7 common voltage bounds \u00b1' + fixedNoNegZero(model.yMax, 2) + ' V \u00b7 ' +
-          (model.cursorAvailable ? 'shared inspection range available' : 'no shared inspection range'), card.x + 22, footerY);
       }
+      layout.cursorLines.forEach(function (line, idx) {
+        ctx.fillText(line, card.x + 22, layout.cursorY + idx * 17);
+      });
 
       /* A / B columns. */
       var cols = layout.cols;
@@ -2801,7 +2840,12 @@
         a.click();
         if (a.parentNode) a.parentNode.removeChild(a);
         if (revoke) {
-          window.setTimeout(function () {
+          if (revokeTimer !== null) {
+            window.clearTimeout(revokeTimer);
+            revokeTimer = null;
+          }
+          revokeTimer = window.setTimeout(function () {
+            revokeTimer = null;
             try { URL.revokeObjectURL(url); } catch (error) { /* already revoked */ }
           }, 1000);
         }
@@ -2876,6 +2920,11 @@
       if (destroyed) return;
       destroyed = true;
       active = false;
+      lastFocused = null;
+      if (revokeTimer !== null) {
+        window.clearTimeout(revokeTimer);
+        revokeTimer = null;
+      }
       cancelAnimation();
       if (drag) {
         drag = null;
