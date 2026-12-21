@@ -336,7 +336,7 @@ async function readExportDialog(page) {
       sheetStatus: sheet && sheet.querySelector('.s2-recap-sheet-status') ? sheet.querySelector('.s2-recap-sheet-status').textContent : '',
       sheetMeta: sheet && sheet.querySelector('.s2-recap-sheet-meta') ? sheet.querySelector('.s2-recap-sheet-meta').textContent : '',
       sheetH2: sheet ? Array.from(sheet.querySelectorAll('h2')).map(h => h.textContent) : [],
-      scriptsInside: sheet ? sheet.querySelectorAll('script, img, b, iframe, object, embed').length : 0,
+      scriptsInside: sheet ? sheet.querySelectorAll('script, img, b, iframe, object, embed, svg').length : 0,
       previewScrollOverflow: preview ? preview.scrollWidth - preview.clientWidth : null,
       pwned: typeof window.__pwned
     };
@@ -610,6 +610,7 @@ async function main() {
   BASE_URL = 'http://127.0.0.1:' + port;
   metric('baseUrl', BASE_URL);
   browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--force-device-scale-factor=1'] });
+  metric('browserVersion', await browser.version());
 
   const first = await newIsolatedPage({ width: 1366, height: 900 });
   context = first.ctx;
@@ -626,6 +627,42 @@ async function main() {
     check(api.keys.length === 1 && api.keys[0] === 'mount' && api.mountType === 'function',
       'window.ScopeRecap exports exactly one object {mount}', api);
     check(api.before === false, 'Nothing is mounted before mount() is called');
+    const cssAudit = await page.evaluate(() => {
+      const sheet = Array.from(document.styleSheets).find(sh => (sh.href || '').endsWith('/static/rc_recap.css'));
+      if (!sheet) return { missing: true };
+      const selectors = [];
+      const bad = [];
+      const keyframes = [];
+      const urlRules = [];
+      function walk(rules) {
+        for (const rule of Array.from(rules)) {
+          if (rule.selectorText) {
+            selectors.push(rule.selectorText);
+            rule.selectorText.split(',').forEach(part => {
+              if (!part.trim().startsWith('.s2-recap')) bad.push(rule.selectorText);
+            });
+            if (/url\(|@import/i.test(rule.cssText)) urlRules.push(rule.selectorText);
+          }
+          if (rule.name) keyframes.push(rule.name);
+          if (rule.cssRules && !rule.selectorText) walk(rule.cssRules);
+        }
+      }
+      walk(sheet.cssRules);
+      return { missing: false, count: selectors.length, bad, keyframes, urlRules };
+    });
+    check(!cssAudit.missing && cssAudit.count > 100 && cssAudit.bad.length === 0,
+      'Every parsed CSS rule is scoped under .s2-recap', cssAudit);
+    check(cssAudit.keyframes.length >= 2 && cssAudit.keyframes.every(name => name.indexOf('s2-recap-') === 0) &&
+      cssAudit.urlRules.length === 0,
+      'CSS keyframes are prefixed and no rule uses url() or @import', cssAudit.keyframes);
+    const jsText = fs.readFileSync(path.join(STATIC_DIR, 'rc_recap.js'), 'utf8');
+    const cssText = fs.readFileSync(path.join(STATIC_DIR, 'rc_recap.css'), 'utf8');
+    check(!/\bfetch\s*\(|XMLHttpRequest|localStorage|sessionStorage|innerHTML|insertAdjacentHTML|document\.write|\beval\s*\(|new Function|WebSocket|sendBeacon/.test(jsText),
+      'Module source uses no fetch/XHR/storage/unsafe HTML sink/eval');
+    check(!/gradient\(|https?:\/\/|@import|url\(/i.test(cssText),
+      'Stylesheet contains no gradients, remote URLs, url() or imports');
+    check(!/[\u{1F300}-\u{1FAFF}]/u.test(jsText) && !/[\u{1F300}-\u{1FAFF}]/u.test(cssText),
+      'No emoji characters appear in module source or stylesheet');
 
     await mountWithBridge(page);
     await setState(page, { history: [] });
@@ -779,6 +816,33 @@ async function main() {
       r.change.includes('changed from \u201cOutside both bands\u201d to \u201cAgrees with OUT\u201d'),
       'Changed verdict outside tracked patterns is reported factually without forcing a progression claim', r.progressTitle);
 
+    // Regression in informativeness: informative -> ambiguous returns to ambiguity.
+    const ambReg = [
+      entry(2, 1000, 1000, 2.00, 'inconclusive', true, 1000, false),
+      entry(1, 1000, 1000, 1.20, 'possible_input', false, null, false)
+    ];
+    await setState(page, { history: ambReg });
+    r = await readRecap(page);
+    check(r.progressKind === 'regression-latest' && r.progressRegression === 'true' &&
+      r.progressTitle === 'The record returns to ambiguity' &&
+      r.progressDetail.includes('Attempt 1') && r.progressDetail.includes('Closer to IN') &&
+      r.progressDetail.includes('latest check, Attempt 2') && r.progressDetail.includes('fit both simulated bands') &&
+      r.progressDetail.includes('regression in the recorded sequence'),
+      'Informative-to-ambiguous sequence is reported as a regression, not progress', r.progressDetail);
+
+    // Progression followed by a return to ambiguity discloses the later step back.
+    const progThenAmb = [
+      entry(3, 1000, 1000, 2.00, 'inconclusive', true, 1000, false),
+      entry(2, 1000, 1000, 1.20, 'possible_input', false, null, false),
+      entry(1, 1000, 100, 2.00, 'inconclusive', true, 1000, false)
+    ];
+    await setState(page, { history: progThenAmb });
+    r = await readRecap(page);
+    check(r.progressKind === 'ambiguous-to-informative' &&
+      r.progressDetail.includes('Attempt 2') && r.progressDetail.includes('Closer to IN') &&
+      r.progressDetail.includes('latest check, Attempt 3') && r.progressDetail.includes('returned to an ambiguous comparison'),
+      'Later return to ambiguity is disclosed even when an earlier progression is supported', r.progressDetail);
+
     // Unchanged settings/reading/verdict with a different saved state.
     const same = [
       entry(2, 1000, 1000, 1.69, 'consistent', true, null, true),
@@ -857,6 +921,18 @@ async function main() {
     check(r.emptyHidden === false && r.contentHidden === true && r.dataset.count === '0' &&
       r.droppedText === '4 incomplete history entries were ignored.',
       'All-invalid history falls back to empty state with a dropped-entry note', r.droppedText);
+
+    // Partial but valid entries (optional fields omitted) are accepted with safe defaults.
+    const partial = [
+      { id: 31, r: 1000, f: 1000, reading: 1.69, verdict: 'consistent', nominal: true },
+      { id: 30, r: 2200, f: 1000, reading: 1.20, verdict: 'possible_input' }
+    ];
+    await setState(page, { history: partial });
+    r = await readRecap(page);
+    check(r.dataset.count === '2' && r.dataset.dropped === '0' &&
+      r.timelineRows[0].record === 'temporary' && r.timelineRows[1].record === 'nominal' &&
+      r.timelineRows[1].id === '31' && !r.text.includes('NaN') && !r.text.includes('undefined'),
+      'Partial entries with missing optional fields are handled with safe temporary/unsaved defaults', r.timelineRows);
 
     await setState(page, { history: null });
     r = await readRecap(page);
@@ -1141,7 +1217,7 @@ async function main() {
   /* ============================================================ */
   section('7. export sheet, print view, explicit HTML download, hostile notes');
   {
-    const HOSTILE = '<img src=x onerror="window.__pwned=1"> <script>window.__pwned=2<\/script> & "quotes"';
+    const HOSTILE = '<img src=x onerror="window.__pwned=1"> <script>window.__pwned=2<\/script> </style><svg onload="window.__pwned=5"> & "quotes"';
     await mountWithBridge(page);
     await setState(page, { history: MULTI_HISTORY });
     await page.locator('[data-s2-recap="select-a"]').selectOption('2');
@@ -1150,6 +1226,13 @@ async function main() {
 
     await page.locator('[data-s2-recap="export-open"]').click();
     let d = await readExportDialog(page);
+    let inertExport = await page.evaluate(() => {
+      const root = document.querySelector('[data-s2="recap"]');
+      const host = root.querySelector('[data-s2-recap="dialog-host"]');
+      return { inertChildren: Array.from(root.children).filter(c => c.hasAttribute('inert')).length, hostInert: host.hasAttribute('inert'), childCount: root.children.length };
+    });
+    check(inertExport.inertChildren === inertExport.childCount - 1 && inertExport.hostInert === false,
+      'Open export dialog makes background recap regions inert without touching outside the root', inertExport);
     check(d && d.role === 'dialog' && d.ariaModal === 'true' && d.activeInside === true,
       'Export opens an accessible modal dialog and moves focus inside', d && { role: d.role, active: d.activeInside });
     check(d.radios.length === 3 && d.radios.find(x => x.value === 'selected').checked === true &&
@@ -1200,8 +1283,9 @@ async function main() {
     await page.keyboard.press('Escape');
     let closed = await readExportDialog(page);
     let r = await readRecap(page);
-    check(closed === null && r.activeElement === 'export-open',
-      'Escape closes the export dialog and returns focus to the Export button', { closed, active: r.activeElement });
+    check(closed === null && r.activeElement === 'export-open', 'Escape closes the export dialog and returns focus to the Export button', { closed, active: r.activeElement });
+    const inertAfter = await page.evaluate(() => Array.from(document.querySelector('[data-s2="recap"]').children).filter(c => c.hasAttribute('inert')).length);
+    check(inertAfter === 0, 'Closing the dialog removes inert from recap background regions', inertAfter);
 
     // Beyond 4 entries: 50 rows in preview, no markup injection.
     await setState(page, { history: fiftyHistory() });
@@ -1278,6 +1362,12 @@ async function main() {
       'Print stylesheet is embedded, A4-sized, break-aware and free of remote assets', popupInfo.printMediaRule);
     check(report.requests.length === requestsBeforePrint,
       'Opening the print view generated no network requests', { before: requestsBeforePrint, after: report.requests.length });
+
+    await hostUpdate(page, { revision: 99 });
+    const afterBroadcastDialog = await readExportDialog(page);
+    check(afterBroadcastDialog && afterBroadcastDialog.statusState === 'print-view' &&
+      afterBroadcastDialog.sheetRows.length === 3,
+      'State broadcast refreshes the preview while preserving the print-view status message', afterBroadcastDialog && afterBroadcastDialog.statusState);
 
     // Screen vs print media rendering.
     await popup.screenshot({ path: shotPath('s2-recap-print-screen.png'), fullPage: true });
@@ -1409,11 +1499,11 @@ async function main() {
       html.includes('@page') && html.includes('size: A4') && html.includes('break-inside: avoid'),
       'Downloaded HTML is standalone with embedded A4 print CSS', html.slice(0, 120));
     check(!/<script/i.test(html) && !/<img/i.test(html) && !/<iframe/i.test(html) &&
-      !/<link/i.test(html) && !/https?:\/\//i.test(html) && !/url\(/i.test(html) && !/@import/i.test(html),
+      !/<link/i.test(html) && !/<svg/i.test(html) && !/https?:\/\//i.test(html) && !/url\(/i.test(html) && !/@import/i.test(html),
       'Downloaded HTML contains no scripts, images, links, remote URLs, url() or imports', html.slice(0, 200));
     check(html.includes('Practice \u00b7 local session evidence') &&
       html.includes('Temporary checks are not saved to the lab log') &&
-      html.includes('&lt;img src=x onerror=') && !html.includes('<img src=x'),
+      html.includes('&lt;img src=x onerror=') && !html.includes('<img src=x') && html.includes('&lt;/style&gt;&lt;svg'),
       'Downloaded HTML keeps explicit Practice/temporary status and escapes hostile note markup');
     check(!/ozgur|student|username|password|@example|sessionid|csrf/i.test(html),
       'Downloaded HTML carries no user identifiers, credentials or tokens');
@@ -1434,13 +1524,14 @@ async function main() {
       sheetNote: document.querySelector('.s2-recap-sheet-note') ? document.querySelector('.s2-recap-sheet-note').textContent : null,
       scripts: document.querySelectorAll('script').length,
       imgs: document.querySelectorAll('img').length,
+      svgs: document.querySelectorAll('svg').length,
       links: document.querySelectorAll('a[href], link, iframe, form').length,
       pwned: typeof window.__pwned,
       rows: document.querySelectorAll('.s2-recap-sheet tbody tr').length,
       status: document.querySelector('.s2-recap-sheet-status') ? document.querySelector('.s2-recap-sheet-status').textContent : '',
       text: document.body.innerText
     }));
-    check(freshInfo.scripts === 0 && freshInfo.imgs === 0 && freshInfo.links === 0 &&
+    check(freshInfo.scripts === 0 && freshInfo.imgs === 0 && freshInfo.svgs === 0 && freshInfo.links === 0 &&
       freshInfo.pwned === 'undefined' && freshInfo.rows === 3 &&
       freshInfo.sheetNote === HOSTILE && freshErrors.length === 0,
       'Downloaded HTML opens offline with literal hostile note, no active elements and three rows', { freshInfo, freshErrors });
@@ -1455,6 +1546,33 @@ async function main() {
     check(downloadPdf.available === true && downloadPdf.pages === 1,
       'Downloaded HTML also prints as one A4 page for the short example', { pages: downloadPdf.pages });
     await freshCtx.close();
+
+    // Popup blocked: embedded self-contained print frame fallback.
+    const requestsBeforeFallback = report.requests.length;
+    await page.evaluate(() => { window.__origOpenForTest = window.open; window.open = function () { return null; }; });
+    await page.locator('[data-s2-recap="export-print"]').click();
+    await page.waitForTimeout(150);
+    const fallbackInfo = await page.evaluate(() => {
+      const frame = document.querySelector('.s2-recap-print-frame');
+      const doc = frame && frame.contentDocument;
+      const status = document.querySelector('[data-s2-recap="export-status"]');
+      return {
+        exists: !!frame,
+        title: doc ? doc.title : null,
+        rows: doc ? doc.querySelectorAll('.s2-recap-sheet tbody tr').length : 0,
+        note: doc && doc.querySelector('.s2-recap-sheet-note') ? doc.querySelector('.s2-recap-sheet-note').textContent : null,
+        scripts: doc ? doc.querySelectorAll('script, img, svg').length : -1,
+        styleHasA4: doc && doc.querySelector('style') ? doc.querySelector('style').textContent.includes('size: A4') : false,
+        status: status ? status.getAttribute('data-state') : null,
+        statusText: status ? status.innerText.trim() : ''
+      };
+    });
+    await page.evaluate(() => { window.open = window.__origOpenForTest; });
+    check(fallbackInfo.exists && fallbackInfo.rows === 3 && fallbackInfo.note === HOSTILE &&
+      fallbackInfo.scripts === 0 && fallbackInfo.styleHasA4 && fallbackInfo.status === 'print-frame',
+      'Popup-blocked print falls back to an embedded self-contained print frame', fallbackInfo);
+    check(report.requests.length === requestsBeforeFallback,
+      'Embedded print fallback makes no network requests', { before: requestsBeforeFallback, after: report.requests.length });
 
     // Focus trap inside export dialog.
     await page.locator('[data-s2-recap="export-dialog"] [data-s2-recap="dialog-close"]').focus();
@@ -1504,6 +1622,13 @@ async function main() {
     await page.locator('[data-s2-recap="note"]').fill(PRESENTER_HOSTILE);
     await page.locator('[data-s2-recap="presenter-open"]').click();
     let p = await readPresenter(page);
+    const inertPresenter = await page.evaluate(() => {
+      const root = document.querySelector('[data-s2="recap"]');
+      const host = root.querySelector('[data-s2-recap="dialog-host"]');
+      return { inertChildren: Array.from(root.children).filter(c => c.hasAttribute('inert')).length, hostInert: host.hasAttribute('inert'), childCount: root.children.length };
+    });
+    check(inertPresenter.inertChildren === inertPresenter.childCount - 1 && inertPresenter.hostInert === false,
+      'Open presenter dialog makes background recap regions inert', inertPresenter);
     check(p && p.role === 'dialog' && p.ariaModal === 'true' && p.activeInside === true &&
       p.labelledBy && p.describedBy && p.closeLabel === 'Close (Esc)',
       'Presenter opens an accessible modal dialog with initial focus inside', p && { role: p.role, active: p.activeInside, close: p.closeLabel });
@@ -1568,8 +1693,9 @@ async function main() {
     await page.locator('[data-s2-recap="presenter-next"]').click();
     p = await readPresenter(page);
     let r = await readRecap(page);
-    check(p === null && r.activeElement === 'presenter-open',
-      'Finish closes presenter mode and returns focus to the Presenter button', { p, active: r.activeElement });
+    check(p === null && r.activeElement === 'presenter-open', 'Finish closes presenter mode and returns focus to the Presenter button', { p, active: r.activeElement });
+    const inertPresenterAfter = await page.evaluate(() => Array.from(document.querySelector('[data-s2="recap"]').children).filter(c => c.hasAttribute('inert')).length);
+    check(inertPresenterAfter === 0, 'Closing presenter removes inert from recap background regions', inertPresenterAfter);
     let listeners = await page.evaluate(() => window.__listenerCounts());
     check(Object.keys(listeners.document).length === 0, 'Closing presenter removes its document key listener', listeners.document);
 
@@ -1824,6 +1950,12 @@ async function main() {
       metric('layout_' + size.name, { docOverflow: layout.docOverflow, maxRight: Math.round(layout.maxRight), minTargetHeight: layout.minTargetHeight });
       await q.screenshot({ path: shotPath('s2-recap-responsive-' + size.name + '.png'), fullPage: true });
       report.screenshots.push('s2-recap-responsive-' + size.name + '.png');
+      if (size.name === '360') {
+        await q.locator('[data-s2-recap="timeline-section"]').scrollIntoViewIfNeeded();
+        await q.screenshot({ path: shotPath('s2-recap-mobile-timeline-360.png') });
+        report.screenshots.push('s2-recap-mobile-timeline-360.png');
+        await q.evaluate(() => window.scrollTo(0, 0));
+      }
     }
 
     // Export dialog on mobile 360.
@@ -1906,6 +2038,39 @@ async function main() {
 
 
   /* ============================================================ */
+  section('12. text contrast ratios for design tokens');
+  {
+    function luminance(hex) {
+      const v = hex.replace('#', '');
+      const rgb = [0, 2, 4].map(i => parseInt(v.slice(i, i + 2), 16) / 255).map(c => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+      return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    }
+    function contrast(a, b) {
+      const l1 = luminance(a), l2 = luminance(b);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    }
+    const pairs = [
+      ['ink on paper', '#1b1c1f', '#f6f6f4', 4.5],
+      ['muted on paper', '#5c5f65', '#f6f6f4', 4.5],
+      ['ink on white input', '#1b1c1f', '#ffffff', 4.5],
+      ['placeholder on white', '#6b6e74', '#ffffff', 4.5],
+      ['white on dark button', '#ffffff', '#202124', 4.5],
+      ['warn notice on paper', '#7a4510', '#f6f6f4', 4.5],
+      ['error notice on paper', '#8f2f1c', '#f6f6f4', 4.5],
+      ['consistent marker on paper', '#1d664b', '#f6f6f4', 3.0],
+      ['muted on pale preview', '#5c5f65', '#e8e9e6', 4.5],
+      ['ink on pale preview', '#1b1c1f', '#e8e9e6', 4.5]
+    ];
+    const ratios = {};
+    pairs.forEach(([name, fg, bg, min]) => {
+      const ratio = Math.round(contrast(fg, bg) * 100) / 100;
+      ratios[name] = ratio;
+      check(ratio >= min, 'Contrast ' + name + ' >= ' + min + ':1', { ratio, fg, bg, min });
+    });
+    metric('contrast', ratios);
+  }
+
+  /* ============================================================ */
   section('cleanup');
   {
     const counts = await page.evaluate(() => ({
@@ -1923,6 +2088,9 @@ async function main() {
     check(counts.probe.storage.local === 0 && counts.probe.storage.session === 0 &&
       counts.probe.fetch === 0 && counts.probe.xhr === 0,
       'Recap performs no fetch/XHR and writes no browser storage', counts.probe);
+    const cookieCheck = await page.evaluate(() => ({ cookie: document.cookie, local: window.localStorage.length, session: window.sessionStorage.length }));
+    check(cookieCheck.cookie === '' && cookieCheck.local === 0 && cookieCheck.session === 0,
+      'Recap sets no cookies and leaves browser storage empty', cookieCheck);
     check(report.blockedRequests.length === 0, 'No non-loopback requests were attempted', report.blockedRequests);
     check(consoleErrors.length === 0, 'No browser console errors or page errors occurred', consoleErrors);
   }

@@ -291,18 +291,30 @@
     return null;
   }
 
-  /* A regression pair is an earlier "Agrees with OUT" followed later by any
-   * non-agreeing classification. It describes the recorded sequence only. */
+  /* Regression pairs describe the recorded sequence only:
+   * - agreement: an earlier "Agrees with OUT" followed later by any non-agreeing result
+   * - ambiguity: with no earlier agreement before that point, an informative result
+   *   (Closer to IN / Outside both bands) followed later by "Fits both bands". */
   function findRegressions(chrono) {
     var out = [];
     for (var j = 1; j < chrono.length; j += 1) {
       if (chrono[j].verdict === 'consistent') continue;
+      var found = null;
       for (var i = j - 1; i >= 0; i -= 1) {
         if (chrono[i].verdict === 'consistent') {
-          out.push({ from: chrono[i], to: chrono[j] });
+          found = { kind: 'agreement', from: chrono[i], to: chrono[j] };
           break;
         }
       }
+      if (!found && chrono[j].verdict === 'inconclusive') {
+        for (var k = j - 1; k >= 0; k -= 1) {
+          if (chrono[k].verdict !== 'inconclusive') {
+            found = { kind: 'ambiguity', from: chrono[k], to: chrono[j] };
+            break;
+          }
+        }
+      }
+      if (found) out.push(found);
     }
     return out;
   }
@@ -365,8 +377,14 @@
     var after = analysis.regressions.filter(function (pair) { return pair.to.seq > prog.to.seq; });
     if (after.length) {
       if (analysis.latestRegression && analysis.latestRegression.to.seq === analysis.latest.seq) {
-        text += ' The latest check, Attempt ' + analysis.latest.seq + ', was classified as ' + verdictLabel(analysis.latest.verdict) +
-          ', so the record does not end in agreement.';
+        if (analysis.latestRegression.kind === 'ambiguity') {
+          text += ' The latest check, Attempt ' + analysis.latest.seq + ', fit both simulated bands, so the record returned to an ambiguous comparison.';
+        } else {
+          text += ' The latest check, Attempt ' + analysis.latest.seq + ', was classified as ' + verdictLabel(analysis.latest.verdict) +
+            ', so the record does not end in agreement.';
+        }
+      } else if (after[0].kind === 'ambiguity') {
+        text += ' A later check, Attempt ' + after[0].to.seq + ', fit both simulated bands, a step back from the earlier comparison.';
       } else {
         text += ' A later check, Attempt ' + after[0].to.seq + ', was classified as ' + verdictLabel(after[0].to.verdict) +
           ', a step back from agreement.';
@@ -408,6 +426,16 @@
     }
     if (analysis.latestRegression) {
       var lr = analysis.latestRegression;
+      if (lr.kind === 'ambiguity') {
+        return {
+          kind: 'regression-latest',
+          title: 'The record returns to ambiguity',
+          detail: 'Attempt ' + lr.from.seq + ' at ' + settingsPhrase(lr.from) + ' was classified as ' + verdictLabel(lr.from.verdict) +
+            '. The latest check, Attempt ' + lr.to.seq + ' at ' + settingsPhrase(lr.to) +
+            ', fit both simulated bands, so the comparison became ambiguous again. That is a regression in the recorded sequence. ' +
+            'No ambiguous-to-informative or closer-to-IN-to-agrees-with-OUT progression is supported.'
+        };
+      }
       return {
         kind: 'regression-latest',
         title: 'The record steps back from agreement',
@@ -418,6 +446,14 @@
     }
     if (analysis.regressions.length) {
       var reg = analysis.regressions[0];
+      if (reg.kind === 'ambiguity') {
+        return {
+          kind: 'regression-other',
+          title: 'Mixed record, no tracked progression',
+          detail: 'Attempt ' + reg.from.seq + ' was classified as ' + verdictLabel(reg.from.verdict) + ', then Attempt ' + reg.to.seq +
+            ' fit both simulated bands (a step back to an ambiguous comparison). The record does not show an ambiguous-to-informative or closer-to-IN-to-agrees-with-OUT progression.'
+        };
+      }
       return {
         kind: 'regression-other',
         title: 'Mixed record, no tracked progression',
@@ -971,7 +1007,7 @@
       var text = '';
       if (state.status === 'loading') text = 'Practice is loading. This recap lists only checks already recorded in this session.';
       else if (state.status === 'invalid') text = 'The current circuit values are invalid. Recorded checks remain below; replay stays off until Practice accepts the settings.';
-      else if (state.status === 'error') text = 'Practice reported an error. Recorded checks remain available here.';
+      else if (state.status === 'error') text = 'Practice reported an error. Recorded checks remain available here; replay is off until Practice is ready.';
       if (text) {
         notice.textContent = text;
         notice.hidden = false;
@@ -1426,7 +1462,7 @@
       }
       if (dialogState) {
         if (!isActive()) closeDialog(false);
-        else if (dialogState.type === 'export') refreshExportDialog();
+        else if (dialogState.type === 'export') refreshExportDialog(true);
         else if (dialogState.type === 'presenter') refreshPresenter();
       }
     }
@@ -1516,11 +1552,20 @@
       }
     }
 
+    function setBackgroundInert(on) {
+      Array.prototype.forEach.call(rootEl.children, function (child) {
+        if (child === els.dialogHost) return;
+        if (on) child.setAttribute('inert', '');
+        else child.removeAttribute('inert');
+      });
+    }
+
     function closeDialog(restoreFocus) {
       if (!dialogState) return;
       var opener = dialogState.opener;
       dialogState = null;
       els.dialogHost.replaceChildren();
+      setBackgroundInert(false);
       document.removeEventListener('keydown', onDocKeydown, false);
       if (restoreFocus && opener && opener.isConnected && isActive()) {
         try { opener.focus({ preventScroll: false }); } catch (error) { try { opener.focus(); } catch (e2) { /* ignore */ } }
@@ -1551,6 +1596,7 @@
       els.dialogHost.replaceChildren(overlay);
       dialogState.overlay = overlay;
       dialogState.dialog = dialog;
+      setBackgroundInert(true);
       if (type === 'presenter') buildPresenterDialog(dialog);
       else buildExportDialog(dialog);
       document.addEventListener('keydown', onDocKeydown, false);
@@ -1636,7 +1682,7 @@
     function buildPresenterDialog(dialog) {
       var dhead = makeEl('div', 's2-recap-dialog-head');
       var titleBlock = makeEl('div', 's2-recap-dialog-title');
-      titleBlock.appendChild(makeEl('span', 's2-recap-kicker', 'Presenter mode \u00b7 30 seconds'));
+      titleBlock.appendChild(makeEl('span', 's2-recap-kicker', 'Presenter \u00b7 30 seconds'));
       dhead.appendChild(titleBlock);
       var closeBtn = makeButton('Close (Esc)', 's2-recap-btn s2-recap-btn-quiet', 'close');
       closeBtn.setAttribute('data-s2-recap', 'dialog-close');
@@ -1820,15 +1866,17 @@
       refreshExportDialog();
     }
 
-    function refreshExportDialog() {
+    function refreshExportDialog(preserveStatus) {
       if (!dialogState || dialogState.type !== 'export' || !dialogState.dialog) return;
       var dialog = dialogState.dialog;
       var model = currentModel;
       var pair = model ? model.pair : null;
       var n = model ? model.n : 0;
+      var previousScope = dialogState.scope;
       if (dialogState.scope === 'selected' && !pair) dialogState.scope = 'all';
       if (dialogState.scope === 'latest' && n === 0) dialogState.scope = 'all';
       if (!n) dialogState.scope = 'all';
+      if (previousScope !== dialogState.scope) preserveStatus = false;
       var radios = dialog._radios;
       radios.all.span.textContent = 'All checks (' + n + ')';
       radios.selected.input.disabled = !pair;
@@ -1848,7 +1896,9 @@
       }
       var exportModel = buildExportModel(model, dialogState.scope);
       dialog._preview.replaceChildren(buildSheet(document, model, exportModel));
-      setExportStatus(exportModel.scopeLabel + '. Preview is local; nothing leaves this page.', 'ready');
+      if (!preserveStatus) {
+        setExportStatus(exportModel.scopeLabel + '. Preview is local; nothing leaves this page.', 'ready');
+      }
     }
 
     function fillDocumentChrome(doc, withToolbar) {
