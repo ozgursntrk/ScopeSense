@@ -609,6 +609,48 @@ def act(req, pk, action):
         from .trace import transfer
 
         return Response(transfer(filedata(req), json.loads(d["options"])))
+    if action in ("scope-channels", "scope-transfer", "bode-analyze", "bode-compare", "bode-sweep"):
+        from . import bode_service
+
+        if not req.user.is_staff and locked:
+            existing = Session.objects.filter(student=req.user, lab=lab).first()
+            if _exam_submitted(lab, existing or Session(student=req.user, lab=lab)):
+                raise ValueError("This exam has already been submitted.")
+        if action == "scope-channels":
+            return Response(bode_service.discover_channels(filedata(req)))
+        if action == "scope-transfer":
+            if not req.user.is_staff and locked and not pol["allow_photo_metrics"]:
+                raise PermissionDenied("Automatic oscilloscope measurement is disabled in this exam.")
+            return Response(
+                bode_service.analyze_csv_transfer(
+                    filedata(req), d.get("input_channel"), d.get("output_channel")
+                )
+            )
+        theory_ac = None if hide else (ref.get("ac") if isinstance(ref, dict) else None)
+        if action == "bode-sweep":
+            if not req.user.is_staff and locked and not pol["allow_photo_metrics"]:
+                raise PermissionDenied("Automatic oscilloscope measurement is disabled in this exam.")
+            uploads = req.FILES.getlist("files") or req.FILES.getlist("file")
+            return Response(
+                bode_service.sweep_csv_measurements(
+                    uploads,
+                    input_channel=d.get("input_channel"),
+                    output_channel=d.get("output_channel"),
+                    frequencies=d.get("frequencies"),
+                    circuit_type=d.get("circuit_type", "auto"),
+                    theory_ac=theory_ac,
+                    hide_theory=hide,
+                    **bode_service.tolerance_options(d),
+                )
+            )
+        return Response(
+            bode_service.analyze_measurements(
+                d,
+                theory_ac=theory_ac,
+                hide_theory=hide,
+                compare=action == "bode-compare",
+            )
+        )
     if action == "diagram":
         from resvg_py import svg_to_bytes
 
