@@ -11,6 +11,7 @@ import math
 import re
 from collections import Counter, defaultdict
 
+from . import value_evidence
 from .circuit_graph import (
     add_component,
     add_junction,
@@ -2261,103 +2262,11 @@ def _inferred_crossing_junctions(graph, segments, base_junctions, ground_points)
 
 def join_component_labels(labels):
     """Join split designators and unit suffixes without swallowing prose."""
-    runs = []
-    for label in labels:
-        text = label["text"].strip()
-        if not text or len(text) > 30:
-            continue
-        runs.append({
-            "id": label["id"],
-            "text": text,
-            "x": label["bbox"][0],
-            "y": label["bbox"][1],
-            "right": label["bbox"][2],
-            "top": label["bbox"][3],
-        })
-    runs.sort(key=lambda run: (run["x"], -run["y"]))
-    used = set()
-    merged = []
-    start_re = re.compile(r"^[RCLDQMUVIGB]|^[a-z]$|^[β\d.+-]")
-    for i, run in enumerate(runs):
-        if i in used or not start_re.match(run["text"]):
-            continue
-        used.add(i)
-        text = run["text"]
-        x, y, right, top = run["x"], run["y"], run["right"], run["top"]
-        for _ in range(4):
-            candidates = []
-            for j, other in enumerate(runs):
-                if j in used or other["id"] == run["id"]:
-                    continue
-                if not (right - 2.5 <= other["x"] <= right + 3.2):
-                    continue
-                if abs(other["y"] - y) > 4.6 and abs(other["y"] - run["y"]) > 4.6:
-                    continue
-                if other["right"] <= right + 0.35:
-                    continue
-                if len(other["text"]) > 4:
-                    continue
-                if other["right"] - x > 38:
-                    continue
-                candidates.append((abs(right - other["x"]) + abs(other["y"] - run["y"]) * 0.25, j))
-            if not candidates:
-                break
-            _, j = min(candidates)
-            other = runs[j]
-            text += other["text"]
-            right = max(right, other["right"])
-            top = max(top, other["top"])
-            used.add(j)
-            # A complete reference designator (M1, R2, QA...) must not absorb
-            # the next adjacent label (M2, value, polarity word).
-            if re.fullmatch(r"[A-Za-z]{1,3}\d{1,4}", text):
-                break
-        merged.append({"text": text, "bbox": (x, y, right, top)})
-    for i, run in enumerate(runs):
-        if i not in used:
-            merged.append({"text": run["text"], "bbox": (run["x"], run["y"], run["right"], run["top"])})
-    # Deduplicate identical text/bbox pairs produced by the join above.
-    result = []
-    seen = set()
-    for item in merged:
-        key = (item["text"], tuple(round(v, 1) for v in item["bbox"]))
-        if key not in seen:
-            seen.add(key)
-            result.append(item)
-    return result
+    return value_evidence.join_component_labels(labels)
 
 
 def _normalize_value(text, kind):
-    t = text.strip().replace("Ω", "").replace("Ω", "").replace("µ", "u").replace("μ", "u")
-    t = t.replace("ohms", "").replace("Ohm", "").replace("OHM", "").replace("ohm", "")
-    t = t.strip()
-    if kind == "R":
-        m = re.fullmatch(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*([pnumkKMGT]?)\s*(?:[Oo]hm)?", t)
-        if not m:
-            return None
-        number, prefix = m[1], m[2]
-        if not prefix and "." not in number and len(number) == 1:
-            # Bare pin/table numbers are not resistor values.
-            return None
-        if prefix == "M":
-            prefix = "meg"
-        return number + prefix.lower()
-    if kind == "C":
-        m = re.fullmatch(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*([pnumkKMGT]?)\s*F?", t)
-        if not m:
-            return None
-        number, prefix = m[1], m[2]
-        if not prefix and "." not in number and len(number) == 1:
-            return None
-        if prefix == "M":
-            prefix = "meg"
-        return number + prefix.lower()
-    if kind == "L":
-        m = re.fullmatch(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*([pnumkKMGT]?)\s*H?", t)
-        if not m:
-            return None
-        return m[1] + (m[2].lower() if m[2] != "M" else "meg")
-    return None
+    return value_evidence.normalize_value(text, kind)
 
 
 ID_PATTERNS = {
@@ -2377,136 +2286,28 @@ def _label_distance(label, bbox, kind):
     return _point_bbox_dist((cx, cy), bbox)
 
 
-def attach_component_labels(components, labels):
+def attach_component_labels(
+    components, labels, *, tables=None, context_labels=None, figure_bbox=None
+):
     """Attach unique printed IDs/values; ambiguous labels stay unknown."""
-    for component in components:
-        component.pop("_value_claims", None)
-        component.pop("_ambiguous_value", None)
-        component["_printed_id"] = (
-            component.get("_printed_id") or component.get("designator")
-        )
-        component["_printed_value"] = None
-    joined = join_component_labels(labels)
-
-    def nearest(item, kind):
-        label_box = item["bbox"]
-        scored = []
-        for ci, component in enumerate(components):
-            if component["kind"] != kind:
-                continue
-            box = component["bbox"]
-            dx = max(0.0, box[0] - label_box[2], label_box[0] - box[2])
-            dy = max(0.0, box[1] - label_box[3], label_box[1] - box[3])
-            dist = math.hypot(dx, dy)
-            limit = max(36.0, 1.8 * max(box[2] - box[0], box[3] - box[1]))
-            if dist <= limit:
-                scored.append((dist, ci, box))
-        if not scored:
-            return None
-        scored.sort(key=lambda row: row[0])
-        if len(scored) > 1 and scored[1][0] - scored[0][0] < 2.5:
-            return None
-        return scored[0][0], scored[0][1]
-
-    # Values require an explicit unit, prefix or decimal point.  Bare pin
-    # numbers and course years therefore never become component values.
-    value_hits = []
-    forced_kind = None
-    for item in joined:
-        text = item["text"].strip()
-        if not re.search(r"\d", text):
-            continue
-        forced_kind = None
-        if "Ω" in text or "Ω" in text or re.search(r"(?i)ohm", text):
-            forced_kind = "R"
-        elif re.search(r"(?i)F$", text):
-            forced_kind = "C"
-        elif re.search(r"(?i)H$", text):
-            forced_kind = "L"
-        elif re.search(r"(?i)[VvAaWw]$", text):
-            continue
-        candidates = [forced_kind] if forced_kind else ["R", "C", "L"]
-        for kind in candidates:
-            if kind == "R" and not re.search(r"(?:[kKMGTpnum]|\.\d|\d\.|Ω|Ω|[Oo]hm)", text):
-                continue
-            if kind == "C" and not re.search(r"(?:[pnumkKMGT]|\.\d|\d\.|F)", text):
-                continue
-            if kind == "L" and not re.search(r"(?:[pnumkMGT]|\.\d|\d\.|H)", text):
-                continue
-            value = _normalize_value(text, kind)
-            if value is None or value.startswith("-"):
-                continue
-            near = nearest(item, kind)
-            if near is None:
-                continue
-            dist, ci = near
-            value_hits.append((dist, ci, value, kind, item))
-    # Resolve values to nearest compatible component, uniquely.
-    value_hits.sort(key=lambda row: row[0])
-    claimed_values = {}
-    ambiguous_values = set()
-    for dist, ci, value, kind, item in value_hits:
-        # A label almost equally close to another component's kind is ambiguous.
-        rival = next(
-            (
-                row for row in value_hits
-                if row[4] is item and row[1] != ci and abs(row[0] - dist) < 2.5
-            ),
-            None,
-        )
-        if rival is not None:
-            ambiguous_values.update((ci, rival[1]))
-            continue
-        if ci in ambiguous_values:
-            continue
-        if ci in claimed_values and claimed_values[ci] != value:
-            ambiguous_values.add(ci)
-            claimed_values.pop(ci, None)
-            continue
-        if ci not in claimed_values:
-            claimed_values[ci] = value
-            item["_claimed_value"] = True
-    for ci, component in enumerate(components):
-        if ci in ambiguous_values:
-            component["_ambiguous_value"] = True
-        elif ci in claimed_values:
-            component["_printed_value"] = claimed_values[ci]
-
-    # IDs by kind: every candidate must name one unique nearest component.
-    id_hits = []
-    for label_index, item in enumerate(joined):
-        text = item["text"].strip()
-        if not text or len(text) > 10:
-            continue
-        for kind, pattern in ID_PATTERNS.items():
-            if re.fullmatch(pattern, text):
-                near = nearest(item, kind)
-                if near is not None:
-                    dist, ci = near
-                    id_hits.append((dist, ci, text, kind, label_index))
-                break
-    # Global greedy assignment: closer labels win their component, so port
-    # annotations such as Rout/Rin cannot steal a component from its real
-    # designator just because they were iterated first.
-    id_hits.sort(key=lambda row: row[0])
-    claimed_components = {}
-    used_labels = set()
-    for dist, ci, text, kind, label_index in id_hits:
-        if label_index in used_labels or ci in claimed_components:
-            continue
-        used_labels.add(label_index)
-        claimed_components[ci] = text
-    for ci, text in claimed_components.items():
-        if not components[ci].get("_printed_id"):
-            components[ci]["_printed_id"] = text
-    return claimed_components
+    return value_evidence.attach_printed_labels(
+        components,
+        labels,
+        tables=tables,
+        context_labels=context_labels,
+        figure_bbox=figure_bbox,
+    )
 
 
-def _assign_component_names(graph, components, logger=None):
+def _assign_component_names(
+    graph, components, logger=None, *, local_tables=None, figure_bbox=None
+):
     """Set unique graph component IDs and values after label matching."""
     labels = graph.get("labels_internal", [])
     if labels:
-        attach_component_labels(components, labels)
+        attach_component_labels(
+            components, labels, tables=local_tables, figure_bbox=figure_bbox
+        )
     used_ids = set()
     # Positional ordering mirrors the established trace convention:
     # kind then left-to-right by leftmost pin, then top-to-bottom.
@@ -2745,7 +2546,7 @@ def _rebuild_graph_nets(graph):
     graph["nets"] = sorted(nets.values(), key=lambda n: (n["name"] != "0", n["name"]))
 
 
-def _trace_figure(figure, page, fig_index, page_size):
+def _trace_figure(figure, page, fig_index, page_size, *, local_tables=None):
     active = [dict(s) for s in figure["drawable"]]
     # Local ids are unique; use fresh sequential IDs for recognizers.
     for new_id, stroke in enumerate(active):
@@ -2893,7 +2694,9 @@ def _trace_figure(figure, page, fig_index, page_size):
     # Label attachment uses the figure's labels.
     graph["labels_internal"] = labels
     figure["count"] = figure.get("count", 1)
-    _assign_component_names(graph, components)
+    _assign_component_names(
+        graph, components, local_tables=local_tables, figure_bbox=figure.get("bbox")
+    )
     graph.pop("labels_internal", None)
 
     # Add components to graph (before & after net resolution).
@@ -2903,6 +2706,9 @@ def _trace_figure(figure, page, fig_index, page_size):
         for sid in c.get("strokes", []):
             if not any(e.get("stroke") == sid for e in evidence):
                 evidence.append({"kind": "stroke", "stroke": sid})
+        for printed in c.get("_printed_evidence") or []:
+            if printed and printed not in evidence:
+                evidence.append(dict(printed))
         add_component(
             graph,
             c["id"],
@@ -2921,10 +2727,17 @@ def _trace_figure(figure, page, fig_index, page_size):
             graph["components"][-1]["designator"] = c["designator"]
         if not c.get("value") or c.get("value") == "?":
             if c["kind"] in "RCLVIE":
+                if c.get("_ambiguous_value"):
+                    message = (
+                        f"{c['id']} has conflicting or ambiguous printed values; "
+                        "enter it during review."
+                    )
+                else:
+                    message = f"{c['id']} has no printed value; enter it during review."
                 add_unknown(
                     graph,
                     "missing_value",
-                    f"{c['id']} has no printed value; enter it during review.",
+                    message,
                     component=c["id"],
                 )
 
@@ -3233,13 +3046,50 @@ def _trace_figure(figure, page, fig_index, page_size):
 def trace_geometry(geom, page=1):
     """Trace all figures on one extracted page geometry."""
     figures = segment_figures(geom)
+    page_labels = []
+    for index, raw in enumerate(geom.get("labels", [])):
+        label = dict(raw)
+        label["id"] = index
+        label["bbox"] = tuple(float(v) for v in raw.get("bbox", (0, 0, 0, 0)))
+        page_labels.append(label)
+    if figures and page_labels:
+        # Give each nearby label to its uniquely nearest figure.  This keeps a
+        # value label at a shared boundary from leaking into another diagram
+        # that reuses the same printed designator.
+        figure_boxes = [figure["bbox"] for figure in figures]
+        owners = {}
+        for label in page_labels:
+            center = _bbox_center(label["bbox"])
+            distances = sorted(
+                (_point_bbox_dist(center, box), fi)
+                for fi, box in enumerate(figure_boxes)
+            )
+            if distances[0][0] > 24.0:
+                continue
+            if len(distances) > 1 and distances[1][0] - distances[0][0] <= 1.0:
+                continue
+            owners[label["id"]] = distances[0][1]
+        for fi, figure in enumerate(figures):
+            figure["labels"] = [
+                label
+                for label in figure.get("labels", [])
+                if owners.get(label.get("id")) == fi
+            ]
+    page_tables = value_evidence.extract_value_tables(page_labels) if page_labels else []
+    table_map = value_evidence.map_tables_to_figures(
+        page_tables, [figure["bbox"] for figure in figures]
+    )
     results = []
     diagnostics = []
     for index, figure in enumerate(figures, 1):
         figure["count"] = len(figures)
         figure["id"] = f"figure-{index}"
         result, info = _trace_figure(
-            figure, page, index, (geom.get("width", 0), geom.get("height", 0))
+            figure,
+            page,
+            index,
+            (geom.get("width", 0), geom.get("height", 0)),
+            local_tables=table_map.get(index - 1, []),
         )
         if result:
             result["figure"] = f"Figure {index}"
