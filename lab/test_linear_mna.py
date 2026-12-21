@@ -204,3 +204,47 @@ class LinearMNATests(SimpleTestCase):
         self.assertEqual(conflict["status"], "inconsistent")
         self.assertFalse(conflict["consistent"])
         self.assertTrue(conflict["issues"])
+
+    def test_validation_bench_generation_covers_valid_and_faulty_circuits(self):
+        from tools import linear_validation_bench as bench
+
+        first = bench.generate_variations(count=500, seed=bench.DEFAULT_SEED)
+        second = bench.generate_variations(count=500, seed=bench.DEFAULT_SEED)
+        self.assertGreaterEqual(len(first), 500)
+        self.assertEqual(
+            [(v["id"], v["netlist"], v["expected_fault"]) for v in first],
+            [(v["id"], v["netlist"], v["expected_fault"]) for v in second],
+        )
+        self.assertTrue(any(not v["expected_fault"] for v in first))
+        self.assertTrue(any(v["expected_fault"] for v in first))
+        self.assertEqual(
+            set(v["mutation_type"] for v in first if v["expected_fault"]),
+            set(bench.FAULT_KINDS),
+        )
+        # Different node names, values and source polarities are generated.
+        self.assertGreater(len({v["netlist"] for v in first}), 450)
+
+    def test_validation_bench_classification_and_ngspice_comparison(self):
+        from tools import linear_validation_bench as bench
+
+        variations = bench.generate_variations(count=500, seed=bench.DEFAULT_SEED)
+        report = bench.evaluate(variations, ngspice_samples=3)
+        self.assertGreaterEqual(report["total"], 500)
+        self.assertGreater(report["valid_total"], 200)
+        self.assertGreater(report["faulty_total"], 200)
+        self.assertGreaterEqual(
+            report["classification"]["overall"]["accuracy"], 0.95
+        )
+        ng = report["ngspice"]
+        self.assertEqual(ng["requested_samples"], 3)
+        self.assertEqual(ng["successful_samples"], 3)
+        self.assertEqual(ng["failed_samples"], [])
+        self.assertLess(ng["max_node_voltage_error"], 1e-6)
+        self.assertLess(ng["max_branch_current_error"], 1e-6)
+        self.assertLess(ng["max_kcl_residual_mna"], 1e-6)
+        self.assertLess(ng["max_power_balance_error_mna"], 1e-6)
+        self.assertLess(ng["max_kcl_residual_ngspice"], 1e-6)
+        self.assertLess(ng["max_power_balance_error_ngspice"], 1e-6)
+        text = bench.format_report(report)
+        self.assertIn("ngspice comparison", text)
+        self.assertIn("Overall classification accuracy", text)
