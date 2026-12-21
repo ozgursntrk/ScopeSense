@@ -24,6 +24,60 @@ def _component(kind, bbox, pins):
     return {"kind": kind, "bbox": bbox, "pins": pins}
 
 
+class GapGuardStressSuiteTests(SimpleTestCase):
+    def test_stress_generator_is_deterministic_and_large_enough(self):
+        from tools import gap_guard_bench
+
+        first = gap_guard_bench.build_variation_specs()
+        second = gap_guard_bench.build_variation_specs()
+        self.assertGreaterEqual(len(first), 500)
+        self.assertEqual(
+            [(item["id"], item["seed"], item["transform"]) for item in first],
+            [(item["id"], item["seed"], item["transform"]) for item in second],
+        )
+        self.assertEqual(
+            len({item["id"] for item in first}), len(first)
+        )
+        families = {item["family"] for item in first}
+        for required in (
+            "component_gap_capacitor",
+            "component_gap_resistor",
+            "component_gap_inductor",
+            "component_gap_diode",
+            "l_slack",
+            "t_slack",
+            "collinear_slack",
+            "threshold_true_repair",
+            "threshold_open_gap",
+            "crossing_no_dot",
+            "crossing_dot",
+            "short_complete_capacitor",
+            "close_components_open",
+            "chained_fragment_open",
+            "chain_hop_open",
+        ):
+            self.assertIn(required, families)
+        end_to_end = gap_guard_bench._build_end_to_end_specs()
+        self.assertGreaterEqual(len(end_to_end), 50)
+        self.assertEqual(
+            len({item["id"] for item in end_to_end}), len(end_to_end)
+        )
+
+    def test_all_guard_stress_fixtures_pass(self):
+        from tools import gap_guard_bench
+
+        specs = gap_guard_bench.build_variation_specs()
+        rows = gap_guard_bench.evaluate_guard_fixtures(specs)
+        summary = gap_guard_bench.summarize_guard(rows)
+        self.assertEqual(summary["variations"], len(specs))
+        self.assertEqual(summary["bridge_fp"], 0, summary["by_category"])
+        self.assertEqual(summary["bridge_fn"], 0, summary["by_category"])
+        self.assertEqual(summary["component_short_false_connections"], 0)
+        self.assertEqual(summary["connectivity_exact_count"], len(specs))
+        self.assertEqual(summary["pin_correct"], summary["pin_total"])
+        self.assertGreater(summary["bridge_tp"], 0)
+
+
 class GapGuardRepairTests(SimpleTestCase):
     def test_legacy_signature_repairs_corner_t_and_collinear_slack(self):
         segments = [
