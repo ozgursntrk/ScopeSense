@@ -1,0 +1,993 @@
+/* ScopeSense Sprint 2 - Predict (branch 03 challenge)
+ * Every rule is scoped under [data-s2="challenge"]. Class names use s2-challenge-.
+ * Quiet paper surface, graphite test surface, orange output trace accent.
+ */
+
+[data-s2="challenge"] {
+  --s2-challenge-ink: #1b1c1f;
+  --s2-challenge-muted: #5c5f65;
+  --s2-challenge-line: #d7d7d4;
+  --s2-challenge-paper: #f6f6f4;
+  --s2-challenge-accent: #e9541e;
+  --s2-challenge-scope: #191b1e;
+  --s2-challenge-in: #d8dce2;
+  --s2-challenge-out: #ff7847;
+  --s2-challenge-pale: #e8e9e6;
+  --s2-challenge-pale-line: #d8d9d6;
+  --s2-challenge-dark-btn: #202124;
+  --s2-challenge-warn: #7a4510;
+  --s2-challenge-warn-line: #c9792b;
+  --s2-challenge-ok: #1d664b;
+  --s2-challenge-ok-line: #298664;
+  --s2-challenge-error: #8f2f1c;
+  --s2-challenge-error-line: #b5462c;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 0 8px;
+  background: var(--s2-challenge-paper);
+  color: var(--s2-challenge-ink);
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 15px;
+  line-height: 1.48;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+[data-s2="challenge"][hidden] {
+  display: none !important;
+}
+
+[data-s2="challenge"] *,
+[data-s2="challenge"] *::before,
+[data-s2="challenge"] *::after {
+  box-sizing: border-box;
+}
+
+[data-s2="challenge"] [hidden] {
+  display: none !important;
+}
+
+[data-s2="challenge"] p,
+[data-s2="challenge"] h2,
+[data-s2="challenge"] h3,
+[data-s2="challenge"] fieldset,
+[data-s2="challenge"] legend {
+  margin: 0;
+  padding: 0;
+  font-family: inherit;
+}
+
+[data-s2="challenge"] p {
+  color: var(--s2-challenge-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+[data-s2="challenge"] h2,
+[data-s2="challenge"] h3 {
+  color: var(--s2-challenge-ink);
+  font-weight: 600;
+  letter-spacing: -0.3px;
+}
+
+[data-s2="challenge"] fieldset {
+  min-width: 0;
+  border: 0;
+}
+
+[data-s2="challenge"] svg {
+  display: block;
+  max-width: 100%;
+}
+
+[data-s2="challenge"] button {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--s2-challenge-ink);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+[data-s2="challenge"] button:hover {
+  background: #e6e6e3;
+}
+
+[data-s2="challenge"] button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+[data-s2="challenge"] button:focus-visible,
+[data-s2="challenge"] input:focus-visible,
+[data-s2="challenge"] [tabindex]:focus-visible {
+  outline: 2px solid var(--s2-challenge-ink);
+  outline-offset: 2px;
+}
+
+[data-s2="challenge"] .s2-challenge-shell {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Header ---------------------------------------------------------------- */
+
+[data-s2="challenge"] .s2-challenge-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--s2-challenge-line);
+}
+
+[data-s2="challenge"] .s2-challenge-head-copy {
+  min-width: 0;
+  max-width: 680px;
+}
+
+[data-s2="challenge"] .s2-challenge-kicker {
+  margin: 0 0 4px;
+  color: var(--s2-challenge-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+[data-s2="challenge"] .s2-challenge-title {
+  margin: 0;
+  font-size: clamp(24px, 2.5vw, 32px);
+  line-height: 1.12;
+  letter-spacing: -0.8px;
+}
+
+[data-s2="challenge"] .s2-challenge-title:focus {
+  outline: none;
+}
+
+[data-s2="challenge"] .s2-challenge-sub {
+  margin-top: 6px;
+  font-size: 15px;
+}
+
+[data-s2="challenge"] .s2-challenge-head-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+[data-s2="challenge"] .s2-challenge-step {
+  display: block;
+  color: var(--s2-challenge-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.35;
+}
+
+[data-s2="challenge"] .s2-challenge-btn {
+  border-color: var(--s2-challenge-line);
+  background: transparent;
+  white-space: normal;
+}
+
+[data-s2="challenge"] .s2-challenge-btn--primary {
+  border-color: var(--s2-challenge-dark-btn);
+  background: var(--s2-challenge-dark-btn);
+  color: #ffffff;
+}
+
+[data-s2="challenge"] .s2-challenge-btn--primary:hover {
+  background: #2d2f34;
+  border-color: #2d2f34;
+}
+
+[data-s2="challenge"] .s2-challenge-btn--ghost {
+  border-color: var(--s2-challenge-line);
+  background: transparent;
+}
+
+[data-s2="challenge"] .s2-challenge-btn--compact {
+  padding: 0 12px;
+}
+
+/* Notice ---------------------------------------------------------------- */
+
+[data-s2="challenge"] .s2-challenge-notice {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--s2-challenge-ink);
+  background: var(--s2-challenge-pale);
+  color: var(--s2-challenge-ink);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+[data-s2="challenge"] .s2-challenge-notice--warn {
+  border-left-color: var(--s2-challenge-warn-line);
+  background: #f5ece2;
+  color: var(--s2-challenge-warn);
+}
+
+/* Content and shared head bits ------------------------------------------ */
+
+[data-s2="challenge"] .s2-challenge-content {
+  margin-top: 16px;
+  min-width: 0;
+}
+
+[data-s2="challenge"] .s2-challenge-panel,
+[data-s2="challenge"] .s2-challenge-state {
+  min-width: 0;
+}
+
+[data-s2="challenge"] .s2-challenge-round-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+[data-s2="challenge"] .s2-challenge-question {
+  margin: 4px 0 8px;
+  font-size: clamp(20px, 2vw, 24px);
+  line-height: 1.2;
+  letter-spacing: -0.4px;
+}
+
+[data-s2="challenge"] .s2-challenge-prompt {
+  margin-top: 4px;
+  color: var(--s2-challenge-ink);
+  font-size: 16px;
+  line-height: 1.52;
+  max-width: 760px;
+}
+
+[data-s2="challenge"] .s2-challenge-hint {
+  margin-top: 10px;
+  color: var(--s2-challenge-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+[data-s2="challenge"] .s2-challenge-label {
+  display: block;
+  color: var(--s2-challenge-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.35;
+}
+
+[data-s2="challenge"] .s2-challenge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* Prediction options ---------------------------------------------------- */
+
+[data-s2="challenge"] .s2-challenge-options {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  max-width: 680px;
+}
+
+[data-s2="challenge"] .s2-challenge-option {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--s2-challenge-line);
+  border-radius: 6px;
+  background: #fbfbfa;
+  color: var(--s2-challenge-ink);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+}
+
+[data-s2="challenge"] .s2-challenge-option:hover {
+  background: var(--s2-challenge-pale);
+}
+
+[data-s2="challenge"] .s2-challenge-option--selected {
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px var(--s2-challenge-ink);
+  font-weight: 600;
+}
+
+[data-s2="challenge"] .s2-challenge-option-mark {
+  flex: 0 0 auto;
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--s2-challenge-muted);
+  border-radius: 50%;
+  background: transparent;
+}
+
+[data-s2="challenge"] .s2-challenge-option--selected .s2-challenge-option-mark {
+  border-color: var(--s2-challenge-ink);
+}
+
+[data-s2="challenge"] .s2-challenge-option--selected .s2-challenge-option-mark::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--s2-challenge-ink);
+}
+
+[data-s2="challenge"] .s2-challenge-option-text {
+  min-width: 0;
+}
+
+[data-s2="challenge"] .s2-challenge-reading-badge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--s2-challenge-ink);
+  background: var(--s2-challenge-pale);
+  max-width: 680px;
+}
+
+[data-s2="challenge"] .s2-challenge-reading-badge strong {
+  color: var(--s2-challenge-ink);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+[data-s2="challenge"] .s2-challenge-reading-badge > span:last-child {
+  color: var(--s2-challenge-muted);
+  font-size: 13px;
+}
+
+/* Cutoff experiment ----------------------------------------------------- */
+
+[data-s2="challenge"] .s2-challenge-mode-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+[data-s2="challenge"] .s2-challenge-mode {
+  min-height: 44px;
+  border-color: var(--s2-challenge-line);
+  background: transparent;
+  padding: 0 14px;
+}
+
+[data-s2="challenge"] .s2-challenge-mode--active {
+  border-color: var(--s2-challenge-dark-btn);
+  background: var(--s2-challenge-dark-btn);
+  color: #ffffff;
+}
+
+[data-s2="challenge"] .s2-challenge-mode--active:hover {
+  background: #2d2f34;
+}
+
+[data-s2="challenge"] .s2-challenge-cutoff-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(240px, 0.85fr);
+  gap: 20px;
+  align-items: start;
+  margin-top: 14px;
+}
+
+[data-s2="challenge"] .s2-challenge-sketch {
+  width: 100%;
+  max-width: 360px;
+  min-width: 0;
+  background: var(--s2-challenge-scope);
+}
+
+[data-s2="challenge"] .s2-challenge-track {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+
+[data-s2="challenge"] .s2-challenge-track:focus-visible {
+  outline: 2px solid var(--s2-challenge-out);
+  outline-offset: 3px;
+}
+
+[data-s2="challenge"] .s2-challenge-svg-bg {
+  fill: var(--s2-challenge-scope);
+}
+
+[data-s2="challenge"] .s2-challenge-svg-line {
+  fill: none;
+  stroke: var(--s2-challenge-in);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+[data-s2="challenge"] .s2-challenge-svg-source {
+  stroke: var(--s2-challenge-in);
+}
+
+[data-s2="challenge"] .s2-challenge-svg-out {
+  stroke: var(--s2-challenge-out);
+}
+
+[data-s2="challenge"] .s2-challenge-svg-out-fill {
+  fill: var(--s2-challenge-out);
+}
+
+[data-s2="challenge"] .s2-challenge-svg-out-text {
+  fill: var(--s2-challenge-out);
+}
+
+[data-s2="challenge"] .s2-challenge-svg-label {
+  fill: #e8e9e6;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+[data-s2="challenge"] .s2-challenge-svg-sub {
+  fill: #c7cbd1;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+}
+
+[data-s2="challenge"] .s2-challenge-svg-caption {
+  fill: #e8e9e6;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+[data-s2="challenge"] .s2-challenge-svg-rail {
+  stroke: #8c9199;
+  stroke-width: 2;
+}
+
+[data-s2="challenge"] .s2-challenge-svg-tick {
+  stroke: #aeb4bd;
+  stroke-width: 1.5;
+}
+
+[data-s2="challenge"] .s2-challenge-svg-ticklabel {
+  fill: #e8e9e6;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 14.5px;
+}
+
+[data-s2="challenge"] .s2-challenge-svg-markerlabel {
+  fill: var(--s2-challenge-out);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+[data-s2="challenge"] .s2-challenge-svg-marker line {
+  stroke: var(--s2-challenge-out);
+  stroke-width: 2;
+}
+
+[data-s2="challenge"] .s2-challenge-svg-marker circle {
+  fill: var(--s2-challenge-out);
+  stroke: var(--s2-challenge-scope);
+  stroke-width: 2;
+}
+
+[data-s2="challenge"] .s2-challenge-cutoff-controls {
+  min-width: 0;
+}
+
+[data-s2="challenge"] .s2-challenge-number-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+[data-s2="challenge"] .s2-challenge-stepbtn {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--s2-challenge-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--s2-challenge-ink);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+[data-s2="challenge"] .s2-challenge-number-wrap {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 44px;
+  border: 0;
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px var(--s2-challenge-line);
+}
+
+[data-s2="challenge"] .s2-challenge-number-wrap:focus-within {
+  outline: 2px solid var(--s2-challenge-ink);
+  outline-offset: 2px;
+}
+
+[data-s2="challenge"] .s2-challenge-number {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  padding: 0 0 0 12px;
+  border: 0;
+  border-radius: 6px 0 0 6px;
+  background: transparent;
+  color: var(--s2-challenge-ink);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+[data-s2="challenge"] .s2-challenge-number:focus-visible {
+  outline: none;
+}
+
+[data-s2="challenge"] .s2-challenge-unit {
+  flex: 0 0 auto;
+  padding: 0 12px 0 6px;
+  color: var(--s2-challenge-muted);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 13px;
+}
+
+[data-s2="challenge"] .s2-challenge-goal {
+  margin-top: 12px;
+  color: var(--s2-challenge-ink);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+[data-s2="challenge"] .s2-challenge-field-error {
+  margin-top: 8px;
+  color: var(--s2-challenge-error);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Pending --------------------------------------------------------------- */
+
+[data-s2="challenge"] .s2-challenge-pending {
+  padding-top: 0;
+}
+
+[data-s2="challenge"] .s2-challenge-locked {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--s2-challenge-ink);
+  background: var(--s2-challenge-pale);
+}
+
+[data-s2="challenge"] .s2-challenge-locked strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--s2-challenge-ink);
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+/* Reveal ---------------------------------------------------------------- */
+
+[data-s2="challenge"] .s2-challenge-reveal {
+  padding-top: 0;
+  min-width: 0;
+}
+
+[data-s2="challenge"] .s2-challenge-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--s2-challenge-line);
+}
+
+[data-s2="challenge"] .s2-challenge-verdict--matched {
+  color: var(--s2-challenge-ok);
+}
+
+[data-s2="challenge"] .s2-challenge-verdict--diff {
+  color: var(--s2-challenge-warn);
+}
+
+[data-s2="challenge"] .s2-challenge-verdict-icon {
+  flex: 0 0 auto;
+  margin-top: 3px;
+}
+
+[data-s2="challenge"] .s2-challenge-reveal-title {
+  margin: 0;
+  color: currentColor;
+  font-size: clamp(20px, 2vw, 24px);
+  line-height: 1.15;
+  letter-spacing: -0.4px;
+}
+
+[data-s2="challenge"] .s2-challenge-verdict-detail {
+  margin-top: 2px;
+  color: var(--s2-challenge-muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+[data-s2="challenge"] .s2-challenge-demo-tag {
+  margin-left: auto;
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 1px solid var(--s2-challenge-line);
+  color: var(--s2-challenge-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+[data-s2="challenge"] .s2-challenge-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  border: 1px solid var(--s2-challenge-line);
+  background: #ffffff;
+  min-width: 0;
+}
+
+[data-s2="challenge"] .s2-challenge-prediction-card {
+  min-width: 0;
+  padding: 16px;
+  border-right: 1px solid var(--s2-challenge-line);
+}
+
+[data-s2="challenge"] .s2-challenge-prediction-value {
+  display: block;
+  margin-top: 6px;
+  color: var(--s2-challenge-ink);
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.2px;
+}
+
+[data-s2="challenge"] .s2-challenge-prediction-detail {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+[data-s2="challenge"] .s2-challenge-outcome-card {
+  min-width: 0;
+  padding: 16px;
+  background: var(--s2-challenge-scope);
+  color: var(--s2-challenge-in);
+}
+
+[data-s2="challenge"] .s2-challenge-outcome-label {
+  display: block;
+  color: #d8dce2;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.35;
+}
+
+[data-s2="challenge"] .s2-challenge-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 12px 16px;
+  margin-top: 10px;
+}
+
+[data-s2="challenge"] .s2-challenge-metric {
+  min-width: 0;
+}
+
+[data-s2="challenge"] .s2-challenge-metric-label {
+  display: block;
+  color: #c7cbd1;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+[data-s2="challenge"] .s2-challenge-metric-value {
+  display: block;
+  margin-top: 2px;
+  color: #f0f1f2;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+[data-s2="challenge"] .s2-challenge-metric:first-child .s2-challenge-metric-value {
+  color: var(--s2-challenge-out);
+}
+
+[data-s2="challenge"] .s2-challenge-explanation {
+  margin-top: 14px;
+  padding-left: 12px;
+  border-left: 2px solid var(--s2-challenge-line);
+  color: var(--s2-challenge-ink);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+[data-s2="challenge"] .s2-challenge-capture-note {
+  margin-top: 10px;
+  color: var(--s2-challenge-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+[data-s2="challenge"] .s2-challenge-current-note {
+  margin-top: 6px;
+  color: var(--s2-challenge-warn);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+/* Mystery round --------------------------------------------------------- */
+
+[data-s2="challenge"] .s2-challenge-mystery-top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+
+[data-s2="challenge"] .s2-challenge-observation {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--s2-challenge-ink);
+  background: var(--s2-challenge-pale);
+  max-width: 760px;
+}
+
+[data-s2="challenge"] .s2-challenge-observation p {
+  margin-top: 4px;
+  color: var(--s2-challenge-ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+[data-s2="challenge"] .s2-challenge-mystery .s2-challenge-prompt {
+  margin-top: 12px;
+}
+
+[data-s2="challenge"] .s2-challenge-fieldset {
+  margin-top: 14px;
+}
+
+[data-s2="challenge"] .s2-challenge-fieldset legend {
+  margin-bottom: 8px;
+  color: var(--s2-challenge-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+[data-s2="challenge"] .s2-challenge-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+[data-s2="challenge"] .s2-challenge-chip {
+  min-width: 68px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--s2-challenge-line);
+  border-radius: 6px;
+  background: #fbfbfa;
+  color: var(--s2-challenge-ink);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+[data-s2="challenge"] .s2-challenge-chip:hover {
+  background: var(--s2-challenge-pale);
+}
+
+[data-s2="challenge"] .s2-challenge-chip--selected {
+  background: var(--s2-challenge-pale);
+  box-shadow: inset 0 0 0 1px var(--s2-challenge-ink);
+}
+
+[data-s2="challenge"] .s2-challenge-local-note {
+  margin-top: 10px;
+  color: var(--s2-challenge-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+[data-s2="challenge"] .s2-challenge-observation-note {
+  margin-bottom: 12px;
+  color: var(--s2-challenge-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* Mystery launcher ------------------------------------------------------ */
+
+[data-s2="challenge"] .s2-challenge-mystery-launch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--s2-challenge-line);
+}
+
+[data-s2="challenge"] .s2-challenge-mystery-launch > div {
+  min-width: 0;
+  max-width: 680px;
+}
+
+[data-s2="challenge"] .s2-challenge-mystery-launch p {
+  margin-top: 4px;
+  font-size: 14px;
+}
+
+/* Motion ---------------------------------------------------------------- */
+
+@keyframes s2-challenge-reveal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+[data-s2="challenge"] .s2-challenge-reveal-enter {
+  animation: s2-challenge-reveal-in 220ms ease-out both;
+}
+
+/* Responsive ------------------------------------------------------------ */
+
+@media (max-width: 860px) {
+  [data-s2="challenge"] .s2-challenge-cutoff-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  [data-s2="challenge"] .s2-challenge-sketch {
+    max-width: 460px;
+  }
+}
+
+@media (max-width: 760px) {
+  [data-s2="challenge"] .s2-challenge-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  [data-s2="challenge"] .s2-challenge-prediction-card {
+    border-right: 0;
+    border-bottom: 1px solid var(--s2-challenge-line);
+  }
+}
+
+@media (max-width: 620px) {
+  [data-s2="challenge"] .s2-challenge-head {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  [data-s2="challenge"] .s2-challenge-head-side {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  [data-s2="challenge"] .s2-challenge-demo-tag {
+    margin-left: 0;
+    order: 3;
+  }
+
+  [data-s2="challenge"] .s2-challenge-option {
+    padding: 10px 12px;
+  }
+
+  [data-s2="challenge"] .s2-challenge-mystery-launch {
+    align-items: flex-start;
+  }
+}
+
+/* Reduced motion: reveal stays meaningful without animation or transform. */
+@media (prefers-reduced-motion: reduce) {
+  [data-s2="challenge"],
+  [data-s2="challenge"] *,
+  [data-s2="challenge"] *::before,
+  [data-s2="challenge"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  [data-s2="challenge"] .s2-challenge-reveal-enter {
+    animation: none !important;
+  }
+}
+
+/* Forced colors: rely on structure and system colors. */
+@media (forced-colors: active) {
+  [data-s2="challenge"] .s2-challenge-option--selected,
+  [data-s2="challenge"] .s2-challenge-chip--selected {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+
+  [data-s2="challenge"] .s2-challenge-svg-bg,
+  [data-s2="challenge"] .s2-challenge-sketch,
+  [data-s2="challenge"] .s2-challenge-outcome-card {
+    forced-color-adjust: none;
+  }
+}
