@@ -354,6 +354,90 @@ function fiftyHistory() {
   return out;
 }
 
+
+async function readPresenter(page) {
+  return page.evaluate(() => {
+    const root = document.querySelector('[data-s2="recap"]');
+    const overlay = root && root.querySelector('[data-s2-recap="presenter-dialog"]');
+    if (!overlay) return null;
+    const dialog = overlay.querySelector('.s2-recap-dialog');
+    const q = sel => dialog.querySelector(sel);
+    const qa = sel => Array.from(dialog.querySelectorAll(sel));
+    const norm = el => el ? el.innerText.replace(/\s+/g, ' ').trim() : '';
+    const body = q('[data-s2-recap="presenter-body"]');
+    return {
+      role: dialog.getAttribute('role'),
+      ariaModal: dialog.getAttribute('aria-modal'),
+      labelledBy: dialog.getAttribute('aria-labelledby'),
+      describedBy: dialog.getAttribute('aria-describedby'),
+      activeInside: dialog.contains(document.activeElement),
+      activeElement: document.activeElement ? (document.activeElement.getAttribute('data-s2-recap') || document.activeElement.tagName) : null,
+      stepCount: norm(q('.s2-recap-step-count')),
+      title: norm(q('.s2-recap-h3')),
+      paragraphs: qa('.s2-recap-step-text').map(norm),
+      noteCount: qa('.s2-recap-step-text.s2-recap-step-note').length,
+      pips: qa('.s2-recap-pip').map(p => p.getAttribute('data-state') || 'todo'),
+      backDisabled: q('[data-s2-recap="presenter-prev"]').disabled,
+      nextLabel: norm(q('[data-s2-recap="presenter-next"]')),
+      nextLast: q('[data-s2-recap="presenter-next"]').getAttribute('data-last'),
+      closeLabel: norm(q('[data-s2-recap="dialog-close"]')),
+      text: norm(dialog),
+      scriptsInside: dialog.querySelectorAll('script, img, b, iframe, object, embed').length,
+      pwned: typeof window.__pwned,
+      bodyAnimation: body ? getComputedStyle(body).animationName : null,
+      bodyText: body ? body.innerText : '',
+      dialogRect: (() => { const r = dialog.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; })(),
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      overflowX: dialog.scrollWidth - dialog.clientWidth
+    };
+  });
+}
+
+function layoutReport() {
+  const root = document.querySelector('[data-s2="recap"]');
+  const vw = window.innerWidth;
+  const all = Array.from(root.querySelectorAll('*')).filter(el => {
+    if (el.closest('[hidden]')) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    return el.getClientRects().length > 0;
+  });
+  let maxRight = 0;
+  let worst = '';
+  all.forEach(el => {
+    const r = el.getBoundingClientRect();
+    if (r.right > maxRight) { maxRight = r.right; worst = el.className || el.tagName; }
+  });
+  const targets = Array.from(root.querySelectorAll('button, select, textarea')).filter(el => {
+    if (el.closest('[hidden]')) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    return el.getClientRects().length > 0;
+  }).map(el => {
+    const r = el.getBoundingClientRect();
+    return { tag: el.tagName, label: (el.getAttribute('data-s2-recap') || el.textContent || '').trim().slice(0, 36), h: Math.round(r.height * 10) / 10, w: Math.round(r.width * 10) / 10, disabled: !!el.disabled };
+  });
+  const radioLabels = Array.from(root.querySelectorAll('.s2-recap-radio')).filter(el => el.getClientRects().length > 0)
+    .map(el => Math.round(el.getBoundingClientRect().height * 10) / 10);
+  return {
+    viewportWidth: vw,
+    docScrollWidth: document.documentElement.scrollWidth,
+    docClientWidth: document.documentElement.clientWidth,
+    bodyScrollWidth: document.body.scrollWidth,
+    docOverflow: document.documentElement.scrollWidth - vw,
+    rootOverflowX: root.scrollWidth - root.clientWidth,
+    rootRect: (() => { const r = root.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width }; })(),
+    maxRight,
+    worst,
+    targets,
+    minTargetHeight: targets.length ? Math.min(...targets.map(t => t.h)) : null,
+    smallTargets: targets.filter(t => t.h < 43.5),
+    radioLabels,
+    minRadioLabelHeight: radioLabels.length ? Math.min(...radioLabels) : null,
+    elements: all.length
+  };
+}
+
 const MULTI_HISTORY = [
   entry(4, 1000, 1000, 1.69, 'consistent', true, null, true),
   entry(3, 1000, 1000, 1.20, 'possible_input', false, null, false),
@@ -1412,10 +1496,414 @@ async function main() {
   }
 
   /* ============================================================ */
-  section('8. placeholder for later phases');
+  section('8. compact presenter mode walks actual observations');
   {
-    check(true, 'Phase 3 baseline reached');
+    await mountWithBridge(page);
+    await setState(page, { history: MULTI_HISTORY });
+    const PRESENTER_HOSTILE = 'Note <b>x</b> <img src=x onerror="window.__pwned=4"> kept literal.';
+    await page.locator('[data-s2-recap="note"]').fill(PRESENTER_HOSTILE);
+    await page.locator('[data-s2-recap="presenter-open"]').click();
+    let p = await readPresenter(page);
+    check(p && p.role === 'dialog' && p.ariaModal === 'true' && p.activeInside === true &&
+      p.labelledBy && p.describedBy && p.closeLabel === 'Close (Esc)',
+      'Presenter opens an accessible modal dialog with initial focus inside', p && { role: p.role, active: p.activeInside, close: p.closeLabel });
+    check(p.stepCount === 'Step 1 of 5' && p.title === 'Session at a glance' &&
+      p.paragraphs.some(t => t.includes('4 recorded checks')) &&
+      p.paragraphs.some(t => t.includes('1 Agrees with OUT, 1 Closer to IN, 2 Fits both bands')) &&
+      p.paragraphs.some(t => t.includes('1 check saved to the lab log, 2 nominal checks not saved, 1 temporary check not saved')) &&
+      p.paragraphs.some(t => t.includes('supported progression')),
+      'Presenter step 1 summarizes only real counts and record status', p && p.paragraphs);
+    check(p.pips.length === 5 && p.pips[0] === 'current' && p.backDisabled === true &&
+      p.nextLabel === 'Next' && p.nextLast === 'false' && p.scriptsInside === 0 && p.pwned === 'undefined',
+      'Presenter starts at step 1 with five pips, Back disabled and no injected markup', p && { pips: p.pips, back: p.backDisabled });
+    await snap(page, 's2-recap-presenter-1-1366.png');
+
+    await page.locator('[data-s2-recap="presenter-next"]').click();
+    p = await readPresenter(page);
+    check(p.stepCount === 'Step 2 of 5' && p.title === 'Starting point: Attempt 1' &&
+      p.paragraphs.some(t => t.includes('Attempt 1 (oldest) at 1 k\u03a9 \u00b7 100 Hz')) &&
+      p.paragraphs.some(t => t.includes('Your reading: 2.00 Vpp')) &&
+      p.paragraphs.some(t => t.includes('Simulated comparison: Fits both bands')) &&
+      p.paragraphs.some(t => t.includes('Record status: Nominal \u00b7 not saved to the lab log')) &&
+      p.backDisabled === false && p.pips[0] === 'done' && p.pips[1] === 'current' && p.activeElement === 'presenter-next',
+      'Next advances to the oldest attempt using recorded values and keeps focus on Next', p && { title: p.title, active: p.activeElement });
+    check(p.bodyAnimation === 's2-recap-step-in', 'Step change uses the short local step motion when motion is allowed', p.bodyAnimation);
+
+    await page.locator('[data-s2-recap="presenter-next"]').click();
+    p = await readPresenter(page);
+    check(p.stepCount === 'Step 3 of 5' && p.title === 'From closer to IN to agreeing with OUT' &&
+      p.paragraphs[0].includes('Attempt 3 at 1 k\u03a9 and 1 kHz was classified as Closer to IN') &&
+      p.paragraphs[0].includes('Attempt 4 at 1 k\u03a9 and 1 kHz agreed with the simulated OUT band'),
+      'Presenter step 3 presents the supported progression with its real attempts', p && p.paragraphs);
+
+    await page.keyboard.press('ArrowRight');
+    p = await readPresenter(page);
+    check(p.stepCount === 'Step 4 of 5' && p.title === 'Latest check: Attempt 4' &&
+      p.paragraphs.some(t => t.includes('Attempt 4 (latest) at 1 k\u03a9 \u00b7 1 kHz')) &&
+      p.paragraphs.some(t => t.includes('Your reading: 1.69 Vpp')) &&
+      p.paragraphs.some(t => t.includes('Simulated comparison: Agrees with OUT')) &&
+      p.paragraphs.some(t => t.includes('Settings changed: f moved from 100 Hz to 1 kHz')) &&
+      p.paragraphs.some(t => t.includes('Your reading moved from 2.00 Vpp to 1.69 Vpp')),
+      'ArrowRight advances to the latest check with factual before/after changes', p && p.paragraphs);
+
+    await page.locator('[data-s2-recap="presenter-next"]').click();
+    p = await readPresenter(page);
+    check(p.stepCount === 'Step 5 of 5' && p.title === 'Status and learner note' &&
+      p.paragraphs.some(t => t.includes('1 check saved to the lab log, 2 nominal checks not saved, 1 temporary check not saved')) &&
+      p.paragraphs.some(t => t.includes('What I learned (kept in memory only): ' + PRESENTER_HOSTILE)) &&
+      p.noteCount === 1 && p.scriptsInside === 0 && p.pwned === 'undefined' &&
+      p.nextLabel === 'Finish' && p.nextLast === 'true',
+      'Final presenter step shows record status and the literal learner note with Finish', p && { paragraphs: p.paragraphs, scripts: p.scriptsInside, noteCount: p.noteCount });
+    check(await page.evaluate(() => typeof window.__pwned) === 'undefined',
+      'Hostile note text in presenter mode does not execute');
+    await snap(page, 's2-recap-presenter-5-1366.png');
+
+    await page.keyboard.press('ArrowLeft');
+    p = await readPresenter(page);
+    check(p.stepCount === 'Step 4 of 5' && p.title === 'Latest check: Attempt 4',
+      'ArrowLeft goes back one step', p.stepCount);
+    await page.locator('[data-s2-recap="presenter-next"]').click();
+    p = await readPresenter(page);
+    check(p.stepCount === 'Step 5 of 5', 'Next returns to the final step');
+    await page.locator('[data-s2-recap="presenter-next"]').click();
+    p = await readPresenter(page);
+    let r = await readRecap(page);
+    check(p === null && r.activeElement === 'presenter-open',
+      'Finish closes presenter mode and returns focus to the Presenter button', { p, active: r.activeElement });
+    let listeners = await page.evaluate(() => window.__listenerCounts());
+    check(Object.keys(listeners.document).length === 0, 'Closing presenter removes its document key listener', listeners.document);
+
+    // Escape from a middle step returns focus.
+    await page.locator('[data-s2-recap="presenter-open"]').click();
+    await page.locator('[data-s2-recap="presenter-next"]').click();
+    await page.keyboard.press('Escape');
+    p = await readPresenter(page);
+    r = await readRecap(page);
+    listeners = await page.evaluate(() => window.__listenerCounts());
+    check(p === null && r.activeElement === 'presenter-open' && Object.keys(listeners.document).length === 0,
+      'Escape closes presenter from a middle step and returns focus to its opener', { active: r.activeElement, doc: listeners.document });
+
+    // Tab trap inside presenter dialog.
+    await page.locator('[data-s2-recap="presenter-open"]').click();
+    let stayedInside = true;
+    for (let i = 0; i < 8; i += 1) {
+      await page.keyboard.press('Tab');
+      const inside = await page.evaluate(() => {
+        const dlg = document.querySelector('[data-s2-recap="presenter-dialog"] .s2-recap-dialog');
+        return !!(dlg && dlg.contains(document.activeElement));
+      });
+      if (!inside) stayedInside = false;
+    }
+    for (let i = 0; i < 8; i += 1) {
+      await page.keyboard.press('Shift+Tab');
+      const inside = await page.evaluate(() => {
+        const dlg = document.querySelector('[data-s2-recap="presenter-dialog"] .s2-recap-dialog');
+        return !!(dlg && dlg.contains(document.activeElement));
+      });
+      if (!inside) stayedInside = false;
+    }
+    check(stayedInside === true, 'Tab and Shift+Tab stay trapped inside the presenter dialog');
+    await page.keyboard.press('Escape');
+
+    // Go back to the first step: Back disables at step 1.
+    await page.locator('[data-s2-recap="presenter-open"]').click();
+    await page.locator('[data-s2-recap="presenter-next"]').click();
+    await page.locator('[data-s2-recap="presenter-prev"]').click();
+    p = await readPresenter(page);
+    check(p.stepCount === 'Step 1 of 5' && p.backDisabled === true,
+      'Back returns to step 1 and disables itself there', { step: p.stepCount, back: p.backDisabled });
+    await page.keyboard.press('Escape');
+
+    // Single attempt presenter is concise.
+    await setState(page, { history: [entry(1, 1000, 1000, 1.69, 'consistent', true, null, true)] });
+    await page.locator('[data-s2-recap="presenter-open"]').click();
+    p = await readPresenter(page);
+    check(p.stepCount === 'Step 1 of 3' && p.title === 'One check so far' &&
+      p.paragraphs.some(t => t.includes('Attempt 1 of 1 at 1 k\u03a9 \u00b7 1 kHz')) &&
+      p.paragraphs.some(t => t.includes('Simulated comparison: Agrees with OUT')),
+      'Presenter adapts to a single check with three concise steps', p && { step: p.stepCount, paragraphs: p.paragraphs });
+    await page.locator('[data-s2-recap="presenter-next"]').click();
+    p = await readPresenter(page);
+    check(p.title === 'What the comparison says' &&
+      p.paragraphs.some(t => t.includes('At 1 k\u03a9 and 1 kHz, your 1.69 Vpp reading agreed with the simulated OUT band')),
+      'Single-check presenter explains the comparison from the real entry', p && p.paragraphs);
+    await page.keyboard.press('Escape');
+
+    // Fifty checks: still compact, caveat included in step 3.
+    await setState(page, { history: fiftyHistory() });
+    await page.locator('[data-s2-recap="presenter-open"]').click();
+    p = await readPresenter(page);
+    check(p.stepCount === 'Step 1 of 5' && p.title === 'Session at a glance' &&
+      p.paragraphs.some(t => t.includes('50 recorded checks')),
+      'Presenter remains five compact steps for fifty checks', p && p.paragraphs[0]);
+    await page.locator('[data-s2-recap="presenter-next"]').click();
+    await page.locator('[data-s2-recap="presenter-next"]').click();
+    p = await readPresenter(page);
+    check(p.stepCount === 'Step 3 of 5' && p.paragraphs[0].includes('Attempt 50') &&
+      p.paragraphs[0].includes('does not end in agreement'),
+      'Presenter discloses a later regression in the progression step for fifty checks', p && p.paragraphs[0]);
+    await page.keyboard.press('Escape');
   }
+
+  /* ============================================================ */
+  section('9. lifecycle: hidden module, repeated states, reset, destroy');
+  {
+    await mountWithBridge(page);
+    await setState(page, { history: MULTI_HISTORY, resetId: 1, active: 'recap' });
+    await page.locator('[data-s2-recap="note"]').fill('Kept across tab switches.');
+    await page.locator('[data-s2-recap="select-a"]').selectOption('2');
+    await page.locator('[data-s2-recap="select-b"]').selectOption('4');
+    await page.locator('[data-s2-recap="presenter-open"]').click();
+    let listeners = await page.evaluate(() => window.__listenerCounts());
+    check(listeners.document.keydown === 1 && (await readPresenter(page)) !== null,
+      'Open dialog registers exactly one document keydown listener', listeners.document);
+    await hostUpdate(page, { active: 'coach', revision: 10 });
+    let p = await readPresenter(page);
+    let r = await readRecap(page);
+    listeners = await page.evaluate(() => window.__listenerCounts());
+    const anim = await page.evaluate(() => getComputedStyle(document.querySelector('[data-s2-recap="story"]')).animationName);
+    check(p === null && r.dataset.s2Active === 'false' && Object.keys(listeners.document).length === 0 && anim === 'none',
+      'Switching to another tab closes the dialog, removes listeners and disables animation', { p, s2Active: r.dataset.s2Active, doc: listeners.document, anim });
+    const callsBeforeHidden = await page.evaluate(() => window.__bridgeCalls.length);
+    await page.evaluate(() => {
+      document.querySelector('[data-s2-recap="export-open"]').click();
+      const ta = document.querySelector('[data-s2-recap="note"]');
+      ta.value = 'Hidden edit should be ignored';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      const sel = document.querySelector('[data-s2-recap="select-a"]');
+      sel.value = '3';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    check((await readExportDialog(page)) === null && (await page.evaluate(() => window.__bridgeCalls.length)) === callsBeforeHidden,
+      'Hidden module ignores programmatic clicks and bridge actions', callsBeforeHidden);
+    await hostUpdate(page, { active: 'recap', revision: 11 });
+    r = await readRecap(page);
+    check(r.noteValue === 'Kept across tab switches.' && r.selectAValue === '2' && r.selectBValue === '4',
+      'Returning to Recap restores memory note and selections; hidden edits were ignored', { note: r.noteValue, a: r.selectAValue, b: r.selectBValue });
+
+    // Repeated identical state broadcasts preserve focus/values and do not call bridge.
+    await page.locator('[data-s2-recap="select-a"]').focus();
+    const callsBeforeRepeat = await page.evaluate(() => window.__bridgeCalls.length);
+    await hostUpdate(page, {});
+    await hostUpdate(page, {});
+    await hostUpdate(page, {});
+    r = await readRecap(page);
+    check(r.activeElement === 'select-a' && r.selectAValue === '2' && r.selectBValue === '4' &&
+      r.noteValue === 'Kept across tab switches.' &&
+      (await page.evaluate(() => window.__bridgeCalls.length)) === callsBeforeRepeat,
+      'Repeated identical states keep select focus, selections, note and make no bridge calls', { active: r.activeElement, a: r.selectAValue });
+    await page.locator('[data-s2-recap="note"]').focus();
+    await hostUpdate(page, {});
+    r = await readRecap(page);
+    check(r.activeElement === 'note' && r.noteValue === 'Kept across tab switches.',
+      'Repeated state broadcast does not replace the focused note field', { active: r.activeElement, note: r.noteValue });
+
+    // Reset closes open export dialog.
+    await page.locator('[data-s2-recap="export-open"]').click();
+    check((await readExportDialog(page)) !== null, 'Export dialog opens before reset');
+    await setState(page, { resetId: 2, revision: 12, history: [] });
+    r = await readRecap(page);
+    listeners = await page.evaluate(() => window.__listenerCounts());
+    check((await readExportDialog(page)) === null && r.emptyHidden === false && r.noteValue === '' &&
+      Object.keys(listeners.document).length === 0,
+      'Reset closes open dialog, clears memory and removes document listener', { doc: listeners.document, note: r.noteValue });
+
+    // Reset closes a print popup owned by the print view.
+    await setState(page, { resetId: 2, revision: 13, history: MULTI_HISTORY });
+    await page.locator('[data-s2-recap="export-open"]').click();
+    const resetPopupPromise = context.waitForEvent('page');
+    await page.locator('[data-s2-recap="export-print"]').click();
+    const resetPopup = await resetPopupPromise;
+    await resetPopup.waitForLoadState('load');
+    check(!resetPopup.isClosed(), 'Print view popup is open before reset');
+    await setState(page, { resetId: 3, revision: 14, history: [] });
+    await page.waitForTimeout(150);
+    check(resetPopup.isClosed() === true, 'Reset closes the print view window opened by Recap');
+
+    // Destroy closes popup, removes root and listeners, is idempotent, ignores late update.
+    await setState(page, { resetId: 3, revision: 15, history: MULTI_HISTORY });
+    await page.locator('[data-s2-recap="note"]').fill('before destroy');
+    await page.locator('[data-s2-recap="export-open"]').click();
+    const destroyPopupPromise = context.waitForEvent('page');
+    await page.locator('[data-s2-recap="export-print"]').click();
+    const destroyPopup = await destroyPopupPromise;
+    await destroyPopup.waitForLoadState('load');
+    await page.evaluate(() => { window.__host.destroyTwice(); });
+    await page.waitForTimeout(150);
+    const destroyedState = await page.evaluate(() => ({
+      root: !!document.querySelector('[data-s2="recap"]'),
+      panelChildren: document.getElementById('panel-recap').children.length,
+      listeners: window.__listenerCounts(),
+      popupClosed: true
+    }));
+    check(destroyedState.root === false && destroyedState.panelChildren === 0 &&
+      Object.keys(destroyedState.listeners.document).length === 0 &&
+      destroyPopup.isClosed() === true,
+      'Destroy twice is idempotent, removes root/listeners and closes owned print popup', destroyedState);
+    await page.evaluate(history => { window.__host.updateAfterDestroy({ history }); }, MULTI_HISTORY);
+    const afterLate = await page.evaluate(() => ({
+      root: !!document.querySelector('[data-s2="recap"]'),
+      listeners: window.__listenerCounts(),
+      calls: window.__bridgeCalls.length
+    }));
+    check(afterLate.root === false && Object.keys(afterLate.listeners.document).length === 0,
+      'Update after destroy is ignored safely with no DOM or listeners', afterLate);
+
+    // Remount starts with clean memory.
+    await mountWithBridge(page);
+    await setState(page, { resetId: 3, revision: 16, history: MULTI_HISTORY });
+    r = await readRecap(page);
+    check(r.dataset.count === '4' && r.noteValue === '' && r.selectAValue === '' && r.selectBValue === '',
+      'Remount after destroy starts with clean in-memory note and selections', { note: r.noteValue, a: r.selectAValue });
+  }
+
+  /* ============================================================ */
+  section('10. reduced motion honors prefers-reduced-motion');
+  {
+    const rm = await newIsolatedPage({ width: 1366, height: 900 }, { reducedMotion: 'reduce' });
+    const rp = rm.page;
+    await mountWithBridge(rp);
+    await setState(rp, { history: [entry(1, 1000, 100, 2.00, 'inconclusive', true, 1000, false)] });
+    await setState(rp, { history: MULTI_HISTORY });
+    const rmStyles = await rp.evaluate(() => {
+      const root = document.querySelector('[data-s2="recap"]');
+      const story = root.querySelector('[data-s2-recap="story"]');
+      const btn = root.querySelector('[data-s2-recap="presenter-open"]');
+      const cs = getComputedStyle(story);
+      const cb = getComputedStyle(btn);
+      return { animationName: cs.animationName, animationDuration: cs.animationDuration, transitionDuration: cb.transitionDuration, motionClass: story.classList.contains('s2-recap-motion') };
+    });
+    check(rmStyles.animationName === 'none' && rmStyles.animationDuration === '0s' && rmStyles.transitionDuration === '0s',
+      'Reduced motion disables story animation and control transitions', rmStyles);
+    await rp.locator('[data-s2-recap="presenter-open"]').click();
+    await rp.locator('[data-s2-recap="presenter-next"]').click();
+    const rmPresenter = await rp.evaluate(() => {
+      const p = document.querySelector('[data-s2-recap="presenter-dialog"] .s2-recap-presenter-body');
+      return { animationName: getComputedStyle(p).animationName, animationDuration: getComputedStyle(p).animationDuration };
+    });
+    const pres = await readPresenter(rp);
+    check(rmPresenter.animationName === 'none' && rmPresenter.animationDuration === '0s' &&
+      pres.stepCount === 'Step 2 of 5' && pres.title === 'Starting point: Attempt 1',
+      'Reduced-motion presenter still navigates without step animation', { rmPresenter, step: pres && pres.stepCount });
+    await rp.screenshot({ path: shotPath('s2-recap-reduced-presenter.png') });
+    report.screenshots.push('s2-recap-reduced-presenter.png');
+    await rp.keyboard.press('Escape');
+    await rm.ctx.close();
+  }
+
+  /* ============================================================ */
+  section('11. responsive 360-1920, long text, export/presenter mobile, 200% zoom');
+  {
+    const resp = await newIsolatedPage({ width: 1366, height: 900 });
+    const q = resp.page;
+    await mountWithBridge(q);
+    const LONG_NOTE = 'What I noticed: ' + 'A'.repeat(190) + ' 1 kHz separated the bands from 100 Hz.';
+    const sizes = [
+      { w: 360, h: 800, name: '360' },
+      { w: 390, h: 844, name: '390' },
+      { w: 768, h: 1024, name: '768' },
+      { w: 1366, h: 768, name: '1366' },
+      { w: 1920, h: 1080, name: '1920' }
+    ];
+    for (const size of sizes) {
+      await q.setViewportSize({ width: size.w, height: size.h });
+      await setState(q, { history: MULTI_HISTORY });
+      await q.locator('[data-s2-recap="note"]').fill(LONG_NOTE);
+      const layout = await q.evaluate(layoutReport);
+      check(layout.docOverflow <= 1 && layout.bodyScrollWidth <= layout.viewportWidth + 1 &&
+        layout.maxRight <= layout.viewportWidth + 1 && layout.rootOverflowX <= 1,
+        size.name + ' px: no horizontal page overflow with long note and four attempts',
+        { docOverflow: layout.docOverflow, maxRight: layout.maxRight, worst: layout.worst, vw: layout.viewportWidth });
+      check(layout.smallTargets.length === 0 && layout.minTargetHeight >= 43.5,
+        size.name + ' px: every visible button/select/textarea target is at least 44 px tall', layout.smallTargets);
+      const overflowX = await q.evaluate(() => {
+        const root = document.querySelector('[data-s2="recap"]');
+        return root.scrollWidth - root.clientWidth;
+      });
+      check(overflowX <= 1, size.name + ' px: recap root has no horizontal overflow', overflowX);
+      metric('layout_' + size.name, { docOverflow: layout.docOverflow, maxRight: Math.round(layout.maxRight), minTargetHeight: layout.minTargetHeight });
+      await q.screenshot({ path: shotPath('s2-recap-responsive-' + size.name + '.png'), fullPage: true });
+      report.screenshots.push('s2-recap-responsive-' + size.name + '.png');
+    }
+
+    // Export dialog on mobile 360.
+    await q.setViewportSize({ width: 360, height: 800 });
+    await setState(q, { history: MULTI_HISTORY });
+    await q.locator('[data-s2-recap="note"]').fill(LONG_NOTE);
+    await q.locator('[data-s2-recap="select-a"]').selectOption('2');
+    await q.locator('[data-s2-recap="select-b"]').selectOption('4');
+    await q.locator('[data-s2-recap="export-open"]').click();
+    let d = await readExportDialog(q);
+    const mobileExport = await q.evaluate(layoutReport);
+    check(mobileExport.docOverflow <= 1 && mobileExport.maxRight <= mobileExport.viewportWidth + 1 &&
+      d.previewScrollOverflow <= 1 && d.sheetRows.length === 2,
+      '360 px export dialog and sheet preview fit without horizontal overflow', { overflow: mobileExport.docOverflow, preview: d.previewScrollOverflow });
+    check(mobileExport.smallTargets.length === 0 && (mobileExport.minRadioLabelHeight === null || mobileExport.minRadioLabelHeight >= 43.5),
+      '360 px export controls and radio labels meet 44 px touch target height', { small: mobileExport.smallTargets, radio: mobileExport.radioLabels });
+    const dialogRect = await q.evaluate(() => {
+      const r = document.querySelector('[data-s2-recap="export-dialog"] .s2-recap-dialog').getBoundingClientRect();
+      return { left: r.left, right: r.right, viewportWidth: window.innerWidth };
+    });
+    check(dialogRect.left >= 0 && dialogRect.right <= dialogRect.viewportWidth + 1,
+      '360 px export dialog stays inside the viewport', dialogRect);
+    await snap(q, 's2-recap-export-360.png');
+    await q.keyboard.press('Escape');
+
+    // Presenter on mobile 360.
+    await q.locator('[data-s2-recap="presenter-open"]').click();
+    const mp = await readPresenter(q);
+    const mobilePresenter = await q.evaluate(layoutReport);
+    check(mp && mp.dialogRect.left >= 0 && mp.dialogRect.right <= mp.viewport.width + 1 &&
+      mp.overflowX <= 1 && mobilePresenter.docOverflow <= 1 && mobilePresenter.maxRight <= mobilePresenter.viewportWidth + 1,
+      '360 px presenter dialog stays inside the viewport without horizontal overflow', { rect: mp && mp.dialogRect, overflow: mp && mp.overflowX });
+    check(mobilePresenter.smallTargets.length === 0 && mobilePresenter.minTargetHeight >= 43.5,
+      '360 px presenter buttons meet 44 px touch target height', mobilePresenter.smallTargets);
+    await snap(q, 's2-recap-presenter-360.png');
+    await q.keyboard.press('Escape');
+
+    // Fifty entries at each breakpoint: no page overflow, no tiny horizontal scroll.
+    for (const size of sizes) {
+      await q.setViewportSize({ width: size.w, height: size.h });
+      await setState(q, { history: fiftyHistory() });
+      await q.locator('[data-s2-recap="note"]').fill(LONG_NOTE);
+      const layout = await q.evaluate(layoutReport);
+      const rows = await q.locator('[data-s2-recap="timeline-row"]').count();
+      check(layout.docOverflow <= 1 && layout.maxRight <= layout.viewportWidth + 1 && rows === 50,
+        size.name + ' px: fifty trials with long note cause no horizontal overflow', { overflow: layout.docOverflow, maxRight: layout.maxRight, rows });
+      check(layout.smallTargets.length === 0, size.name + ' px: fifty-trial layout keeps 44 px targets', layout.smallTargets);
+      if (size.name === '1366' || size.name === '360') {
+        await snap(q, 's2-recap-fifty-' + size.name + '.png');
+      }
+    }
+
+    // 200% zoom approximation: 683x384 CSS viewport at DPR 2 (half of 1366x768).
+    const zoom = await newIsolatedPage({ width: 683, height: 384 }, { deviceScaleFactor: 2 });
+    await mountWithBridge(zoom.page);
+    await setState(zoom.page, { history: MULTI_HISTORY });
+    await zoom.page.locator('[data-s2-recap="note"]').fill(LONG_NOTE);
+    const zoomLayout = await zoom.page.evaluate(layoutReport);
+    check(zoomLayout.docOverflow <= 1 && zoomLayout.maxRight <= zoomLayout.viewportWidth + 1 &&
+      zoomLayout.smallTargets.length === 0,
+      '200% zoom equivalent (683 CSS px at DPR 2) has no horizontal overflow and keeps 44 px targets',
+      { overflow: zoomLayout.docOverflow, maxRight: zoomLayout.maxRight, small: zoomLayout.smallTargets });
+    await zoom.page.screenshot({ path: shotPath('s2-recap-zoom200.png'), fullPage: false });
+    report.screenshots.push('s2-recap-zoom200.png');
+    await zoom.ctx.close();
+
+    // Export dialog at 768 uses table layout without overflow.
+    await q.setViewportSize({ width: 768, height: 1024 });
+    await setState(q, { history: fiftyHistory() });
+    await q.locator('[data-s2-recap="select-a"]').selectOption('');
+    await q.locator('[data-s2-recap="select-b"]').selectOption('');
+    await q.locator('[data-s2-recap="export-open"]').click();
+    d = await readExportDialog(q);
+    const tabLayout = await q.evaluate(layoutReport);
+    check(d.sheetRows.length === 50 && tabLayout.docOverflow <= 1 && d.previewScrollOverflow <= 1,
+      '768 px export sheet shows fifty rows with no horizontal overflow', { rows: d.sheetRows.length, overflow: tabLayout.docOverflow });
+    await q.keyboard.press('Escape');
+    await resp.ctx.close();
+  }
+
 
   /* ============================================================ */
   section('cleanup');

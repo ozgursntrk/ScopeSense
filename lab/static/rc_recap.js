@@ -1395,6 +1395,7 @@
       renderActions();
 
       var has = currentModel.n > 0;
+      if (textarea.value !== noteText && document.activeElement !== textarea) textarea.value = noteText;
       updateNoteCount();
       empty.hidden = has;
       content.hidden = !has;
@@ -1701,7 +1702,7 @@
       dialog._body.appendChild(h3);
       step.paragraphs.forEach(function (text, pIndex) {
         var p = makeEl('p', 's2-recap-step-text', text);
-        if (pIndex === step.paragraphs.length - 1 && step.paragraphs.length > 1 && text.indexOf('What I learned') === 0) {
+        if (text.indexOf('What I learned') === 0) {
           p.className += ' s2-recap-step-note';
         }
         dialog._body.appendChild(p);
@@ -2085,7 +2086,13 @@
       if (selectedA != null && !findEntry({ analysis: presentEntries }, selectedA)) selectedA = null;
       if (selectedB != null && !findEntry({ analysis: presentEntries }, selectedB)) selectedB = null;
       rootEl.setAttribute('data-s2-active', isActive() ? 'true' : 'false');
-      if (!isActive() && dialogState) closeDialog(false);
+      if (!isActive()) {
+        if (dialogState) closeDialog(false);
+        if (document.activeElement === textarea) {
+          try { textarea.blur(); } catch (error) { /* ignore */ }
+        }
+        textarea.value = noteText;
+      }
       renderAll();
     }
 
