@@ -233,3 +233,350 @@ class SignalSettingTests(SimpleTestCase):
             self.assertFalse(
                 any(record.get("frequency_hz") == 60.0 for record in n10_records)
             )
+
+
+class ExperimentVariantTests(SimpleTestCase):
+    BASE_VALUES = {"R1": "10k", "C1": "100n", "Cbyp": "10u", "Rload": "1k"}
+    BASE_CONDITIONS = {
+        "waveform": "sine",
+        "frequency_hz": 1000.0,
+        "vpp_v": 0.2,
+        "load_resistance_ohm": 1000.0,
+    }
+
+    def assert_evidence(self, item):
+        self.assertTrue(required_evidence_keys().issubset(item.keys()))
+        self.assertTrue(item["source_page"] is not None)
+        self.assertTrue(item["source_text"])
+        self.assertEqual(len(item["evidence"]), 1)
+        for evidence in item["evidence"]:
+            self.assertTrue(required_evidence_keys().issubset(evidence.keys()))
+        json.dumps(item)
+
+    def variants_for(self, text, **overrides):
+        kwargs = {
+            "base_values": dict(self.BASE_VALUES),
+            "base_conditions": dict(self.BASE_CONDITIONS),
+        }
+        kwargs.update(overrides)
+        return es.extract_variants_from_text(text, **kwargs)
+
+    def test_explicit_component_replacement_is_scoped_and_evidenced(self):
+        result = self.variants_for("Replace R1 with 4.7k.")
+        self.assertEqual(len(result["base_circuits"]), 1)
+        self.assertEqual(len(result["variants"]), 1)
+        base = result["base_circuit"]
+        self.assertEqual(base["base_values"], self.BASE_VALUES)
+        self.assertEqual(base["base_conditions"]["frequency_hz"], 1000.0)
+        variant = result["variants"][0]
+        self.assertEqual(variant["status"], "explicit")
+        self.assertTrue(variant["auto_applicable"])
+        self.assertTrue(variant["applies_to_simulation"])
+        self.assertEqual(variant["base_circuit"], "base-circuit")
+        self.assertEqual(variant["base_figure_ref"], "Figure 1")
+        self.assertEqual(variant["component_overrides"], {"R1": "4.7k"})
+        self.assertEqual(variant["component_removals"], [])
+        self.assertEqual(variant["conflicts"], {})
+        self.assertFalse(variant["requires_instructor_confirmation"])
+        self.assertEqual(
+            variant["preserved_components"], {"C1": "100n", "Cbyp": "10u", "Rload": "1k"}
+        )
+        self.assertEqual(variant["preserved_conditions"]["frequency_hz"], 1000.0)
+        self.assertEqual(variant["preserved_conditions"]["vpp_v"], 0.2)
+        action = variant["actions"][0]
+        self.assertEqual(action["type"], "set_component_value")
+        self.assertEqual(action["component"], "R1")
+        self.assertEqual(action["from"], "10k")
+        self.assertEqual(action["to"], "4.7k")
+        self.assert_evidence(variant)
+        json.dumps(result)
+
+    def test_variants_do_not_duplicate_base_circuits(self):
+        pages = [
+            "Experiment 1: RC filter\nFigure 1. RC low-pass filter.\n"
+            "Component values for Figure 1\nComponent Value\nR1 10kΩ\nC1 100nF\n"
+            "Rload 1kΩ\nApply a 1 kHz sinusoidal input of 200 mVpp.\n",
+            "Replace R1 with 4.7k.\nChange frequency from 100 Hz to 10 kHz.\n",
+        ]
+        result = es.extract_experiment_variants(pages)
+        self.assertEqual(len(result["base_circuits"]), 1)
+        self.assertEqual(len(result["variants"]), 2)
+        base_key = result["base_circuits"][0]["key"]
+        self.assertTrue(all(item["base_circuit"] == base_key for item in result["variants"]))
+        self.assertEqual(len(result["variants_by_base"][base_key]), 2)
+        self.assertEqual(result["base_circuit"]["base_values"]["R1"], "10k")
+        self.assertNotIn("experiment_variant", [c["key"] for c in result["base_circuits"]])
+        json.dumps(result)
+
+    def test_remove_bypass_short_circuit_and_disconnect_load(self):
+        removed = self.variants_for("Remove the bypass capacitor.")["variants"][0]
+        self.assertEqual(removed["component_removals"], ["Cbyp"])
+        self.assertFalse(removed["auto_applicable"])
+        self.assertFalse(removed["applies_to_simulation"])
+        self.assertEqual(removed["actions"][0]["type"], "remove_component")
+        self.assertEqual(removed["actions"][0]["component"], "Cbyp")
+        self.assertEqual(removed["preserved_components"]["R1"], "10k")
+        self.assertNotIn("Cbyp", removed["preserved_components"])
+        shorted = self.variants_for(
+            "Short circuit R3.", base_values={"R3": "1k", "R1": "10k"}
+        )["variants"][0]
+        self.assertEqual(shorted["component_overrides"], {"R3": "0"})
+        self.assertTrue(shorted["auto_applicable"])
+        self.assertEqual(shorted["actions"][0]["type"], "short_component")
+        self.assertEqual(shorted["actions"][0]["previous_value"], "1k")
+        disconnected = self.variants_for("Disconnect the load.")["variants"][0]
+        self.assertEqual(disconnected["component_removals"], ["Rload"])
+        self.assertFalse(disconnected["auto_applicable"])
+        self.assertEqual(disconnected["actions"][0]["type"], "disconnect_load")
+        self.assertEqual(disconnected["actions"][0]["component"], "Rload")
+
+    def test_frequency_and_load_changes_preserve_other_conditions(self):
+        freq = self.variants_for("Change frequency to 2 kHz.")["variants"][0]
+        self.assertTrue(freq["auto_applicable"])
+        self.assertEqual(
+            freq["condition_changes"]["frequency_hz"],
+            {"from": 1000.0, "to": 2000.0, "value": 2000.0},
+        )
+        self.assertEqual(freq["preserved_conditions"]["waveform"], "sine")
+        self.assertEqual(freq["preserved_conditions"]["load_resistance_ohm"], 1000.0)
+        self.assertNotIn("frequency_hz", freq["preserved_conditions"])
+        self.assertEqual(freq["preserved_components"], self.BASE_VALUES)
+        indexed = self.variants_for("Change frequency from 100 Hz to 10 kHz.")[
+            "variants"
+        ][0]
+        self.assertEqual(indexed["condition_changes"]["frequency_hz"]["from"], 100.0)
+        self.assertEqual(indexed["condition_changes"]["frequency_hz"]["to"], 10000.0)
+        load = self.variants_for("Repeat the measurements with a 10k load.")[
+            "variants"
+        ][0]
+        self.assertTrue(load["auto_applicable"])
+        self.assertEqual(load["component_overrides"], {"Rload": "10k"})
+        self.assertEqual(load["condition_changes"]["load_resistance_ohm"]["from"], 1000.0)
+        self.assertEqual(load["condition_changes"]["load_resistance_ohm"]["to"], 10000.0)
+        self.assertEqual(load["condition_changes"]["load_resistance_ohm"]["canonical"], "10k")
+        self.assertEqual(load["preserved_conditions"]["frequency_hz"], 1000.0)
+        self.assertEqual(load["preserved_conditions"]["vpp_v"], 0.2)
+
+    def test_without_changing_constraint_is_recorded(self):
+        variant = self.variants_for("Change frequency to 2 kHz without changing R1.")[
+            "variants"
+        ][0]
+        self.assertEqual(variant["conflicts"], {})
+        self.assertEqual(variant["preserved_component_constraints"], ["R1"])
+        self.assertEqual(variant["preserved_components"]["R1"], "10k")
+        self.assertNotIn("R1", variant["component_overrides"])
+        conflicting_constraint = self.variants_for(
+            "Replace R1 with 4.7k without changing R1."
+        )["variants"][0]
+        self.assertFalse(conflicting_constraint["auto_applicable"])
+        self.assertTrue(conflicting_constraint["requires_instructor_confirmation"])
+        self.assertIn("preserved_R1", conflicting_constraint["conflicts"])
+
+    def test_frequency_sweep_and_increase_until_clipping(self):
+        sweep = self.variants_for(
+            "Sweep the input frequency at 100 Hz, 1 kHz and 10 kHz."
+        )["variants"][0]
+        self.assertTrue(sweep["auto_applicable"])
+        self.assertEqual(sweep["conditions"]["frequency_sweep_hz"], [100.0, 1000.0, 10000.0])
+        self.assertEqual(sweep["condition_changes"]["frequency_hz"]["sweep"], [100.0, 1000.0, 10000.0])
+        self.assertEqual(sweep["preserved_conditions"]["vpp_v"], 0.2)
+        clipping = self.variants_for("Increase Vin until clipping occurs.")[
+            "variants"
+        ][0]
+        self.assertFalse(clipping["auto_applicable"])
+        self.assertFalse(clipping["applies_to_simulation"])
+        self.assertEqual(
+            clipping["condition_changes"]["input_amplitude"],
+            {"direction": "increase", "stop_condition": "clipping"},
+        )
+        self.assertEqual(clipping["conditions"]["input_sweep"], "increase_until_clipping")
+        self.assertEqual(clipping["actions"][0]["type"], "increase_until")
+        self.assertEqual(clipping["preserved_conditions"]["frequency_hz"], 1000.0)
+
+    def test_relative_amplitude_variant_uses_base_conditions(self):
+        variant = self.variants_for("Reduce the input amplitude by half.")["variants"][0]
+        self.assertEqual(variant["status"], "explicit")
+        self.assertTrue(variant["auto_applicable"])
+        self.assertEqual(variant["conditions"]["input_amplitude_factor"], 0.5)
+        self.assertAlmostEqual(variant["conditions"]["vpp_v"], 0.1)
+        resolved = variant["condition_changes"]["input_amplitude"]["resolved_fields"]
+        self.assertAlmostEqual(resolved["vpp_v"]["from"], 0.2)
+        self.assertAlmostEqual(resolved["vpp_v"]["to"], 0.1)
+        self.assertEqual(variant["preserved_conditions"]["frequency_hz"], 1000.0)
+        without_base = es.extract_variants_from_text(
+            "Reduce the input amplitude by half.",
+            base_values=dict(self.BASE_VALUES),
+            base_conditions={"frequency_hz": 1000.0},
+        )["variants"][0]
+        self.assertEqual(without_base["status"], "suggestion")
+        self.assertFalse(without_base["auto_applicable"])
+        self.assertTrue(without_base["requires_instructor_confirmation"])
+        self.assertEqual(
+            without_base["ambiguity_reason"],
+            "relative_amplitude_requires_base_setting",
+        )
+        self.assertEqual(
+            without_base["condition_changes"]["input_amplitude"]["factor"], 0.5
+        )
+
+    def test_turkish_component_and_frequency_instruction(self):
+        variant = self.variants_for(
+            "R1'i 4.7k ile değiştirin ve frekansı 100 Hz'den 10 kHz'e değiştirin."
+        )["variants"][0]
+        self.assertEqual(variant["component_overrides"], {"R1": "4.7k"})
+        self.assertEqual(variant["condition_changes"]["frequency_hz"]["from"], 100.0)
+        self.assertEqual(variant["condition_changes"]["frequency_hz"]["to"], 10000.0)
+        self.assertTrue(variant["auto_applicable"])
+        self.assertFalse(
+            any(
+                action.get("type") == "set_component_value"
+                and action.get("component") != "R1"
+                for action in variant["actions"]
+            )
+        )
+        self.assert_evidence(variant)
+
+    def test_conflicting_replacement_and_unspecified_value_are_not_applied(self):
+        conflict = self.variants_for(
+            "Replace R1 with 4.7k and replace R1 with 10k."
+        )["variants"][0]
+        self.assertEqual(conflict["status"], "ambiguous")
+        self.assertFalse(conflict["auto_applicable"])
+        self.assertFalse(conflict["applies_to_simulation"])
+        self.assertTrue(conflict["requires_instructor_confirmation"])
+        self.assertEqual(conflict["conflicts"], {"R1": ["4.7k", "10k"]})
+        self.assertEqual(conflict["component_overrides"], {})
+        self.assertEqual(conflict["actions"][0]["type"], "conflicting_component_values")
+        self.assertIn("conflicting_actions:R1", conflict["ambiguity_reason"])
+        self.assertTrue(conflict["evidence"][0]["requires_instructor_confirmation"])
+        self.assertEqual(conflict["evidence"][0]["confidence"], 0.42)
+        unspecified = self.variants_for("Replace R1 with a suitable resistor.")[
+            "variants"
+        ][0]
+        self.assertEqual(unspecified["status"], "suggestion")
+        self.assertFalse(unspecified["auto_applicable"])
+        self.assertTrue(unspecified["requires_instructor_confirmation"])
+        self.assertEqual(unspecified["ambiguity_reason"], "replacement_value_not_explicit")
+        self.assertEqual(unspecified["component_overrides"], {})
+        self.assertEqual(
+            unspecified["actions"][0]["type"], "replace_component_unspecified"
+        )
+        self.assertEqual(unspecified["actions"][0]["component"], "R1")
+        self.assertEqual(unspecified["confidence"], 0.6)
+        self.assert_evidence(unspecified)
+
+    def test_active_circuit_anchor_keeps_sequential_experiments_apart(self):
+        pages = [
+            "Experiment 1: CS amplifier\nFigure 1. Common-source amplifier.\n"
+            "Component values for Figure 1\nComponent Value\nR1 10kΩ\nC1 100nF\n"
+            "Apply a 1 kHz sinusoidal input of 200 mVpp.\n",
+            "Experiment 2: CD amplifier\nFigure 2. Common-drain amplifier.\n"
+            "Component values for Figure 2\nComponent Value\nR1 22kΩ\nC1 220nF\n"
+            "Apply a 1 kHz sinusoidal input of 200 mVpp.\n",
+            "Construct the CS amplifier shown in Figure 1.\nReplace R1 with 4.7k.\n"
+            "Construct the CD amplifier shown in Figure 2.\nReplace R1 with 47k.\n",
+        ]
+        result = es.extract_experiment_variants(pages)
+        bases = {base["figure_ref"]: base for base in result["base_circuits"]}
+        self.assertEqual(bases["Figure 1"]["base_values"]["R1"], "10k")
+        self.assertEqual(bases["Figure 2"]["base_values"]["R1"], "22k")
+        self.assertEqual(bases["Figure 1"]["base_conditions"]["frequency_hz"], 1000.0)
+        self.assertEqual(bases["Figure 2"]["base_conditions"]["frequency_hz"], 1000.0)
+        variants = result["variants"]
+        self.assertEqual(len(variants), 2)
+        self.assertEqual(variants[0]["base_figure_ref"], "Figure 1")
+        self.assertEqual(variants[0]["component_overrides"], {"R1": "4.7k"})
+        self.assertEqual(variants[0]["preserved_components"]["C1"], "100n")
+        self.assertEqual(variants[1]["base_figure_ref"], "Figure 2")
+        self.assertEqual(variants[1]["component_overrides"], {"R1": "47k"})
+        self.assertEqual(variants[1]["preserved_components"]["C1"], "220n")
+        self.assertTrue(all(item["auto_applicable"] for item in variants))
+        self.assertTrue(all(item["source_page"] == 3 for item in variants))
+        json.dumps(result)
+
+    def test_multi_figure_reference_targets_or_abstains(self):
+        pages = [
+            "Experiment 1: A\nFigure 1. First circuit.\nComponent values for Figure 1\n"
+            "Component Value\nR1 10kΩ\n",
+            "Experiment 2: B\nFigure 2. Second circuit.\nComponent values for Figure 2\n"
+            "Component Value\nR1 22kΩ\n",
+            "Compared to Figure 1, replace R1 with 4.7k in Figure 2.\n",
+        ]
+        targeted = es.extract_experiment_variants(pages)
+        self.assertEqual(len(targeted["variants"]), 1)
+        variant = targeted["variants"][0]
+        self.assertEqual(variant["base_figure_ref"], "Figure 2")
+        self.assertEqual(variant["component_overrides"], {"R1": "4.7k"})
+        self.assertTrue(variant["auto_applicable"])
+        ambiguous_pages = pages[:2] + [
+            "Replace R1 with 4.7k on both Figure 1 and Figure 2.\n"
+        ]
+        ambiguous = es.extract_experiment_variants(ambiguous_pages)
+        self.assertEqual(len(ambiguous["variants"]), 1)
+        item = ambiguous["variants"][0]
+        self.assertEqual(item["status"], "ambiguous")
+        self.assertFalse(item["auto_applicable"])
+        self.assertTrue(item["requires_instructor_confirmation"])
+        self.assertIsNone(item["base_figure_ref"])
+        self.assertIn("ambiguous_variant_figure_reference", item["ambiguity_reason"])
+        self.assertEqual(item["evidence"][0]["confidence"], 0.42)
+
+    def test_missing_base_circuit_abstains(self):
+        result = es.extract_variants_from_text("Replace R1 with 4.7k.", base_circuit=None)
+        self.assertEqual(result["base_circuits"], [])
+        self.assertIsNone(result["base_circuit"])
+        self.assertEqual(len(result["variants"]), 1)
+        variant = result["variants"][0]
+        self.assertEqual(variant["status"], "suggestion")
+        self.assertFalse(variant["auto_applicable"])
+        self.assertTrue(variant["requires_instructor_confirmation"])
+        self.assertEqual(variant["ambiguity_reason"], "no_base_circuit")
+        self.assertIsNone(variant["base_circuit"])
+
+    def test_real_local_pdf_variants_abstain_on_ambiguous_load_bank(self):
+        pdf = (
+            Path(__file__).resolve().parents[1]
+            / "tmp"
+            / "input"
+            / "extra"
+            / "N05.pdf"
+        )
+        if not pdf.exists():
+            self.skipTest("optional local handout asset is not present")
+        result = es.extract_experiment_variants(pdf.read_bytes())
+        self.assertEqual(len(result["base_circuits"]), 2)
+        variants = result["variants"]
+        self.assertEqual(len(variants), 4)
+        suggestions = [item for item in variants if item["status"] == "suggestion"]
+        self.assertEqual(len(suggestions), 2)
+        self.assertTrue(all(not item["auto_applicable"] for item in suggestions))
+        self.assertTrue(
+            all(item["ambiguity_reason"] == "replacement_value_not_explicit" for item in suggestions)
+        )
+        self.assertEqual(
+            {item["base_figure_ref"] for item in suggestions}, {"Figure 1", "Figure 2"}
+        )
+        explicit = [item for item in variants if item["status"] == "explicit"]
+        self.assertEqual(
+            {(item["base_figure_ref"], item["condition_changes"]["load_resistance_ohm"]["to"]) for item in explicit},
+            {("Figure 1", 5600.0), ("Figure 2", 220.0)},
+        )
+        self.assertTrue(all(isinstance(item["auto_applicable"], bool) for item in variants))
+        for item in variants:
+            self.assert_evidence(item)
+        json.dumps(result)
+
+    def test_real_local_pdf_newlab_4_has_no_invented_variants(self):
+        pdf = (
+            Path(__file__).resolve().parents[1]
+            / "tmp"
+            / "input"
+            / "newlab"
+            / "4.pdf"
+        )
+        if not pdf.exists():
+            self.skipTest("optional local handout asset is not present")
+        result = es.extract_experiment_variants(pdf.read_bytes())
+        self.assertTrue(result["base_circuits"])
+        self.assertEqual(result["variants"], [])
+        json.dumps(result)

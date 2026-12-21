@@ -1366,3 +1366,1309 @@ def merge_signal_settings(records):
             merged["source_page"] = record["source_page"]
     dc.ensure_evidence_fields(merged, merged.get("evidence") or [])
     return merged
+
+
+# ---------------------------------------------------------------------------
+# Experiment variant extraction (base circuit + variants)
+# ---------------------------------------------------------------------------
+
+_CONDITION_METADATA_KEYS = {
+    "source_page",
+    "source_text",
+    "figure_ref",
+    "evidence_type",
+    "confidence",
+    "ambiguity_reason",
+    "requires_instructor_confirmation",
+    "evidence",
+    "explicit_fields",
+    "derived_fields",
+    "inherited_fields",
+    "conversion",
+    "ambiguity_reasons",
+    "conflicts",
+    "relative_change",
+}
+_AMPLITUDE_KEYS = {
+    "peak_voltage_v",
+    "vpp_v",
+    "rms_voltage_v",
+    "unqualified_voltage_v",
+}
+_VARIANT_TRIGGER_RE = re.compile(
+    r"(?i)\b(?:replace|change|swap|update|set|remove|delete|omit|disconnect|open(?:\s+circuit)?|"
+    r"short(?:\s+circuit)?|connect|repeat|again|measure|record|observe|test|evaluate|vary|"
+    r"sweep|adjust|tune|increase|reduce|decrease|raise|lower|halve|double|instead|"
+    r"from\b.{0,40}\bto|with\s+(?:a\s+|an\s+)?\d|using\s+(?:a\s+)?\d|at\s+\d|"
+    r"is\s+now|becomes?|are\s+now|will\s+be|should\s+be|now\s+uses?|"
+    r"kullan\w*|de[ğg]i[şs]tir\w*|ayarla\w*|kald[ıi]r\w*|[çc][ıi]kar\w*|"
+    r"k[ıi]sa\s+devre|ay[ıi]r\w*|tekrarla\w*|[oö]l[çc]\w*|kaydet\w*|"
+    r"g[oö]zlem\w*|art[ıi]r\w*|azalt\w*|d[uü][şs][uü]r\w*|yerine)"
+)
+
+
+def json_safe_key(value):
+    """Return a deterministic hashable representation for nested JSON values."""
+    if isinstance(value, dict):
+        return tuple(sorted((str(k), json_safe_key(v)) for k, v in value.items()))
+    if isinstance(value, (list, tuple)):
+        return tuple(json_safe_key(v) for v in value)
+    if isinstance(value, set):
+        return tuple(sorted(json_safe_key(v) for v in value))
+    return value
+
+
+def _signal_events_for_units(units, *, start_page=None):
+    """Return (unit, signal_record) pairs with the same stateful relative logic."""
+    events = []
+    state = {
+        "waveform": None,
+        "frequency_hz": None,
+        "frequency_change": None,
+        "frequency_range_hz": None,
+        "frequency_sweep_hz": None,
+        "peak_voltage_v": None,
+        "vpp_v": None,
+        "rms_voltage_v": None,
+        "unqualified_voltage_v": None,
+        "dc_offset_v": None,
+        "duty_cycle_percent": None,
+        "phase_deg": None,
+        "positive_supply_v": None,
+        "negative_supply_v": None,
+        "supply_type": None,
+        "source_resistance_ohm": None,
+        "source_resistance": None,
+        "source_high_impedance": None,
+        "load_resistance_ohm": None,
+        "load_resistance": None,
+        "source_text": None,
+        "source_page": None,
+        "ambiguity_reasons": [],
+        "requires_instructor_confirmation": False,
+    }
+    for unit in units:
+        page = int(start_page if start_page is not None else unit.get("page", 1))
+        text = unit.get("text", "")
+        relative_only = bool(_parse_initial_amplitude_factor(text))
+        record = _parse_signal_sentence(text, page=page, previous=state if relative_only else None)
+        if record is None:
+            continue
+        events.append((unit, record))
+        for key in state:
+            if key in (
+                "source_text",
+                "source_page",
+                "ambiguity_reasons",
+                "requires_instructor_confirmation",
+            ):
+                continue
+            if record.get(key) not in (None, [], {}):
+                state[key] = record[key]
+        state["source_text"] = record.get("source_text")
+        state["source_page"] = record.get("source_page")
+        state["ambiguity_reasons"] = list(record.get("ambiguity_reasons") or [])
+        state["requires_instructor_confirmation"] = bool(
+            record.get("requires_instructor_confirmation")
+        )
+    return events
+
+
+def _circuit_lookup_key(circuit):
+    return (
+        circuit.get("key")
+        or circuit.get("id")
+        or circuit.get("figure_ref")
+        or f"circuit:{circuit.get('page')}"
+    )
+
+
+def _variant_anchor_circuit(unit, circuits):
+    """Return the circuit explicitly anchored by a construction/procedure line."""
+    text = unit.get("text", "")
+    refs = unit.get("figure_refs") or dc.find_figure_refs(text)
+    if len(refs) != 1:
+        return None
+    if not re.search(
+        r"(?i)\b(?:construct|build|assemble|connect|wire|breadboard|shown\s+in|"
+        r"for\s+the\s+.{0,40}(?:amplifier|circuit|configuration|stage)|"
+        r"refer\s+to|setup\s+the|set\s+up\s+the)\b",
+        text,
+    ):
+        return None
+    matches = dc._resolve_figure_ref_circuits(
+        refs, circuits, unit.get("section_id"), unit.get("experiment")
+    )
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
+def _active_circuit_map(units, circuits):
+    """Track the active base circuit through figure definitions and anchors."""
+    ordered = sorted(circuits, key=lambda c: int(c.get("order", 0) or 0))
+    active = None
+    previous_definition = None
+    mapping = {}
+    for unit in units:
+        order = int(unit.get("order", 0) or 0)
+        latest = None
+        for circuit in ordered:
+            if int(circuit.get("order", 0) or 0) <= order:
+                latest = circuit
+        if latest is not None and latest is not previous_definition:
+            previous_definition = latest
+            active = latest
+        anchor = _variant_anchor_circuit(unit, circuits)
+        if anchor is not None:
+            active = anchor
+        mapping[id(unit)] = active
+    return mapping
+
+
+def _resolve_variant_base_circuits(unit, circuits, active_circuit=None):
+    text = unit.get("text", "")
+    refs = unit.get("figure_refs") or dc.find_figure_refs(text)
+    if refs:
+        matches = dc._resolve_figure_ref_circuits(
+            refs, circuits, unit.get("section_id"), unit.get("experiment")
+        )
+        if len(matches) == 1:
+            return matches, "explicit_reference", None
+        if len(matches) > 1:
+            target_matches = list(
+                re.finditer(
+                    r"(?i)\b(?:for|in|to|on|için|icin)\s+(?:the\s+)?"
+                    r"(?:Figure|Fig\.?|Şekil|Şek\.?)\s*(\d+[A-Za-z]?)",
+                    text,
+                )
+            )
+            # "Compared to Figure 1, replace ... in Figure 2": the final
+            # directive phrase identifies the target circuit.
+            if target_matches:
+                target_ref = dc.canonical_figure_ref(target_matches[-1].group(1))
+                narrowed = [c for c in matches if c.get("figure_ref") == target_ref]
+                if len(narrowed) == 1:
+                    return narrowed, "explicit_reference", None
+            return matches, "ambiguous_reference", "ambiguous_variant_figure_reference"
+        return [], "unresolved_reference", "referenced_circuit_not_found"
+    if active_circuit is not None:
+        return [active_circuit], "active_circuit_context", None
+    unit_order = int(unit.get("order", 0))
+    prior = [c for c in circuits if int(c.get("order", 0)) <= unit_order]
+    exp = unit.get("experiment") if isinstance(unit.get("experiment"), dict) else None
+    if prior:
+        active = max(prior, key=lambda c: int(c.get("order", 0)))
+        active_exp = (
+            active.get("experiment") if isinstance(active.get("experiment"), dict) else None
+        )
+        if exp and active_exp and exp.get("key") != active_exp.get("key"):
+            same_exp = [
+                c
+                for c in circuits
+                if isinstance(c.get("experiment"), dict)
+                and c["experiment"].get("key") == exp.get("key")
+                and int(c.get("order", 0)) <= unit_order
+            ]
+            if same_exp:
+                active = max(same_exp, key=lambda c: int(c.get("order", 0)))
+            else:
+                upcoming = [
+                    c
+                    for c in circuits
+                    if isinstance(c.get("experiment"), dict)
+                    and c["experiment"].get("key") == exp.get("key")
+                    and int(c.get("order", 0)) > unit_order
+                ]
+                if upcoming:
+                    return (
+                        [min(upcoming, key=lambda c: int(c.get("order", 0)))],
+                        "section_context",
+                        None,
+                    )
+                return [], "unresolved_reference", "no_circuit_in_current_experiment"
+        return [active], "active_circuit_context", None
+    upcoming = [c for c in circuits if int(c.get("order", 0)) > unit_order]
+    if exp:
+        same = [
+            c
+            for c in upcoming
+            if isinstance(c.get("experiment"), dict)
+            and c["experiment"].get("key") == exp.get("key")
+        ]
+        if len(same) == 1:
+            return same, "upcoming_circuit_context", None
+    if upcoming and len(circuits) == 1:
+        return [upcoming[0]], "upcoming_circuit_context", None
+    if not circuits:
+        return [], "unresolved_reference", "no_base_circuit"
+    return [], "unresolved_reference", "base_circuit_not_identified"
+
+
+def _base_component_names(circuit, extra_names=None):
+    circuit = circuit or {}
+    names = set()
+    for source in (
+        circuit.get("component_values") or {},
+        circuit.get("component_assignments") or {},
+        circuit.get("component_designators") or [],
+    ):
+        if isinstance(source, dict):
+            names.update(str(k) for k in source)
+        elif isinstance(source, (list, tuple, set)):
+            names.update(str(k) for k in source)
+    for name in extra_names or []:
+        names.add(str(name))
+    return sorted(name for name in names if str(name).strip())
+
+
+def _variant_condition_actions(text, record, base_conditions):
+    """Parse variant condition changes (frequency/load/amplitude/clipping)."""
+    sentence = str(text or "")
+    actions = []
+    conflicts = {}
+    freq_matches = []
+    for match in _FREQ_RE.finditer(sentence):
+        freq_matches.append(
+            (
+                round(_to_float(match.group(1)) * _FREQ_SCALE[match.group(2).lower()], 6),
+                match.group(0),
+                match.start(),
+            )
+        )
+    freq_word = bool(re.search(r"(?i)\b(?:frequency|frekans\w*)\b", sentence))
+    change_verb = bool(
+        _VARIANT_TRIGGER_RE.search(sentence)
+        and re.search(
+            r"(?i)(?:\b(?:change|set|adjust|tune|switch|increase|decrease|reduce|raise|lower|"
+            r"sweep|vary|repeat|now)\b|from\b.{0,30}\bto|de[ğg]i[şs]tir\w*|ayarla\w*|"
+            r"art[ıi]r\w*|azalt\w*|d[uü][şs][uü]r\w*)",
+            sentence,
+        )
+    )
+    freq_change_phrase = bool(
+        re.search(
+            r"(?i)(?:\b(?:change|set|adjust|tune|switch|increase|decrease|reduce|raise|lower|"
+            r"repeat|vary|sweep)\s+(?:the\s+)?(?:input\s+|generator\s+|signal\s+)?frequency\b|"
+            r"frequency\s*(?:is\s+)?(?:changed|set|adjusted|tuned|increased|decreased|"
+            r"reduced|raised|lowered|now|to|from|=)|"
+            r"(?:de[ğg]i[şs]tir\w*|ayarla\w*|art[ıi]r\w*|azalt\w*|d[uü][şs][uü]r\w*)"
+            r".*?frekans\w*|frekans\w*.*?(?:de[ğg]i[şs]tir\w*|ayarla\w*|"
+            r"art[ıi]r\w*|azalt\w*|d[uü][şs][uü]r\w*))",
+            sentence,
+        )
+    )
+    if (
+        freq_matches
+        and freq_word
+        and change_verb
+        and freq_change_phrase
+    ):
+        values = []
+        for value, _raw, _pos in freq_matches:
+            if not any(
+                math.isclose(value, existing, rel_tol=1e-12, abs_tol=1e-15)
+                for existing in values
+            ):
+                values.append(value)
+        sweep_cue = bool(
+            re.search(r"(?i)\b(?:repeat|sweep|vary|multiple|several)\b", sentence)
+        )
+        if len(freq_matches) >= 2 and freq_change_phrase and not sweep_cue:
+            frm = freq_matches[0][0]
+            to = freq_matches[-1][0]
+            actions.append(
+                {
+                    "type": "set_condition",
+                    "condition": "frequency_hz",
+                    "from": frm,
+                    "to": to,
+                    "value": to,
+                    "phrase": sentence.strip(),
+                }
+            )
+            actions.append(
+                {
+                    "type": "condition_change",
+                    "condition": "frequency_hz",
+                    "from": frm,
+                    "to": to,
+                    "value": to,
+                    "phrase": sentence.strip(),
+                }
+            )
+        elif len(values) == 1:
+            value = values[0]
+            frm = None
+            if isinstance(base_conditions, dict) and base_conditions.get("frequency_hz") is not None:
+                frm = base_conditions.get("frequency_hz")
+            actions.append(
+                {
+                    "type": "set_condition",
+                    "condition": "frequency_hz",
+                    "from": frm,
+                    "to": value,
+                    "value": value,
+                    "phrase": sentence.strip(),
+                }
+            )
+            actions.append(
+                {
+                    "type": "condition_change",
+                    "condition": "frequency_hz",
+                    "from": frm,
+                    "to": value,
+                    "value": value,
+                    "phrase": sentence.strip(),
+                }
+            )
+        elif len(values) > 1:
+            actions.append(
+                {
+                    "type": "set_condition_sweep",
+                    "condition": "frequency_hz",
+                    "values": values,
+                    "phrase": sentence.strip(),
+                }
+            )
+    elif (
+        len(freq_matches) > 1
+        and freq_change_phrase
+        and re.search(r"(?i)\b(?:repeat|sweep|vary)\b", sentence)
+        and not re.search(r"(?i)\b(?:frequency\s+response|response|plot|graph)\b", sentence)
+    ):
+        actions.append(
+            {
+                "type": "set_condition_sweep",
+                "condition": "frequency_hz",
+                "values": [item[0] for item in freq_matches],
+                "phrase": sentence.strip(),
+            }
+        )
+    if record.get("load_resistance_ohm") is not None and _VARIANT_TRIGGER_RE.search(sentence):
+        value = record["load_resistance_ohm"]
+        frm = (
+            base_conditions.get("load_resistance_ohm")
+            if isinstance(base_conditions, dict)
+            else None
+        )
+        actions.append(
+            {
+                "type": "set_condition",
+                "condition": "load_resistance_ohm",
+                "from": frm,
+                "to": value,
+                "value": value,
+                "canonical": record.get("load_resistance"),
+                "phrase": sentence.strip(),
+            }
+        )
+        actions.append(
+            {
+                "type": "condition_change",
+                "condition": "load_resistance_ohm",
+                "from": frm,
+                "to": value,
+                "value": value,
+                "canonical": record.get("load_resistance"),
+                "phrase": sentence.strip(),
+            }
+        )
+    relative = _parse_initial_amplitude_factor(sentence)
+    if relative:
+        actions.append(
+            {
+                "type": "relative_change",
+                "condition": "input_amplitude",
+                "operation": "multiply",
+                "factor": relative["factor"],
+                "from_to": relative.get("from_to"),
+                "phrase": sentence.strip(),
+            }
+        )
+        actions.append(
+            {
+                "type": "condition_change",
+                "condition": "input_amplitude",
+                "operation": "multiply",
+                "factor": relative["factor"],
+                "from_to": relative.get("from_to"),
+                "phrase": sentence.strip(),
+            }
+        )
+    if re.search(
+        r"(?i)\b(?:increase|raise|sweep|vary|adjust)\b.*?\b(?:vin|v_in|input|amplitude|signal|"
+        r"giri[şs]|genlik)\b.*?\b(?:until|till|to)\b.*?\b(?:clip|clipping|distort|saturat|k[ıi]rp|kesim)",
+        sentence,
+    ) or re.search(r"(?i)\bkesim\b.*?\b(?:kadar|olana)\b", sentence):
+        actions.append(
+            {
+                "type": "increase_until",
+                "condition": "input_amplitude",
+                "direction": "increase",
+                "stop_condition": "clipping",
+                "phrase": sentence.strip(),
+            }
+        )
+        actions.append(
+            {
+                "type": "condition_change",
+                "condition": "input_amplitude",
+                "direction": "increase",
+                "stop_condition": "clipping",
+                "phrase": sentence.strip(),
+            }
+        )
+    return actions, conflicts
+
+
+def _unspecified_change_action(sentence, component_names=None):
+    """Recognize a replace/change instruction without a numeric value."""
+    text = str(sentence or "")
+    match = re.search(
+        r"(?i)\b(?:replace|change|swap|update)\s+(?:the\s+)?([A-Za-z][A-Za-z0-9_]{1,10})\b",
+        text,
+    )
+    token = match.group(1) if match else None
+    if token and dc._is_designator_token(token):
+        return {
+            "type": "replace_component_unspecified",
+            "component": token,
+            "role": None,
+            "value": None,
+            "ambiguity_reason": "replacement_value_not_explicit",
+            "phrase": text.strip(),
+        }
+    role_match = re.search(
+        r"(?i)\b(?:replace|change|swap|update)\s+(?:the\s+)?([a-zçğıöşü ]{2,35}?"
+        r"\b(?:capacitor|resistor|load|diode|transistor))\b",
+        text,
+    )
+    if role_match:
+        return {
+            "type": "replace_component_unspecified",
+            "component": None,
+            "role": role_match.group(1).strip(),
+            "value": None,
+            "ambiguity_reason": "replacement_value_not_explicit",
+            "phrase": text.strip(),
+        }
+    return None
+
+
+def _unit_is_variant_like(sentence, record, component_names=None):
+    if dc.parse_component_changes(sentence):
+        return True
+    if dc._parse_component_actions(sentence, component_names or []):
+        return True
+    if _unspecified_change_action(sentence, component_names or []):
+        return True
+    actions, _ = _variant_condition_actions(sentence, record or {}, {})
+    return bool(actions)
+
+
+def _parse_variant_instruction(
+    text, unit, circuit, base_values, base_conditions, component_names
+):
+    """Build one variant record for one instruction unit."""
+    sentence = str(text or "").strip()
+    if not sentence:
+        return []
+    # Pure inheritance definitions belong to cross-page value resolution.
+    if re.search(
+        r"(?i)\b(?:same|identical|previous|component\s+values?|values?)\b.*?"
+        r"(?:from|of|as)\b.*?(?:Figure|Fig\.?|Şekil|Şek\.?|previous|circuit)",
+        sentence,
+    ) and not re.search(r"(?i)\b(?:repeat|measure|record|test|then)\b", sentence):
+        return []
+    component_names = component_names or _base_component_names(circuit, base_values)
+    base_values = dict(base_values or (circuit or {}).get("component_values") or {})
+    base_conditions = dict(base_conditions or {})
+    signal_record = _parse_signal_sentence(sentence, page=unit.get("page", 1)) or {}
+    actions = []
+    component_overrides = {}
+    component_removals = []
+    preserved_constraints = []
+    conflicts = {}
+    explicit_preserve_re = re.compile(
+        r"(?i)\b(?:without\s+changing|do\s+not\s+change|don't\s+change|keep|leave|retain|"
+        r"preserve|unchanged)\s+([A-Za-z][A-Za-z0-9]{1,8})\b|"
+        r"\b([A-Za-z][A-Za-z0-9]{1,8})\s+(?:unchanged|remains?\s+unchanged|"
+        r"stays?\s+unchanged|is\s+not\s+changed|de[ğg]i[şs]meden|sabit\s+kal\w*)\b"
+    )
+    for match in explicit_preserve_re.finditer(sentence):
+        name = match.group(1) or match.group(2)
+        if dc._is_designator_token(name):
+            preserved_constraints.append(name)
+    component_changes = dc.parse_component_changes(sentence)
+    if component_changes and not re.search(
+        r"(?i)\b(?:replace|change|swap|update|set|now|becomes?|is\s+changed|"
+        r"is\s+replaced|will\s+be|should\s+be|reduce|increase|decrease|raise|lower|"
+        r"de[ğg]i[şs]tir\w*|ayarla\w*|kullan\w*|yap\w*|art[ıi]r\w*|azalt\w*|"
+        r"d[uü][şs][uü]r\w*)\b",
+        sentence,
+    ):
+        component_changes = [
+            change
+            for change in component_changes
+            if change.get("component") in base_values
+            and re.fullmatch(
+                r"(?i)\s*"
+                + re.escape(str(change.get("component")))
+                + r"\s*=\s*\S+\s*[.,;]?\s*",
+                sentence,
+            )
+        ]
+    set_values = defaultdict(list)
+    for change in component_changes:
+        designator = change.get("component")
+        value = change.get("value")
+        if not designator or not value:
+            continue
+        set_values[designator.upper()].append(change)
+    for _key, entries in set_values.items():
+        values = list(dict.fromkeys(entry["value"] for entry in entries))
+        designator = entries[0]["component"]
+        if len(values) > 1:
+            conflicts[designator] = values
+            actions.append(
+                {
+                    "type": "conflicting_component_values",
+                    "component": designator,
+                    "candidates": values,
+                    "value": None,
+                    "phrase": sentence,
+                }
+            )
+            continue
+        value = values[0]
+        old_value = entries[0].get("old_value")
+        previous_value = base_values.get(designator)
+        if old_value:
+            previous_value = value_evidence.normalize_value(old_value, "R") or previous_value
+        actions.append(
+            {
+                "type": "set_component_value",
+                "component": designator,
+                "value": value,
+                "raw_value": entries[0].get("raw_value"),
+                "previous_value": previous_value,
+                "from": previous_value,
+                "to": value,
+                "phrase": entries[0].get("phrase") or sentence,
+            }
+        )
+        component_overrides[designator] = value
+    structural_actions = dc._parse_component_actions(sentence, component_names)
+    for action in structural_actions:
+        action_type = action.get("type")
+        if action_type == "short_component":
+            designator = action.get("component")
+            if designator:
+                actions.append(
+                    {
+                        "type": "short_component",
+                        "component": designator,
+                        "value": "0",
+                        "replacement": "0",
+                        "previous_value": base_values.get(designator),
+                        "from": base_values.get(designator),
+                        "to": "0",
+                        "phrase": action.get("phrase") or sentence,
+                    }
+                )
+                component_overrides[designator] = "0"
+            else:
+                actions.append({**action, "type": "short_component", "value": None})
+        elif action_type == "remove_component":
+            designator = action.get("component")
+            actions.append(
+                {
+                    "type": "remove_component",
+                    "component": designator,
+                    "role": action.get("role"),
+                    "value": None,
+                    "previous_value": base_values.get(designator) if designator else None,
+                    "phrase": action.get("phrase") or sentence,
+                }
+            )
+            if designator:
+                component_removals.append(designator)
+                component_overrides.pop(designator, None)
+        elif action_type == "disconnect_load":
+            designator = action.get("component")
+            actions.append(
+                {
+                    "type": "disconnect_load",
+                    "component": designator,
+                    "role": action.get("role") or "load",
+                    "value": None,
+                    "previous_value": (
+                        base_values.get(designator)
+                        if designator
+                        else base_conditions.get("load_resistance_ohm")
+                    ),
+                    "phrase": action.get("phrase") or sentence,
+                }
+            )
+            if designator:
+                component_removals.append(designator)
+                component_overrides.pop(designator, None)
+    condition_actions, _condition_conflicts = _variant_condition_actions(
+        sentence, signal_record, base_conditions
+    )
+    conditions = {}
+    condition_changes = {}
+    seen_action_keys = set()
+    for action in condition_actions:
+        if action.get("type") == "condition_change":
+            continue
+        key = (
+            action.get("type"),
+            action.get("condition"),
+            action.get("value"),
+            action.get("to"),
+            tuple(action.get("values") or []),
+        )
+        if key in seen_action_keys:
+            continue
+        seen_action_keys.add(key)
+        actions.append(action)
+    for action in condition_actions:
+        if action.get("type") != "condition_change":
+            continue
+        condition = action.get("condition")
+        if condition == "frequency_hz":
+            if (
+                "frequency_hz" in condition_changes
+                and condition_changes["frequency_hz"].get("to") != action.get("to")
+            ):
+                conflicts["frequency_hz"] = [
+                    condition_changes["frequency_hz"].get("to"),
+                    action.get("to"),
+                ]
+                continue
+            condition_changes["frequency_hz"] = {
+                "from": action.get("from"),
+                "to": action.get("to"),
+                "value": action.get("to"),
+            }
+            conditions["frequency_hz"] = action.get("to")
+        elif condition == "load_resistance_ohm":
+            value = action.get("to")
+            if (
+                "load_resistance_ohm" in condition_changes
+                and condition_changes["load_resistance_ohm"].get("to") != value
+            ):
+                conflicts["load_resistance_ohm"] = [
+                    condition_changes["load_resistance_ohm"].get("to"),
+                    value,
+                ]
+                continue
+            frm = action.get("from")
+            load_components = [
+                name
+                for name in component_names
+                if re.fullmatch(r"(?i)(?:R_?L|Rload|R_?load)", str(name))
+            ]
+            if frm is None and len(load_components) == 1:
+                _, base_load_numeric = _parse_resistance_phrase(
+                    base_values.get(load_components[0]) or ""
+                )
+                if base_load_numeric is not None:
+                    frm = base_load_numeric
+            condition_changes["load_resistance_ohm"] = {
+                "from": frm,
+                "to": value,
+                "value": value,
+                "canonical": action.get("canonical"),
+            }
+            for existing_action in actions:
+                if (
+                    existing_action.get("type") == "set_condition"
+                    and existing_action.get("condition") == "load_resistance_ohm"
+                ):
+                    existing_action["from"] = frm
+                    break
+            conditions["load_resistance_ohm"] = value
+            conditions["load_resistance"] = action.get("canonical")
+            load_components = [
+                name
+                for name in component_names
+                if re.fullmatch(r"(?i)(?:R_?L|Rload|R_?load)", str(name))
+            ]
+            if len(load_components) == 1:
+                load_name = load_components[0]
+                canonical = action.get("canonical") or value_evidence.normalize_value(
+                    str(action.get("to")), "R"
+                )
+                if canonical:
+                    component_overrides[load_name] = canonical
+        elif condition == "input_amplitude":
+            if action.get("operation") == "multiply":
+                condition_changes["input_amplitude"] = {
+                    "operation": "multiply",
+                    "factor": action.get("factor"),
+                    "from_to": action.get("from_to"),
+                }
+                conditions["input_amplitude_factor"] = action.get("factor")
+                resolved = {}
+                for field in (
+                    "peak_voltage_v",
+                    "vpp_v",
+                    "rms_voltage_v",
+                    "unqualified_voltage_v",
+                ):
+                    if base_conditions.get(field) is not None:
+                        old = base_conditions[field]
+                        new = round(float(old) * float(action.get("factor")), 9)
+                        resolved[field] = {"from": old, "to": new}
+                        conditions[field] = new
+                if resolved:
+                    condition_changes["input_amplitude"]["resolved_fields"] = resolved
+            elif action.get("direction") == "increase":
+                condition_changes["input_amplitude"] = {
+                    "direction": "increase",
+                    "stop_condition": action.get("stop_condition", "clipping"),
+                }
+                conditions["input_sweep"] = "increase_until_clipping"
+    for action in condition_actions:
+        if (
+            action.get("type") == "set_condition_sweep"
+            and action.get("condition") == "frequency_hz"
+        ):
+            values = action.get("values") or []
+            condition_changes["frequency_hz"] = {
+                "from": base_conditions.get("frequency_hz"),
+                "to": values[-1] if values else None,
+                "sweep": values,
+                "value": values[-1] if values else None,
+            }
+            conditions["frequency_sweep_hz"] = values
+    if (
+        not conflicts
+        and not any(
+            action.get("type")
+            in (
+                "set_component_value",
+                "short_component",
+                "remove_component",
+                "disconnect_load",
+                "replace_component_unspecified",
+            )
+            for action in actions
+        )
+    ):
+        unspecified = _unspecified_change_action(sentence, component_names)
+        if unspecified:
+            actions.append(unspecified)
+    unresolved_actions = [
+        action
+        for action in actions
+        if action.get("type") == "replace_component_unspecified"
+        or (
+            action.get("type") in ("remove_component", "disconnect_load", "short_component")
+            and not action.get("component")
+        )
+    ]
+    changed_keys = set(condition_changes)
+    affected_condition_fields = set()
+    if "frequency_hz" in changed_keys:
+        affected_condition_fields.update(
+            {"frequency_hz", "frequency_change", "frequency_range_hz", "frequency_sweep_hz"}
+        )
+    if "load_resistance_ohm" in changed_keys:
+        affected_condition_fields.update({"load_resistance_ohm", "load_resistance"})
+    if "input_amplitude" in changed_keys:
+        affected_condition_fields.update(_AMPLITUDE_KEYS)
+    preserved_conditions = {}
+    for key, value in base_conditions.items():
+        if (
+            key in _CONDITION_METADATA_KEYS
+            or key in changed_keys
+            or key in affected_condition_fields
+            or value is None
+        ):
+            continue
+        preserved_conditions[key] = value
+    preserved_fields = sorted(
+        key
+        for key in set(SIGNAL_FIELDS)
+        | {
+            "unqualified_voltage_v",
+            "frequency_change",
+            "frequency_range_hz",
+            "frequency_sweep_hz",
+            "supply_type",
+            "source_resistance",
+            "load_resistance",
+        }
+        if key not in changed_keys and key not in affected_condition_fields
+    )
+    modified_components = set(component_overrides) | set(component_removals) | {
+        action.get("component")
+        for action in actions
+        if action.get("component") and action.get("type") != "set_condition"
+    }
+    preserved_components = {
+        name: value
+        for name, value in base_values.items()
+        if name not in modified_components
+    }
+    for name in preserved_constraints:
+        if name in modified_components:
+            conflicts[f"preserved_{name}"] = ["modified", "preserved"]
+    if not actions:
+        return []
+    if unresolved_actions:
+        status = "suggestion"
+        requires = True
+        if any(
+            action.get("type") == "replace_component_unspecified"
+            for action in unresolved_actions
+        ):
+            ambiguity = "replacement_value_not_explicit"
+        else:
+            ambiguity = "unresolved_component_role_or_designator"
+    elif conflicts:
+        status = "ambiguous"
+        requires = True
+        ambiguity = "conflicting_actions:" + ",".join(sorted(conflicts))
+    else:
+        status = "explicit"
+        requires = False
+        ambiguity = None
+    auto_applicable = bool(
+        status == "explicit"
+        and not unresolved_actions
+        and not conflicts
+        and circuit is not None
+        and all(
+            action.get("type")
+            in (
+                "set_component_value",
+                "short_component",
+                "set_condition",
+                "set_condition_sweep",
+                "relative_change",
+            )
+            for action in actions
+        )
+        and not any(
+            action.get("type") == "set_condition"
+            and action.get("condition") == "load_resistance_ohm"
+            and not action.get("to")
+            for action in actions
+        )
+    )
+    if (
+        "input_amplitude" in condition_changes
+        and condition_changes["input_amplitude"].get("operation") == "multiply"
+    ):
+        if not condition_changes["input_amplitude"].get("resolved_fields"):
+            auto_applicable = False
+            requires = True
+            ambiguity = (
+                "relative_amplitude_requires_base_setting" if not ambiguity else ambiguity
+            )
+            status = "suggestion"
+    structural_only = bool(actions) and all(
+        action.get("type") in ("remove_component", "disconnect_load") for action in actions
+    )
+    applies_to_simulation = bool(
+        not structural_only
+        and not conflicts
+        and not unresolved_actions
+        and all(
+            action.get("type") not in ("increase_until", "remove_component", "disconnect_load")
+            for action in actions
+        )
+    )
+    label_parts = []
+    for name, value in component_overrides.items():
+        label_parts.append(f"{name}={value}")
+    for name in component_removals:
+        label_parts.append(f"remove {name}")
+    for action in actions:
+        atype = action.get("type")
+        if atype == "set_condition" and action.get("condition") == "frequency_hz":
+            if action.get("from") is not None:
+                label_parts.append(f"freq {action.get('from')}->{action.get('to')}")
+            else:
+                label_parts.append(f"freq={action.get('to')}")
+        elif atype == "set_condition" and action.get("condition") == "load_resistance_ohm":
+            label_parts.append(f"load={action.get('canonical') or action.get('to')}")
+        elif atype == "relative_change":
+            label_parts.append(f"amplitude*{action.get('factor')}")
+        elif atype == "increase_until":
+            label_parts.append("increase until clipping")
+        elif atype == "remove_component":
+            if action.get("component"):
+                label_parts.append(f"remove {action.get('component')}")
+            elif action.get("role"):
+                label_parts.append(f"remove {action.get('role')}")
+        elif atype == "disconnect_load":
+            label_parts.append("disconnect load")
+    label = "; ".join(dict.fromkeys(part for part in label_parts if part)) or sentence[:120]
+    variant = {
+        "id": f"variant:p{unit.get('page', 1)}:o{unit.get('order', 0)}:{len(label)}",
+        "kind": "experiment_variant",
+        "base_circuit": _circuit_lookup_key(circuit) if circuit else None,
+        "base_figure_ref": circuit.get("figure_ref") if circuit else None,
+        "base_page": circuit.get("page") if circuit else None,
+        "label": label[:160],
+        "source_phrase": sentence,
+        "actions": actions,
+        "changes": actions,
+        "component_overrides": component_overrides,
+        "component_removals": sorted(set(component_removals)),
+        "condition_changes": condition_changes,
+        "conditions": conditions,
+        "preserved_conditions": preserved_conditions,
+        "preserved_fields": preserved_fields,
+        "preserved_components": preserved_components,
+        "preserved_component_constraints": sorted(set(preserved_constraints)),
+        "conflicts": conflicts,
+        "status": status,
+        "auto_applicable": auto_applicable,
+        "applies_to_simulation": applies_to_simulation,
+        "source_page": unit.get("page", 1),
+        "source_text": sentence,
+        "figure_ref": circuit.get("figure_ref") if circuit else None,
+        "evidence_type": (
+            "explicit_variant_instruction"
+            if status == "explicit"
+            else "ambiguous_variant_instruction"
+        ),
+        "confidence": (
+            0.92
+            if status == "explicit" and not requires
+            else (0.6 if status in ("suggestion", "explicit") else 0.42)
+        ),
+        "ambiguity_reason": ambiguity,
+        "requires_instructor_confirmation": bool(requires or conflicts),
+        "evidence": [],
+    }
+    evidence = dc.make_evidence(
+        unit.get("page", 1),
+        sentence,
+        circuit.get("figure_ref") if circuit else None,
+        variant["evidence_type"],
+        variant["confidence"],
+        ambiguity,
+        variant["requires_instructor_confirmation"],
+    )
+    variant["evidence"] = [evidence]
+    dc.ensure_evidence_fields(variant, [evidence])
+    return [variant]
+
+
+def _extract_variants_from_units(
+    units, circuits, *, base_conditions_map=None, extra_component_names=None
+):
+    base_conditions_map = base_conditions_map or {}
+    variants = []
+    active_map = _active_circuit_map(units, circuits)
+    signal_events = _signal_events_for_units(units)
+    auto_base_conditions = defaultdict(dict)
+    base_condition_fields = SIGNAL_FIELDS + (
+        "unqualified_voltage_v",
+        "frequency_change",
+        "frequency_range_hz",
+        "frequency_sweep_hz",
+        "supply_type",
+        "source_resistance",
+        "load_resistance",
+    )
+    for unit, record in signal_events:
+        if record.get("evidence_type") == "relative_change":
+            continue
+        if _unit_is_variant_like(unit.get("text", ""), record, extra_component_names):
+            continue
+        matches, _kind, _ambiguity = _resolve_variant_base_circuits(
+            unit, circuits, active_circuit=active_map.get(id(unit))
+        )
+        if len(matches) != 1:
+            continue
+        target = matches[0]
+        target_key = _circuit_lookup_key(target)
+        for field in base_condition_fields:
+            if record.get(field) not in (None, [], {}):
+                auto_base_conditions[target_key][field] = record[field]
+    base_conditions_by_key = {}
+    for circuit in circuits:
+        key = _circuit_lookup_key(circuit)
+        base = dict(auto_base_conditions.get(key, {}))
+        for alias in (key, circuit.get("figure_ref"), circuit.get("id"), "default"):
+            if alias and isinstance(base_conditions_map.get(alias), dict):
+                base.update(
+                    {
+                        k: v
+                        for k, v in base_conditions_map[alias].items()
+                        if k not in _CONDITION_METADATA_KEYS
+                    }
+                )
+        circuit["_variants_base_conditions"] = base
+        base_conditions_by_key[key] = dict(base)
+    for unit in units:
+        sentence = unit.get("text", "")
+        if not sentence:
+            continue
+        probe_signal = _parse_signal_sentence(sentence, page=unit.get("page", 1)) or {}
+        has_component_change = bool(dc.parse_component_changes(sentence))
+        has_structural_action = bool(
+            dc._parse_component_actions(sentence, extra_component_names or [])
+        )
+        has_unspecified = bool(
+            _unspecified_change_action(sentence, extra_component_names or [])
+        )
+        condition_actions, _ = _variant_condition_actions(sentence, probe_signal, {})
+        if not (
+            has_component_change
+            or has_structural_action
+            or has_unspecified
+            or condition_actions
+        ):
+            continue
+        if not (
+            has_component_change
+            or has_structural_action
+            or has_unspecified
+            or _VARIANT_TRIGGER_RE.search(sentence)
+        ):
+            continue
+        matches, _match_kind, match_ambiguity = _resolve_variant_base_circuits(
+            unit, circuits, active_circuit=active_map.get(id(unit))
+        )
+        if not matches or len(matches) > 1:
+            ambiguous_variant = _parse_variant_instruction(
+                sentence, unit, None, {}, {}, extra_component_names
+            )
+            for item in ambiguous_variant:
+                item["status"] = "ambiguous" if len(matches) > 1 else "suggestion"
+                item["auto_applicable"] = False
+                item["applies_to_simulation"] = False
+                item["requires_instructor_confirmation"] = True
+                item["ambiguity_reason"] = (
+                    match_ambiguity
+                    or (
+                        "ambiguous_variant_figure_reference"
+                        if len(matches) > 1
+                        else "base_circuit_not_identified"
+                    )
+                )
+                item["evidence_type"] = "ambiguous_variant_instruction"
+                item["confidence"] = 0.42 if len(matches) > 1 else 0.55
+                if item.get("evidence"):
+                    item["evidence"][0]["ambiguity_reason"] = item["ambiguity_reason"]
+                    item["evidence"][0]["requires_instructor_confirmation"] = True
+                    item["evidence"][0]["confidence"] = item["confidence"]
+                dc.ensure_evidence_fields(item, item.get("evidence") or [])
+            variants.extend(ambiguous_variant)
+            continue
+        target = matches[0]
+        key = _circuit_lookup_key(target)
+        base_conditions = dict(target.get("_variants_base_conditions") or {})
+        names = _base_component_names(target, extra_component_names)
+        base_values = dict(target.get("component_values") or {})
+        parsed_variants = _parse_variant_instruction(
+            sentence, unit, target, base_values, base_conditions, names
+        )
+        for item in parsed_variants:
+            if (
+                item.get("status") == "suggestion"
+                and "relative_amplitude_requires_base_setting"
+                in (item.get("ambiguity_reason") or "")
+            ):
+                rel = (item.get("condition_changes") or {}).get("input_amplitude") or {}
+                resolved = {}
+                for field in (
+                    "peak_voltage_v",
+                    "vpp_v",
+                    "rms_voltage_v",
+                    "unqualified_voltage_v",
+                ):
+                    if (
+                        base_conditions.get(field) is not None
+                        and rel.get("factor") is not None
+                    ):
+                        old = base_conditions[field]
+                        new = round(float(old) * float(rel["factor"]), 9)
+                        resolved[field] = {"from": old, "to": new}
+                        item.setdefault("conditions", {})[field] = new
+                if resolved:
+                    rel["resolved_fields"] = resolved
+                    item["status"] = "explicit"
+                    item["auto_applicable"] = True
+                    item["requires_instructor_confirmation"] = False
+                    item["ambiguity_reason"] = None
+                    item["confidence"] = 0.9
+                    if item.get("evidence"):
+                        item["evidence"][0]["requires_instructor_confirmation"] = False
+                        item["evidence"][0]["ambiguity_reason"] = None
+                        item["evidence"][0]["confidence"] = 0.9
+            item["base_circuit"] = key
+            item["base_figure_ref"] = target.get("figure_ref")
+            item["base_page"] = target.get("page")
+            item["figure_ref"] = target.get("figure_ref")
+            item["source_page"] = unit.get("page", 1)
+            item["source_text"] = sentence
+            if item.get("evidence"):
+                item["evidence"][0]["figure_ref"] = target.get("figure_ref")
+            dc.ensure_evidence_fields(item, item.get("evidence") or [])
+        variants.extend(parsed_variants)
+    unique = []
+    seen = set()
+    for item in variants:
+        key = (
+            item.get("base_circuit"),
+            item.get("source_page"),
+            item.get("source_text"),
+            tuple(
+                sorted(
+                    (k, str(v))
+                    for k, v in (item.get("component_overrides") or {}).items()
+                )
+            ),
+            json_safe_key(item.get("condition_changes")),
+            tuple(sorted(item.get("component_removals") or [])),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+    for index, item in enumerate(unique, 1):
+        item["id"] = (
+            f"variant:{index}:p{item.get('source_page')}:{item.get('base_circuit') or 'unassigned'}"
+        )
+    for circuit in circuits:
+        circuit.pop("_variants_base_conditions", None)
+    return unique, base_conditions_by_key
+
+
+def extract_experiment_variants(
+    source,
+    *,
+    document_result=None,
+    circuits=None,
+    base_conditions=None,
+    component_names=None,
+):
+    """Extract base circuits and structured experiment variants from a handout."""
+    pages = dc.normalize_pages(source)
+    if document_result is None:
+        document_result = dc.resolve_component_values(pages, circuits=circuits)
+    circuits_list = [
+        {k: v for k, v in circuit.items() if not k.startswith("_")}
+        for circuit in (document_result.get("circuits") or [])
+        if isinstance(circuit, dict)
+    ]
+    unit_list, _headings, _tables, _lines = dc.extract_units(pages)
+    extra_names = set(component_names or [])
+    for circuit in circuits_list:
+        extra_names.update(_base_component_names(circuit))
+    variants, base_conditions_by_key = _extract_variants_from_units(
+        unit_list,
+        circuits_list,
+        base_conditions_map=base_conditions or {},
+        extra_component_names=sorted(extra_names),
+    )
+    base_circuits = []
+    for circuit in circuits_list:
+        key = _circuit_lookup_key(circuit)
+        base = dict(circuit)
+        base["key"] = key
+        base["base_values"] = dict(circuit.get("component_values") or {})
+        base["base_conditions"] = dict(base_conditions_by_key.get(key, {}))
+        dc.ensure_evidence_fields(base, base.get("evidence") or [])
+        base_circuits.append(base)
+    grouped = defaultdict(list)
+    for variant in variants:
+        grouped[variant.get("base_circuit")].append(variant)
+    return {
+        "base_circuits": base_circuits,
+        "base_circuit": base_circuits[0] if len(base_circuits) == 1 else None,
+        "variants": variants,
+        "explicit_variants": [v for v in variants if v.get("status") == "explicit"],
+        "ambiguous_variants": [v for v in variants if v.get("status") != "explicit"],
+        "variants_by_base": {str(key): value for key, value in grouped.items()},
+        "document_context": document_result,
+        "evidence_fields": list(dc.EVIDENCE_FIELDS),
+    }
+
+
+def extract_variants_from_text(
+    text,
+    *,
+    base_circuit="Figure 1",
+    base_values=None,
+    base_conditions=None,
+    component_names=None,
+    page=1,
+):
+    """Convenience wrapper for one base circuit and a block of instructions."""
+    pages = [str(text or "")]
+    circuits_list = []
+    if base_circuit is not None:
+        refs = dc.find_figure_refs(str(base_circuit))
+        figure_ref = refs[0]["ref"] if refs else str(base_circuit)
+        circuits_list.append(
+            {
+                "key": "base-circuit",
+                "id": "base-circuit",
+                "figure_ref": figure_ref,
+                "figure_number": refs[0]["number"] if refs else None,
+                "figure_suffix": refs[0]["suffix"] if refs else "",
+                "page": page,
+                "order": 0,
+                "title": "Base circuit",
+                "component_values": dict(base_values or {}),
+                "component_assignments": {},
+                "component_designators": sorted((base_values or {}).keys()),
+                "source_page": page,
+                "source_text": figure_ref,
+                "evidence_type": "provided_base_circuit",
+                "confidence": 0.95,
+                "ambiguity_reason": None,
+                "requires_instructor_confirmation": False,
+                "evidence": [
+                    dc.make_evidence(
+                        page, figure_ref, figure_ref, "provided_base_circuit", 0.95
+                    )
+                ],
+            }
+        )
+    unit_list, _headings, _tables, _lines = dc.extract_units(pages)
+    names = set(component_names or [])
+    if base_values:
+        names.update(base_values.keys())
+    for circuit in circuits_list:
+        names.update(_base_component_names(circuit))
+    base_conditions_map = {}
+    if isinstance(base_conditions, dict) and base_conditions:
+        base_conditions_map["default"] = dict(base_conditions)
+    variants, base_conditions_by_key = _extract_variants_from_units(
+        unit_list,
+        circuits_list,
+        base_conditions_map=base_conditions_map,
+        extra_component_names=sorted(names),
+    )
+    base_circuits = []
+    for circuit in circuits_list:
+        item = dict(circuit)
+        item["base_values"] = dict(base_values or {})
+        item["base_conditions"] = dict(
+            base_conditions_by_key.get(circuit.get("key"), {})
+        )
+        dc.ensure_evidence_fields(item, item.get("evidence") or [])
+        base_circuits.append(item)
+    return {
+        "base_circuits": base_circuits,
+        "base_circuit": base_circuits[0] if base_circuits else None,
+        "variants": variants,
+        "explicit_variants": [v for v in variants if v.get("status") == "explicit"],
+        "ambiguous_variants": [v for v in variants if v.get("status") != "explicit"],
+        "variants_by_base": {"base-circuit": variants} if base_circuits else {},
+        "document_context": None,
+        "evidence_fields": list(dc.EVIDENCE_FIELDS),
+    }

@@ -2080,6 +2080,11 @@ def _resolve_figure_ref_circuits(refs, circuits, context_section=None, context_e
             matches.append(circuit)
     if len(matches) <= 1:
         return matches
+    # Context disambiguates repeated figure numbers; it must not drop an
+    # explicitly referenced different figure number (e.g. "Figure 1 and Figure 2").
+    match_numbers = [str(circuit.get("figure_number") or "") for circuit in matches]
+    if len(set(match_numbers)) == len(match_numbers):
+        return matches
     # Disambiguate repeated figure numbers by section/experiment scope.
     if context_section is not None:
         same_section = [
