@@ -1,7 +1,7 @@
 from django.urls import include, path
 from django.views.generic import TemplateView
 
-from lab import views
+from lab import rc_preview, views
 
 urlpatterns = [
     path("", TemplateView.as_view(template_name="index.html")),
@@ -16,5 +16,6 @@ urlpatterns = [
     path("api/studio/<str:action>/", views.studio),
     path("api/raster/", include("lab.raster_urls")),
     path("api/labs/<int:pk>/", views.detail),
+    path("api/labs/<int:pk>/rc-preview/", rc_preview.preview),
     path("api/labs/<int:pk>/<str:action>/", views.act),
 ]
