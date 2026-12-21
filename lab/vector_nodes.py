@@ -315,7 +315,7 @@ def find_node_circles(active, fills, used=(), components=()):
     def maybe_add(stroke, *, is_fill):
         box = stroke["bbox"]
         w, h = box[2] - box[0], box[3] - box[1]
-        if not (1.8 <= w <= 9.5 and 1.8 <= h <= 9.5):
+        if not (1.2 <= w <= 11.0 and 1.2 <= h <= 11.0):
             return
         if not (0.62 <= w / max(h, 1e-6) <= 1.60):
             return
@@ -647,12 +647,15 @@ def find_t_overshoot_junctions(wire_segments, existing_junctions=()):
 
 
 def find_anchored_diagonal_wires(active, used, existing_segments, components=(), node_circles=()):
-    """Accept unconsumed straight diagonal strokes anchored at BOTH ends.
+    """Accept unconsumed straight diagonal wire chains anchored at ALL outer ends.
 
-    Random diagonal annotation leaders or fragments have at least one floating
-    end and are rejected.  Genuine diagonal schematic wires (e.g. bridge arms)
-    connect verified anchors (wires, pins, or node circles) without entering
-    any component body.
+    Uses graph-theoretic dead-end pruning: candidate diagonal strokes form a
+    small graph whose vertices are marked anchored if they touch verified
+    schematic geometry (wires, component pins, or circular node markers).
+    Iteratively pruning every unanchored degree-1 leaf removes all floating
+    diagonal callout leaders/fragments while preserving both single diagonal
+    wires and multi-segment fragmented diagonal chains (e.g. split 45-degree
+    diode bridge leads) whose endpoints connect verified anchors.
     """
     anchors = []
     for _, a, b in existing_segments:
@@ -682,7 +685,6 @@ def find_anchored_diagonal_wires(active, used, existing_segments, components=(),
                 return True
         return False
 
-    # Iterative pass so chained diagonal segments between anchored ends resolve.
     existing_sids = {sid for sid, _, _ in existing_segments}
     candidates = []
     for stroke in active:
@@ -697,7 +699,7 @@ def find_anchored_diagonal_wires(active, used, existing_segments, components=(),
         a = (float(pts[0][0]), float(pts[0][1]))
         b = (float(pts[1][0]), float(pts[1][1]))
         span = _dist(a, b)
-        if span < 5.0:
+        if span < 2.2:
             continue
         # Only diagonal segments (near-axis already handled in _wire_segments).
         if min(abs(a[0] - b[0]), abs(a[1] - b[1])) <= 1.35:
@@ -707,21 +709,72 @@ def find_anchored_diagonal_wires(active, used, existing_segments, components=(),
             continue
         candidates.append((stroke, a, b))
 
-    added_segments = []
-    added_strokes = []
-    added_ids = set()
+    if not candidates:
+        return [], []
+
+    # Cluster diagonal endpoints into graph vertices and prune unanchored leaves.
+    nodes = []
+    node_anchored = []
+
+    def get_node(pt):
+        for idx, existing in enumerate(nodes):
+            if _dist(pt, existing) <= 1.2:
+                return idx
+        nodes.append(pt)
+        node_anchored.append(is_anchored(pt))
+        return len(nodes) - 1
+
+    edge_nodes = []
+    adj = defaultdict(set)
+    for eidx, (stroke, a, b) in enumerate(candidates):
+        u, v = get_node(a), get_node(b)
+        edge_nodes.append((u, v))
+        if u != v:
+            adj[u].add(eidx)
+            adj[v].add(eidx)
+
+    alive_edges = {eidx for eidx, (u, v) in enumerate(edge_nodes) if u != v}
     changed = True
     while changed:
         changed = False
-        for stroke, a, b in candidates:
-            sid = stroke["id"]
-            if sid in added_ids:
+        for node_idx in range(len(nodes)):
+            if node_anchored[node_idx]:
                 continue
-            if is_anchored(a) and is_anchored(b):
-                added_ids.add(sid)
-                added_segments.append((sid, a, b))
-                added_strokes.append({"stroke": stroke, "segments": [(a, b)]})
-                anchors.append(a)
-                anchors.append(b)
+            inc = [e for e in adj[node_idx] if e in alive_edges]
+            if len(inc) == 1:
+                alive_edges.remove(inc[0])
                 changed = True
+
+    # Also ensure every surviving connected component touches >= 2 distinct
+    # anchored vertices (preventing an isolated closed diagonal triangle/loop
+    # floating in space with zero anchor contacts from becoming wires).
+    final_edges = set()
+    visited = set()
+    for eidx in sorted(alive_edges):
+        if eidx in visited:
+            continue
+        comp_edges = set()
+        comp_nodes = set()
+        stack = [eidx]
+        while stack:
+            cur = stack.pop()
+            if cur in comp_edges:
+                continue
+            comp_edges.add(cur)
+            u, v = edge_nodes[cur]
+            comp_nodes.update((u, v))
+            for nb in adj[u] | adj[v]:
+                if nb in alive_edges and nb not in comp_edges:
+                    stack.append(nb)
+        visited.update(comp_edges)
+        anchored_nodes = [n for n in comp_nodes if node_anchored[n]]
+        if len(anchored_nodes) >= 2:
+            final_edges.update(comp_edges)
+
+    added_segments = []
+    added_strokes = []
+    for eidx in sorted(final_edges):
+        stroke, a, b = candidates[eidx]
+        added_segments.append((stroke["id"], a, b))
+        added_strokes.append({"stroke": stroke, "segments": [(a, b)]})
     return added_segments, added_strokes

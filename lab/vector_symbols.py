@@ -1464,8 +1464,10 @@ def find_grounds(active, fills, labels=None, *, supply_ports=None):
         if candidate["strokes"] & used_ids:
             continue
         cbox = candidate.get("bbox")
-        if not cbox or max(cbox[2] - cbox[0], cbox[3] - cbox[1]) < 8.0:
-            # Tiny filled arrowheads and glyph triangles are not ground symbols.
+        min_tri_size = 8.0 if candidate.get("source") == "filled" else 6.0
+        if not cbox or max(cbox[2] - cbox[0], cbox[3] - cbox[1]) < min_tri_size:
+            # Tiny filled arrowheads and glyph triangles are not ground symbols;
+            # compact stroked open-triangle ground/supply symbols can be ~6.5-8.5 pt.
             continue
         blocked = used_ids | candidate["strokes"]
         accepted = False

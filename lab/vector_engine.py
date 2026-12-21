@@ -138,13 +138,16 @@ def prepare_geometry(geom):
             and not stroke.get("closed")
             and len(stroke["points"]) >= 3
         ):
-            simplified = _simplify_straight_curve(stroke["points"], tol=0.04)
+            chord = _dist(stroke["points"][0], stroke["points"][-1])
+            curve_tol = max(0.01, min(0.10, 0.002 * chord))
+            dev_limit = max(0.03, min(0.30, 0.005 * chord))
+            simplified = _simplify_straight_curve(stroke["points"], tol=curve_tol)
             if len(simplified) == 2:
                 deviations = [
                     point_segment_distance(point, simplified[0], simplified[1])
                     for point in stroke["points"]
                 ]
-                if deviations and max(deviations) <= 0.12:
+                if deviations and max(deviations) <= dev_limit:
                     stroke["points"] = tuple(simplified)
                     stroke["curved"] = False
                     xs = [stroke["points"][0][0], stroke["points"][1][0]]
@@ -161,25 +164,35 @@ def prepare_geometry(geom):
     glyph_ids = set()
     fills = [s for s in strokes if s.get("filled") and not s.get("stroked")]
     label_boxes = [tuple(label["bbox"]) for label in labels]
+    max_label_h = max(
+        ((lb[3] - lb[1]) for lb in label_boxes),
+        default=8.5,
+    )
+    glyph_max_diag = max(36.0, 4.5 * max_label_h)
     for stroke in strokes:
         if not stroke.get("stroked") or stroke["id"] in glyph_ids:
             continue
         box = stroke["bbox"]
-        if _bbox_diag(box) > 36:
+        if _bbox_diag(box) > glyph_max_diag:
             continue
         for fill in fills:
             if fill["id"] in glyph_ids:
                 continue
-            if not _bbox_close(box, fill["bbox"], 0.8):
-                continue
             center = _bbox_center(fill["bbox"])
             # Only drop a filled outline when it lies inside a real text run.
-            # Schematic arrowheads, terminal circles and filled symbols can
-            # also be drawn as identical fill+stroke pairs and must survive.
-            if not any(
-                lb[0] - 1.5 <= center[0] <= lb[2] + 1.5 and lb[1] - 1.5 <= center[1] <= lb[3] + 1.5
-                for lb in label_boxes
-            ):
+            # Scale match tolerances with the enclosing label's height so
+            # zoomed/shrunk PDFs behave identically.
+            matched_lh = None
+            for lb in label_boxes:
+                lh = max(lb[3] - lb[1], 4.0)
+                margin = max(0.5, 0.18 * lh)
+                if lb[0] - margin <= center[0] <= lb[2] + margin and lb[1] - margin <= center[1] <= lb[3] + margin:
+                    matched_lh = lh
+                    break
+            if matched_lh is None:
+                continue
+            close_tol = max(0.25, 0.10 * matched_lh)
+            if not _bbox_close(box, fill["bbox"], close_tol):
                 continue
             glyph_ids.add(stroke["id"])
             glyph_ids.add(fill["id"])
@@ -775,9 +788,15 @@ def _find_sources(active, fills, labels, used):
                         best_pair = (sep, unique[i], unique[j])
             pin_a, pin_b = best_pair[1], best_pair[2]
         elif len(unique) == 1:
+            # An empty circle at the end of a single wire with no internal glyphs
+            # or +/- signs is an open terminal post (e.g. Vpos/Vneg), not a DC source.
+            if subtype == "dc_source" and not (plus_label or minus_label or internal):
+                continue
             pin_a = unique[0]
             pin_b = (2 * center[0] - pin_a[0], 2 * center[1] - pin_a[1])
         else:
+            if subtype == "dc_source" and not (plus_label or minus_label or internal):
+                continue
             pin_a = (center[0], box[3])
             pin_b = (center[0], box[1])
         if kind == "I" and arrow_triangle is not None:
@@ -2271,75 +2290,18 @@ def _assign_component_names(
 
 
 def segment_figures(geom, *, gap=12.0):
-    """Cluster strokes into separate schematic figures without fixed citations."""
+    """Cluster strokes into separate schematic figures across arbitrary/mixed scales."""
+    from . import vector_scale
+
     active, fills, labels, glyph_ids = prepare_geometry(geom)
-    all_strokes = active + fills
-    if not all_strokes:
-        return []
-    # Ignore obvious page rules in cluster construction; they remain in source.
-    page_w = max(float(geom.get("width", 0)), 1.0)
-    page_h = max(float(geom.get("height", 0)), 1.0)
-    clusterable = []
-    for stroke in all_strokes:
-        b = stroke["bbox"]
-        w, h = b[2] - b[0], b[3] - b[1]
-        if (w > 0.78 * page_w and h < 4) or (h > 0.78 * page_h and w < 4):
-            continue
-        if stroke in fills and w * h < 0.8:
-            continue
-        clusterable.append(stroke)
-    parent = list(range(len(clusterable)))
-
-    def root(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    for i in range(len(clusterable)):
-        for j in range(i):
-            if _bbox_gap(clusterable[i]["bbox"], clusterable[j]["bbox"]) <= gap:
-                ri, rj = root(i), root(j)
-                if ri != rj:
-                    parent[rj] = ri
-    groups = defaultdict(list)
-    for i, stroke in enumerate(clusterable):
-        groups[root(i)].append(stroke)
-    figures = []
-    for strokes in groups.values():
-        strokes.sort(key=lambda s: s["id"])
-        if len(strokes) < 2:
-            continue
-        bbox = _bbox_union([s["bbox"] for s in strokes])
-        if bbox[2] - bbox[0] < 6 or bbox[3] - bbox[1] < 6:
-            continue
-        # Exclude isolated tiny specs/arrowheads that cannot be a figure.
-        if len(strokes) < 3 and not any(s["stroked"] for s in strokes):
-            continue
-        figures.append({
-            "strokes": strokes,
-            "fills": [s for s in strokes if not s.get("stroked")],
-            "drawable": [s for s in strokes if s.get("stroked")],
-            "labels": [],
-            "bbox": bbox,
-            "glyph_ids": glyph_ids,
-        })
-    figures.sort(key=lambda f: (-f["bbox"][3], f["bbox"][0]))
-    # Assign each printed label to its single nearest figure.  When two
-    # schematics are close on a multi-column page, an expanded 24 pt margin
-    # would otherwise leak a neighbour's rail/net label into both figures.
-    for label in labels:
-        center = _bbox_center(label["bbox"])
-        best = None
-        for fig_index, figure in enumerate(figures):
-            distance = _point_bbox_dist(center, figure["bbox"])
-            if distance <= 24 and (
-                best is None or distance < best[0] - 1e-6
-            ):
-                best = (distance, fig_index)
-        if best is not None:
-            figures[best[1]]["labels"].append(label)
-    return figures
+    return vector_scale.segment_figures_scale_aware(
+        active,
+        fills,
+        labels,
+        geom,
+        base_gap=gap,
+        glyph_ids=glyph_ids,
+    )
 
 
 def _net_label(text):
@@ -2811,6 +2773,10 @@ def _trace_figure(figure, page, fig_index, page_size, *, local_tables=None):
     for (name, kind), entry in ports.items():
         canonical = ("ground", "0") if kind == "ground" else ("label", name)
         for root in entry["roots"]:
+            if kind != "ground" and root in ground_roots:
+                # Never overwrite an explicit drawn ground symbol's node "0"
+                # with an adjacent floating supply/signal text label.
+                continue
             for key, value in list(raw_keys.items()):
                 if value == ("wire", root):
                     raw_keys[key] = canonical
@@ -3029,15 +2995,19 @@ def trace_geometry(geom, page=1):
         label["bbox"] = tuple(float(v) for v in raw.get("bbox", (0, 0, 0, 0)))
         page_labels.append(label)
     if figures and page_labels:
-        # Give each nearby label to its uniquely nearest figure.  This keeps a
-        # value label at a shared boundary from leaking into another diagram
-        # that reuses the same printed designator.
+        # Give each nearby label to its uniquely nearest figure using
+        # scale-normalized distance so both 0.4x and 2.5x figures (and
+        # mixed-scale multi-figure pages) attach their labels cleanly.
         figure_boxes = [figure["bbox"] for figure in figures]
+        figure_scales = [
+            max(0.15, float((figure.get("scale_info") or {}).get("scale", 1.0)))
+            for figure in figures
+        ]
         owners = {}
         for label in page_labels:
             center = _bbox_center(label["bbox"])
             distances = sorted(
-                (_point_bbox_dist(center, box), fi)
+                (_point_bbox_dist(center, box) / figure_scales[fi], fi)
                 for fi, box in enumerate(figure_boxes)
             )
             if distances[0][0] > 24.0:
@@ -3055,16 +3025,19 @@ def trace_geometry(geom, page=1):
     table_map = value_evidence.map_tables_to_figures(
         page_tables, [figure["bbox"] for figure in figures]
     )
+    from . import vector_normalization
+
     results = []
     diagnostics = []
     for index, figure in enumerate(figures, 1):
         figure["count"] = len(figures)
         figure["id"] = f"figure-{index}"
-        result, info = _trace_figure(
+        result, info = vector_normalization.trace_figure_normalized(
             figure,
             page,
             index,
             (geom.get("width", 0), geom.get("height", 0)),
+            trace_fn=_trace_figure,
             local_tables=table_map.get(index - 1, []),
         )
         if result:
