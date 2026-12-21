@@ -714,7 +714,9 @@ def _find_sources(active, fills, labels, used):
                 and fill["bbox"][3] <= box[3] + 1
             ):
                 continue
-            triangle = _fill_triangle(fill)
+            triangle = _fill_triangle(
+                fill, max_size=max(14.0, 0.92 * max(box[2] - box[0], box[3] - box[1]))
+            )
             if triangle is not None:
                 arrow_triangle = triangle
                 break
@@ -928,7 +930,7 @@ def _nearest_label(labels, point, pattern, limit):
     return best[1] if best else None
 
 
-def _fill_triangle(fill):
+def _fill_triangle(fill, max_size=14.0):
     """Return arrow triangle geometry from a filled polygon, or None."""
     color = fill.get("fill")
     if color and len(color) >= 3 and min(color[:3]) >= 240:
@@ -943,7 +945,7 @@ def _fill_triangle(fill):
     if len(pts) != 3:
         return None
     box = fill["bbox"]
-    if max(box[2] - box[0], box[3] - box[1]) > 14:
+    if max(box[2] - box[0], box[3] - box[1]) > max_size:
         return None
     a, b, c = pts
     # Arrowheads are nearly equilateral; the base is the shortest side and the

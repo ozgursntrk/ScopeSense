@@ -661,6 +661,9 @@ def estimate_anisotropy(ellipses, orient_ratios=None):
                 if agree_w >= 0.70 * total_w:
                     rho = max(0.42, min(2.40, math.exp(med_log)))
                     return rho, True
+            # Direct circular/elliptical evidence already measured sx/sy; never override
+            # isotropic circles with H-vs-V resistor span differences.
+            return 1.0, False
     # Secondary cue when zero ellipses exist: compare H vs V zigzag amplitude/span ratios.
     if orient_ratios and orient_ratios.get("h") and orient_ratios.get("v"):
         h_ratio = statistics.median(mx / span for span, mx in orient_ratios["h"] if span > 0)
