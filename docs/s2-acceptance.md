@@ -25,9 +25,9 @@ inspect the remaining S1 checks; product files were never edited for it.
 
 | Run | Mode | Pass | Fail | Blocked | Exit | Evidence |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| S1 integrated, real product | `node tools/s1_acceptance.js --integrated --port 8926` | 38 | 11 | 0 | 1 | `tmp/s1-acceptance/integrated-20261221T192424-29476-b1a9d0/summary.json` (34 screenshots) |
-| S1 integrated, diagnostic harness | `node tmp/diag/s1_acceptance_diag.js --integrated --port 8926` | 49 | 0 | 0 | 0 | `tmp/diag/runs/integrated-20261221T192615-3704-2267f6/summary.json` (38 screenshots) |
-| S2 integrated, real isolated branch | `node tools/test_s2_acceptance.js --integrated --port 8926` | 13 | 10 | 0 | 1 | `tmp/s2-acceptance/integrated-20261221T192741-27304-102f78/summary.json` (8 screenshots) |
+| S1 integrated, real product | `node tools/s1_acceptance.js --integrated --port 8926` | 38 | 11 | 0 | 1 | `tmp/s1-acceptance/integrated-20261221T193109-11404-2492c9/summary.json` (34 screenshots) |
+| S1 integrated, diagnostic harness | `node tmp/diag/s1_acceptance_diag.js --integrated --port 8926` | 49 | 0 | 0 | 0 | `tmp/diag/runs/integrated-20261221T193325-16884-9732e4/summary.json` (38 screenshots) |
+| S2 integrated, real isolated branch | `node tools/test_s2_acceptance.js --integrated --port 8926` | 13 | 10 | 0 | 1 | `tmp/s2-acceptance/integrated-20261221T193256-18756-026b96/summary.json` (8 screenshots) |
 | S2 merged 01+02+03+04+05 | not available on this isolated branch | - | - | - | - | Explicitly fails because S2 host/modules are absent; must be rerun after merge |
 | S1 `--baseline` legacy negative control | not rerun here | - | - | - | - | Targets legacy `ca362b8`; current base is merged S1 `ef65230` |
 
@@ -354,7 +354,7 @@ redaction.
 
 ### 3.3 Isolated branch status
 
-Run `integrated-20261221T192741-27304-102f78`: **13 pass / 10 fail / 0 blocked,
+Run `integrated-20261221T193256-18756-026b96`: **13 pass / 10 fail / 0 blocked,
 exit 1**. Passed: setup (4), student sign-in, home no S2 hooks, baseline
 workspace + real preview, real sample changes and history, explicit save and
 history update, responsive overflow, exit/logout cleanup, instructor role,
@@ -370,7 +370,7 @@ and this gate is rerun.
 
 Reviewed real screenshots from the final runs:
 
-- S1 `tmp/shots/integrated-20261221T192424-29476-b1a9d0/integrated-home-1366.png`:
+- S1 `tmp/shots/integrated-20261221T193109-11404-2492c9/integrated-home-1366.png`:
   IN dashed light + OUT solid orange preview, clean legend, readable 15px
   metadata, one dominant RC invitation, no overflow.
 - S1 `integrated-workspace-neutral-1366.png`, `workspace-390x844.png`,
@@ -378,7 +378,7 @@ Reviewed real screenshots from the final runs:
   schematic/scope side by side at desktop and stacked at 390, 15px notes/hint
   readable, primary reading/check now fully visible at 768px height, amber
   reading marker inside green consistent feedback is a mark (not ambiguity).
-- S2 `tmp/shots/integrated-20261221T192741-27304-102f78/`:
+- S2 `tmp/shots/integrated-20261221T193256-18756-026b96/`:
   `s2-student-home-1366.png`, `s2-workspace-neutral-1366.png`,
   `s2-history-desktop-1366.png`, `s2-saved-history-1366.png`,
   `s2-workspace-mobile-390.png`, `s2-logged-out-1366.png`,
