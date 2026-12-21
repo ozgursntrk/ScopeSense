@@ -87,6 +87,7 @@ class _Context:
         self.all_nodes = set()
         self.node_values = {}
         self.potentials = {}
+        self.potential_sources = {}
         self.val_conflicts = []
         self.adj = defaultdict(set)  # passive DC (R/L) adjacency for rail tendencies
         self.feedback_adj = defaultdict(set)  # component connectivity for feedback paths
@@ -117,6 +118,7 @@ class _Context:
 
     def _collect_potentials(self):
         self.potentials = {}
+        self.potential_sources = {}
         self.val_conflicts = []
         for name, nodes, value in self.rows:
             if _device_kind(name) != "V":
@@ -139,6 +141,7 @@ class _Context:
             ):
                 self.val_conflicts.append((node, previous, potential, name))
             self.potentials[node] = potential
+            self.potential_sources[node] = name.upper()
 
     def supply_nodes(self, sign):
         return {
@@ -227,23 +230,60 @@ def _existing_wiring_findings(netlist_text, issues, seen):
     except (TypeError, ValueError, KeyError, AttributeError, IndexError):
         return
     for message in messages or []:
-        lower = str(message).lower()
+        text = str(message)
+        lower = text.lower()
         severity = "warning"
         category = "existing_check"
-        if (
-            "is open." in lower
-            or "inputs share node" in lower
-            or "is shorted between" in lower
-            or "bridges both inputs" in lower
-            or "share all three nodes" in lower
-            or "outer terminals tied together" in lower
+        if "is open." in lower:
+            severity, category = "error", "open_connection"
+        elif "inputs share node" in lower or "bridges both inputs" in lower:
+            severity, category = "error", "opamp"
+        elif "has its two inputs shorted" in lower:
+            severity, category = "warning", "opamp"
+        elif "share all three nodes" in lower:
+            severity, category = "error", "bjt"
+        elif "is shorted between" in lower:
+            severity, category = "error", "shorted_element"
+        elif "outer terminals tied together" in lower:
+            severity, category = "error", "shorted_element"
+        elif "has both terminals on" in lower:
+            severity, category = "warning", "shorted_element"
+        elif "no dc return path" in lower:
+            severity, category = "warning", "dc_bias"
+        elif "parallel to ground" in lower:
+            severity, category = "warning", "dc_bias"
+        component = ""
+        if lower.startswith("check "):
+            match = re.match(r"Check ([A-Za-z][A-Za-z0-9_]*)", text)
+            component = match.group(1) if match else ""
+        else:
+            match = re.match(r"([A-Za-z][A-Za-z0-9_]*)", text)
+            component = match.group(1) if match else ""
+        nodes = []
+        for pattern in (
+            r"pin ([A-Za-z0-9_]+) is open",
+            r"at ([A-Za-z0-9_]+)\. No DC return",
+            r"inputs share node ([A-Za-z0-9_]+)",
+            r"shorted between ([A-Za-z0-9_]+) and ([A-Za-z0-9_]+)",
+            r"both terminals on ([A-Za-z0-9_]+)",
         ):
-            severity = "error"
-            category = "existing_check"
+            found = re.search(pattern, text, flags=re.IGNORECASE)
+            if found:
+                for group in found.groups():
+                    if group.lower() not in {node.lower() for node in nodes}:
+                        nodes.append(group.lower())
+                break
         _add(
             issues,
             seen,
-            _issue("existing_warning", message, severity, category),
+            _issue(
+                "existing_warning",
+                text,
+                severity,
+                category,
+                component=component or None,
+                nodes=nodes or None,
+            ),
         )
 
 
@@ -289,7 +329,7 @@ def _check_floating(rows, ctx, issues, seen):
                 f"Floating node '{node}' connects only to {device_name}.{role}; "
                 "the wire is open or the return/load path is missing.",
                 "error",
-                "floating_node",
+                "open_connection",
                 component=device_name,
                 nodes=[node],
                 pin=role,
@@ -522,7 +562,7 @@ def _check_bjt_orientation(rows, ctx, issues, seen):
                     f"collector at '{c}' and emitter at '{e}' have opposite rail tendencies. "
                     "Verify C-B-E pin order; no automatic pin swap was applied.",
                     "warning",
-                    "transistor",
+                    "bjt",
                     component=name,
                     nodes=[c, e],
                 ),
@@ -556,7 +596,7 @@ def _check_mosfet(rows, ctx, issues, seen):
                     f"drain at '{d}' and source at '{s}' have the wrong rail tendencies. "
                     "Verify D-G-S pin order; no automatic pin swap was applied.",
                     "warning",
-                    "transistor",
+                    "mosfet",
                     component=name,
                     nodes=[d, s],
                 ),
@@ -747,6 +787,7 @@ def _check_supplies(rows, ctx, issues, seen):
                     f"{potential:g} V; check supply polarity.",
                     "warning",
                     "supply",
+                    component=ctx.potential_sources.get(node),
                     nodes=[node],
                 ),
             )
@@ -760,6 +801,7 @@ def _check_supplies(rows, ctx, issues, seen):
                     f"{potential:g} V; check supply polarity.",
                     "warning",
                     "supply",
+                    component=ctx.potential_sources.get(node),
                     nodes=[node],
                 ),
             )
@@ -1220,6 +1262,40 @@ def audit_circuit(net, cfg=None, simulation=None, *, rows=None):
     _check_supplies(parsed_rows, ctx, issues, seen)
     _check_measurement(parsed_rows, ctx, cfg, issues, seen)
     _check_simulation(ctx, cfg, simulation, issues, seen)
+    # General DC constraint solver (voltage loops, zero-ohm/inductor DC
+    # shorts, floating subnetworks, current-source cutsets, redundant loops).
+    try:
+        from .electrical_constraints import analyze_constraints
+
+        constraint_result = analyze_constraints(rows=parsed_rows)
+        for item in constraint_result.get("issues", []):
+            if isinstance(item, dict) and item.get("message"):
+                _add(issues, seen, item)
+    except (TypeError, ValueError, KeyError, IndexError, AttributeError):
+        pass
+    # Independent linear DC MNA catches additional inconsistencies that are
+    # specific to linear controlled-source constraints.  Nonlinear circuits
+    # are explicitly unsupported and are not flagged merely for that reason.
+    try:
+        from .linear_mna import solve_linear_dc
+
+        mna_result = solve_linear_dc(rows=parsed_rows)
+        if mna_result.get("supported") and mna_result.get("inconsistent"):
+            already_constrained = any(
+                issue.get("code")
+                in (
+                    "inconsistent_voltage_loop",
+                    "current_source_cutset",
+                    "floating_subnetwork",
+                )
+                for issue in issues
+            )
+            if not already_constrained:
+                for item in mna_result.get("issues", []):
+                    if isinstance(item, dict) and item.get("message"):
+                        _add(issues, seen, item)
+    except (TypeError, ValueError, KeyError, IndexError, AttributeError):
+        pass
     return _result(issues)
 
 
