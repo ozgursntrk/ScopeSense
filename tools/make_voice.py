@@ -1,0 +1,53 @@
+"""Record the tutor's fixed lines once, offline, with the open Kokoro voice (Apache 2.0).
+
+    python tools/make_voice.py MODEL.onnx VOICES.bin
+
+Only needed after editing lab/tutor/lessons.py. Needs kokoro-onnx, soundfile and ffmpeg.
+The app plays the finished files. It does not need Kokoro to run.
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+from hashlib import sha1
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+OUT = ROOT / "lab/static/bench/voice"
+
+
+def main(model, voices):
+    import soundfile
+    from kokoro_onnx import Kokoro
+
+    from lab.tutor.lessons import spoken_lines
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    index_file = OUT / "index.json"
+    index = json.loads(index_file.read_text()) if index_file.exists() else {}
+    voice = Kokoro(model, voices)
+    lines = spoken_lines()
+    for name, text in lines.items():
+        digest = sha1(text.encode()).hexdigest()[:10]
+        target = OUT / f"{name}.mp3"
+        if index.get(name, {}).get("text") == digest and target.exists():
+            continue
+        samples, rate = voice.create(text, voice="af_heart", speed=0.98, lang="en-us")
+        with tempfile.NamedTemporaryFile(suffix=".wav") as wav:
+            soundfile.write(wav.name, samples, rate)
+            subprocess.run(
+                ["ffmpeg", "-loglevel", "error", "-y", "-i", wav.name, "-ac", "1", "-b:a", "48k", str(target)],
+                check=True,
+            )
+        index[name] = {"text": digest, "seconds": round(len(samples) / rate, 2)}
+        print(name, index[name]["seconds"])
+    for old in set(index) - set(lines):
+        index.pop(old)
+        (OUT / f"{old}.mp3").unlink(missing_ok=True)
+    index_file.write_text(json.dumps(index, indent=0, sort_keys=True) + "\n")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:3])

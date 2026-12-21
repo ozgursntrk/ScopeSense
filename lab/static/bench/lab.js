@@ -1,0 +1,466 @@
+// One lab: the paper on top, one of three modes below it, the tutor underneath.
+
+import { Game, Oral, labCard, readingPanel } from './check.js';
+import { HandCamera } from './hand.js';
+import { math } from './math.js';
+import { call, el, esc, nice, notify, wait } from './net.js';
+import { Paper } from './paper.js';
+import { SoundBench } from './sound.js';
+import { Recorder } from './voice.js';
+
+const MODES = [['learn', 'Learn'], ['try', 'Try'], ['check', 'Check']];
+const ICON = {
+  play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
+  back: '<svg viewBox="0 0 24 24"><path d="M17 5l-9 7 9 7zM6 5v14"/></svg>',
+  next: '<svg viewBox="0 0 24 24"><path d="M7 5l9 7-9 7zM18 5v14"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
+
+export class LabView {
+  constructor(lab, { tutor, name, game }) {
+    this.lab = lab; this.key = lab.key; this.tutor = tutor; this.name = name; this.hasGame = game;
+    this.sim = lab.sim; this.log = []; this.mode = null; this.lessonAt = 0; this.told = new Set();
+    this.values = Object.fromEntries(lab.params.map((p) => [p.id, p.nominal]));
+    this.node = el(`<section class="lab" data-key="${lab.key}">
+      <div class="stage"><div class="sheet"></div>
+        <p class="head"><span></span><b></b></p>
+        <p class="pace"></p>
+        <button type="button" class="run" hidden>Let it run</button>
+        <canvas class="cam" width="200" height="150" hidden></canvas></div>
+      <div class="tray"></div></section>`);
+    this.stage = this.node.querySelector('.stage'); this.tray = this.node.querySelector('.tray');
+    this.run = this.node.querySelector('.run'); this.cam = this.node.querySelector('.cam');
+    this.run.onclick = () => this.paper.release();
+  }
+
+  mount(mode = 'learn') {
+    this.paper = new Paper(this.node.querySelector('.sheet'), this.lab, {
+      onPart: (part) => this.card(part),
+      onHold: (on) => { this.run.hidden = !on; },
+    });
+    this.tutor.scene = this;
+    this.tutor.level = this.tutor.level || 'simple';
+    this.meter = setInterval(() => this.head(), 120);
+    this.go(mode, true);
+  }
+
+  leave() {
+    clearInterval(this.meter);
+    this.stopLesson(); this.quiet(); this.closeMath();
+    this.paper.destroy();
+    this.tutor.scene = null;
+    this.tutor.stop();
+  }
+
+  settings() { return this.values; }
+
+  // ---- numbers
+
+  async set(values, { keepOld = false } = {}) {
+    this.values = { ...this.values, ...values };
+    const ask = (this.asking = {});
+    const sim = await call(`tutor/${this.key}/simulate`, { settings: this.values });
+    if (this.asking !== ask) return;
+    this.values = sim.settings; this.sim = sim;
+    this.paper.show(sim, sim.settings, { keepOld });
+    if (this.key === 'bjt-bias' && this.paper.mode !== 'generator') await this.needTransfer();
+    this.sound?.rewire();
+    this.syncSliders(); this.head();
+    if (this.mathBox) this.fillMath();
+  }
+
+  async needTransfer() { this.paper.transfer = await call(`tutor/${this.key}/transfer`, { settings: this.values }); }
+
+  head() {
+    const [label, value] = this.stage.querySelector('.head').children, p = this.paper;
+    if (p.mode === 'generator') {
+      const h = this.sim.headline;
+      label.textContent = h.label;
+      this.shown = this.shown === undefined ? h.value : this.shown + (h.value - this.shown) * 0.5;
+      if (Math.abs(this.shown - h.value) < 0.004 * Math.max(1, Math.abs(h.value))) this.shown = h.value;
+      value.textContent = `${(+this.shown).toFixed(2)} ${h.unit}`;
+    } else if (this.key === 'rc-lowpass') {
+      const s = p.swing();
+      label.textContent = 'Getting through';
+      value.textContent = s.in > 0.25 ? `${Math.min(100, Math.round((100 * s.out) / s.in))}%` : '…';
+    } else {
+      const s = p.current();
+      label.textContent = this.key === 'bjt-bias' && s.out - s.e < 0.3 && s.i > 0.1 ? 'Stuck at' : this.key === 'bjt-bias' ? 'Collector' : 'Output';
+      value.textContent = `${Math.abs(s.out).toFixed(2)} V`;
+    }
+    const slow = p.slowed;
+    this.stage.querySelector('.pace').textContent = p.mode === 'sound' ? 'Real speed' : this.key === 'bjt-bias' && p.mode === 'generator' ? '' : `Slowed ${(+slow.toPrecision(2)).toLocaleString('en-US')} times`;
+  }
+
+  // ---- modes
+
+  go(mode, first = false) {
+    if (mode === this.mode) return;
+    this.stopLesson(); this.quiet(); this.oral = null; this.closeCard();
+    this.paper.point(null); this.paper.forget(); this.paper.release();
+    this.mode = mode;
+    this.node.dataset.mode = mode;
+    this.onMode?.(mode);
+    const swap = () => {
+      this.tray.innerHTML = '';
+      this.tray.append(mode === 'learn' ? this.learnTray() : mode === 'try' ? this.tryTray() : this.checkTray());
+    };
+    if (document.startViewTransition && !first) document.startViewTransition(swap); else swap();
+    if (mode === 'learn') {
+      this.tutor.say(this.lab.question, { quiet: true, chips: [{ label: this.lessonAt ? 'Continue the lesson' : 'Start the lesson', run: () => this.play() }, ...this.chips().slice(0, 2)] });
+    } else if (mode === 'try') this.tutor.say('Drag a slider, or tell me what to change.', { quiet: true, chips: this.chips() });
+    else this.tutor.say("Type what your scope shows. I'll tell you what it proves.", { clip: `${this.told.has('check') ? '' : 'check'}`, quiet: this.told.has('check'), chips: this.chips() }), this.told.add('check');
+  }
+
+  chips() {
+    return {
+      'rc-lowpass': ['Why is the output late?', 'Double the resistor', 'Find a cutoff of 500 Hz'],
+      'diode-halfwave': ['Why is there a gap at the top?', 'Set the input to 2 volts', 'What would smooth this out?'],
+      'bjt-bias': ['Why does the output fall?', 'Make the output 6 volts', 'What is saturation?'],
+    }[this.key];
+  }
+
+  // ---- learn
+
+  learnTray() {
+    const t = el(`<div class="learn"><div class="deck">
+        <button type="button" class="icon" data-go="-1" aria-label="Previous step">${ICON.back}</button>
+        <button type="button" class="icon big" data-play aria-label="Play the lesson">${ICON.play}</button>
+        <button type="button" class="icon" data-go="1" aria-label="Next step">${ICON.next}</button></div>
+      <div class="dots"></div>
+      <div class="level" role="group" aria-label="How to explain it"><button type="button" data-level="simple">Plain words</button><button type="button" data-level="engineer">Engineer</button></div>
+      <button type="button" data-math>Show the math</button></div>`);
+    t.querySelector('[data-play]').onclick = () => (this.playing ? this.pause() : this.play());
+    t.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => this.jump(Number(b.dataset.go)); });
+    t.querySelectorAll('[data-level]').forEach((b) => { b.onclick = () => this.setLevel(b.dataset.level); });
+    t.querySelector('[data-math]').onclick = () => this.openMath();
+    this.dots = t.querySelector('.dots');
+    this.playButton = t.querySelector('[data-play]');
+    this.levels = t.querySelectorAll('[data-level]');
+    this.levels.forEach((b) => b.setAttribute('aria-pressed', b.dataset.level === this.tutor.level));
+    this.script().then(() => this.drawDots());
+    return t;
+  }
+
+  async script() {
+    if (this.steps?.level !== this.tutor.level) {
+      const { steps } = await call(`tutor/${this.key}/lesson`, { level: this.tutor.level });
+      this.steps = steps; this.steps.level = this.tutor.level;
+    }
+    return this.steps;
+  }
+
+  drawDots() {
+    if (!this.dots?.isConnected) return;
+    this.dots.innerHTML = this.steps.map((s, k) => `<button type="button" aria-label="Step ${k + 1} of ${this.steps.length}" class="${k < this.lessonAt ? 'was' : k === this.lessonAt ? 'is' : ''}"></button>`).join('');
+    [...this.dots.children].forEach((b, k) => { b.onclick = () => { this.lessonAt = k; this.play(); }; });
+  }
+
+  async setLevel(level) {
+    this.tutor.level = level;
+    this.levels.forEach((b) => b.setAttribute('aria-pressed', b.dataset.level === level));
+    const was = this.playing;
+    this.stopLesson();
+    await this.script();
+    if (was) this.play();
+  }
+
+  jump(by) {
+    this.lessonAt = Math.max(0, Math.min((this.steps?.length || 1) - 1, this.lessonAt + by));
+    this.play();
+  }
+
+  playIcon(on) {
+    this.playing = on;
+    if (!this.playButton?.isConnected) return;
+    this.playButton.innerHTML = on ? ICON.pause : ICON.play;
+    this.playButton.setAttribute('aria-label', on ? 'Pause the lesson' : 'Play the lesson');
+  }
+
+  async play() {
+    if (this.mode !== 'learn') this.go('learn');
+    const turn = (this.lesson = {}), live = () => this.lesson === turn;
+    const steps = await this.script();
+    if (!live()) return;
+    this.quiet(false);
+    this.playIcon(true);
+    for (; this.lessonAt < steps.length; this.lessonAt++) {
+      const s = steps[this.lessonAt];
+      this.drawDots();
+      if (!s.do.some((a) => a.point)) this.paper.point(null);
+      this.paper.setMode('generator');
+      await this.perform(s.do, { lesson: true });
+      if (!live()) return;
+      const told = await this.tutor.say(s.say, { clip: s.voice, chips: s.ask ? [] : [{ label: 'Wait, why?', ask: `Why? You just said: ${s.say}` }] });
+      if (!live() || !told) return;
+      if (s.ask) {
+        const pick = await new Promise((r) => {
+          this.tutor.offer(s.ask.choices.map((label, k) => ({ label, run: () => r(k) })));
+          this.answerBy = (text) => { const k = s.ask.choices.findIndex((c) => text.toLowerCase().includes(c.toLowerCase().split(' ').at(-1)) || c.toLowerCase().includes(text.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim().split(' ').at(-1))); if (k >= 0) r(k); return k >= 0; };
+        });
+        this.answerBy = null;
+        if (!live()) return;
+        const right = pick === s.ask.right;
+        if (!(await this.tutor.say(right ? s.ask.yes : s.ask.no, { clip: `${this.key}-${s.id}-${right ? 'yes' : 'no'}`, chips: [] })) || !live()) return;
+      }
+      await wait(450);
+      if (!live()) return;
+    }
+    this.lessonAt = 0;
+    this.playIcon(false);
+    this.log.push({ kind: 'lesson' });
+    this.tutor.offer([{ label: 'Be the signal', run: () => { this.go('try'); this.source('hand'); } }, { label: 'Quiz me', run: () => this.startOral() }]);
+  }
+
+  pause() { this.stopLesson(); this.tutor.stop(); this.tutor.offer([{ label: 'Continue the lesson', run: () => this.play() }, ...this.chips().slice(0, 2)]); }
+
+  stopLesson() { this.lesson = null; this.answerBy = null; this.playIcon(false); }
+
+  // The student cut in. The lesson waits exactly where it was.
+  onAsk() { if (this.playing) { this.cutIn = true; this.stopLesson(); this.tutor.stop(); this.paper.hold(); } }
+
+  onSpoken(text) {
+    if (this.oral) return this.oral.spoken(text);
+    return this.answerBy?.(text) || false;
+  }
+
+  onAnswered() {
+    if (!this.cutIn || this.playing) return;
+    this.cutIn = false;
+    this.tutor.offer([{ label: 'Back to the lesson', run: () => { this.paper.release(); this.play(); } }, ...this.chips().slice(0, 1)]);
+  }
+
+  // ---- try
+
+  tryTray() {
+    const bjt = this.key === 'bjt-bias';
+    const sources = [['generator', bjt ? 'At rest' : 'Generator'], ...(bjt ? [['wiggle', 'Small signal']] : []), ['hand', 'Your hand'], ['voice', 'A voice']];
+    const t = el(`<div class="try">
+      <div class="sources" role="group" aria-label="Where the signal comes from">${sources.map(([id, n]) => `<button type="button" data-source="${id}" aria-pressed="${id === 'generator'}">${n}</button>`).join('')}</div>
+      <div class="sliders">${this.lab.params.map((p) => this.slider(p)).join('')}</div>
+      <div class="extra"></div></div>`);
+    t.querySelectorAll('[data-source]').forEach((b) => { b.onclick = () => this.source(b.dataset.source); });
+    this.extra = t.querySelector('.extra');
+    this.wireSliders(t);
+    this.usualExtra();
+    return t;
+  }
+
+  usualExtra() {
+    this.extra.innerHTML = '';
+    const reset = el('<button type="button">Reset</button>');
+    reset.onclick = () => this.perform([{ reset: true }]);
+    const m = el('<button type="button">Show the math</button>');
+    m.onclick = () => this.openMath();
+    this.extra.append(reset, m);
+  }
+
+  slider(p) {
+    const at = (Math.log(this.values[p.id] / p.low) / Math.log(p.high / p.low)) * 1000;
+    return `<label class="slider" data-param="${p.id}"><span>${esc(p.label)}</span><output>${nice(this.values[p.id], p.unit)}</output><input type="range" min="0" max="1000" value="${at}" aria-label="${esc(p.label)}" aria-valuetext="${nice(this.values[p.id], p.unit)}"></label>`;
+  }
+
+  wireSliders(root) {
+    root.querySelectorAll('.slider').forEach((s) => {
+      const p = this.lab.params.find((q) => q.id === s.dataset.param), input = s.querySelector('input');
+      let busy = false, queued = null, first = true;
+      const push = async (v) => {
+        if (busy) { queued = v; return; }
+        busy = true;
+        try { await this.set({ [p.id]: v }, { keepOld: first && this.paper.mode === 'generator' }); first = false; } catch (e) { notify(e.message); }
+        busy = false;
+        if (queued !== null) { const q = queued; queued = null; push(q); }
+      };
+      input.addEventListener('pointerdown', () => { first = true; });
+      input.addEventListener('input', () => {
+        s.classList.add('hot');
+        const v = +(p.low * (p.high / p.low) ** (input.value / 1000)).toPrecision(3);
+        s.querySelector('output').textContent = nice(v, p.unit);
+        push(v);
+      });
+      input.addEventListener('change', () => s.classList.remove('hot'));
+      input.addEventListener('focus', () => this.paper.point(p.part));
+      input.addEventListener('blur', () => this.paper.point(null));
+    });
+  }
+
+  syncSliders() {
+    this.node.querySelectorAll('.slider:not(.hot)').forEach((s) => {
+      const p = this.lab.params.find((q) => q.id === s.dataset.param), v = this.values[p.id], i = s.querySelector('input');
+      i.value = (Math.log(v / p.low) / Math.log(p.high / p.low)) * 1000;
+      i.setAttribute('aria-valuetext', nice(v, p.unit));
+      s.querySelector('output').textContent = nice(v, p.unit);
+    });
+  }
+
+  async source(id) {
+    if (this.mode !== 'try') this.go('try', true);
+    this.quiet(false);
+    this.tray.querySelectorAll('[data-source]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.source === id));
+    this.node.dataset.source = id;
+    if (id === 'generator') { this.paper.setMode('generator'); this.usualExtra(); return; }
+    if (this.key === 'bjt-bias') await this.needTransfer();
+    if (id === 'wiggle') { this.paper.setMode('wiggle'); this.usualExtra(); this.tutor.say('A small wiggle on the base becomes a big one at the collector, upside down.', { chips: this.chips() }); return; }
+    if (id === 'hand') {
+      this.paper.setMode('hand');
+      const b = el('<button type="button" class="main">Use my camera</button>');
+      b.onclick = () => this.camera(b);
+      this.extra.innerHTML = '';
+      this.extra.append(b);
+      this.tutor.say({ 'rc-lowpass': 'You are the signal now. Move slowly, then shake it. Watch what gets through.', 'diode-halfwave': 'You are the signal now. Try to pull the output below zero.', 'bjt-bias': 'Your hand holds the base now. Find the spot where the output gets stuck.' }[this.key], { clip: `${this.key}-hand`, chips: this.chips() });
+      return;
+    }
+    this.voiceSource();
+  }
+
+  async camera(b) {
+    if (this.eye) { this.eye.stop(); this.eye = null; this.paper.camera = false; this.cam.hidden = true; b.textContent = 'Use my camera'; return; }
+    b.disabled = true; b.textContent = 'Starting the camera';
+    const eye = new HandCamera(this.cam, (y) => {
+      if (y === null) return;
+      this.paper.setHand(y);
+    });
+    try {
+      await eye.start();
+      this.eye = eye; this.paper.camera = true; this.cam.hidden = false; b.textContent = 'Back to the mouse';
+      this.tutor.say('I can see your hand. Raise it and lower it. The picture never leaves this computer.', { chips: this.chips() });
+    } catch (e) { eye.stop(); this.tutor.say(e.message, { quiet: true }); b.textContent = 'Use my camera'; }
+    b.disabled = false;
+  }
+
+  async voiceSource() {
+    this.paper.setMode('sound');
+    this.paper.history = [];
+    this.sound = new SoundBench(this.paper);
+    this.extra.innerHTML = '';
+    const ab = el(`<div class="ab" role="group" aria-label="What you hear"><button type="button" data-wet="0" aria-pressed="false">Before the circuit</button><button type="button" data-wet="1" aria-pressed="true">After</button></div>`);
+    const rec = el('<button type="button" class="main">Record my voice</button>');
+    ab.querySelectorAll('button').forEach((b) => { b.onclick = () => { ab.querySelectorAll('button').forEach((q) => q.setAttribute('aria-pressed', q === b)); this.sound.hear(b.dataset.wet === '1'); }; });
+    let r = null;
+    rec.onclick = async () => {
+      if (r) {
+        const done = r;
+        r = null;
+        rec.textContent = 'Record again';
+        this.sound?.play(await done.stop());
+        return;
+      }
+      this.sound.stop(); this.tutor.stop();
+      const mic = new Recorder();
+      try { await mic.start(() => {}, 6); } catch (e) { notify(e.message); return; }
+      r = mic;
+      mic.onLimit = () => rec.click();
+      rec.textContent = 'Stop and listen';
+    };
+    this.extra.append(rec, ab);
+    const s = this.sound;
+    const buffer = await s.load('/static/bench/voice/sample.mp3').catch(() => null);
+    await this.tutor.say({ 'rc-lowpass': "Let's send a voice through the filter. Listen to the letter S.", 'diode-halfwave': "Let's send a voice through the diode. Half of it goes missing.", 'bjt-bias': "Let's send a voice through the transistor. Move the bias and hear it break." }[this.key], { clip: `${this.key}-voice`, chips: this.chips() });
+    if (this.sound === s && buffer && !s.playing && !r) { s.play(buffer); s.hear(true); }
+  }
+
+  quiet(resetMode = true) { // stop camera and sound
+    this.eye?.stop(); this.eye = null; this.cam.hidden = true;
+    if (this.paper) this.paper.camera = false;
+    this.sound?.close(); this.sound = null;
+    if (resetMode && this.paper) this.paper.setMode('generator');
+    delete this.node.dataset.source;
+  }
+
+  // ---- check
+
+  checkTray() {
+    const t = el('<div class="check"></div>');
+    const more = el(`<div class="more"><button type="button" data-oral>Explain it out loud</button>${this.hasGame ? '<button type="button" data-net>Beat the neural net</button>' : ''}<button type="button" data-card>My lab card</button></div>`);
+    more.querySelector('[data-oral]').onclick = () => this.startOral();
+    more.querySelector('[data-net]')?.addEventListener('click', () => this.startGame());
+    more.querySelector('[data-card]').onclick = () => labCard(this, this.name);
+    t.append(readingPanel(this), more);
+    return t;
+  }
+
+  startOral() {
+    if (this.mode !== 'check') { this.told.add('check'); this.go('check', true); }
+    const box = this.tray.querySelector('.check');
+    this.oral = new Oral(this, box, () => { this.oral = null; this.tray.innerHTML = ''; this.tray.append(this.checkTray()); });
+    this.oral.start().catch((e) => notify(e.message));
+  }
+
+  startGame() { this.tutor.stop(); new Game(this).start().catch((e) => notify(e.message)); }
+
+  // ---- things the tutor and the lessons can do
+
+  async perform(actions, { lesson = false } = {}) {
+    let keepOld = false, handled = false;
+    for (const a of actions) {
+      if (a.build) this.paper.build();
+      if (a.ghost) keepOld = true;
+      if (a.point) this.paper.point(a.point, a.note);
+      if (a.set) { if (this.paper.held) this.paper.release(); await this.set(a.set, { keepOld }).catch((e) => notify(e.message)); }
+      if (a.reset) {
+        this.paper.forget(); this.paper.release(); if (!lesson) this.paper.point(null);
+        await this.set(Object.fromEntries(this.lab.params.map((p) => [p.id, p.nominal]))).catch((e) => notify(e.message));
+      }
+      if (a.hold) { this.paper.release(); this.paper.hold(a.hold); }
+      if (a.play) this.paper.release();
+      if (a.wiggle && this.key === 'bjt-bias') { await this.needTransfer(); this.paper.setMode('wiggle'); }
+      if (a.math) this.openMath();
+      if (a.offer) this.pending = a.offer;
+      if (a.lesson) { this.lessonAt = 0; this.play(); handled = true; }
+      if (a.source) { this.source(a.source); handled = true; }
+      if (a.oral) { this.startOral(); handled = true; }
+      if (a.net) { if (this.hasGame) this.startGame(); else notify('The waveform game needs PyTorch on this computer.'); handled = true; }
+    }
+    return handled;
+  }
+
+  // ---- part card and math
+
+  card(part) {
+    this.closeCard();
+    const info = this.lab.parts[part], p = this.lab.params.find((q) => q.part === part);
+    if (!info) return;
+    this.paper.point(part);
+    const box = this.partBox = el(`<div class="partcard" role="dialog" aria-label="${esc(info.name)}"><h3>${esc(info.name)}</h3><p>${esc(info.is)}</p>${p ? this.slider(p) : ''}<button type="button">Ask about it</button></div>`);
+    const d = this.paper.draw.parts[part], s = this.paper.s, x = this.paper.ox + (d.at[0] + d.size[0] / 2 + 14) * s, y = this.paper.oy + d.at[1] * s;
+    box.style.left = `${Math.min(x, this.stage.clientWidth - 270)}px`;
+    box.style.top = `${Math.max(8, Math.min(y - 60, this.stage.clientHeight - 190))}px`;
+    box.querySelector(':scope > button').onclick = () => { this.closeCard(); this.tutor.ask(`What does ${info.name} do here?`); };
+    this.wireSliders(box);
+    this.stage.append(box);
+    this.away = (e) => { if (!box.contains(e.target) && !e.target.closest?.('[data-part][role]')) this.closeCard(); };
+    this.esc = (e) => { if (e.key === 'Escape') this.closeCard(); };
+    setTimeout(() => { addEventListener('pointerdown', this.away); addEventListener('keydown', this.esc); });
+    box.querySelector('input, button').focus();
+  }
+
+  closeCard() {
+    if (!this.partBox) return;
+    this.partBox.remove(); this.partBox = null;
+    removeEventListener('pointerdown', this.away); removeEventListener('keydown', this.esc);
+  }
+
+  openMath() {
+    if (this.mathBox) { this.closeMath(); return; }
+    this.mathBox = el(`<aside class="math" aria-label="The math"><header><h2>The math</h2><button type="button" class="icon" aria-label="Close the math">${ICON.close}</button></header><div></div></aside>`);
+    this.mathBox.querySelector('button').onclick = () => this.closeMath();
+    this.fillMath();
+    document.body.append(this.mathBox);
+    requestAnimationFrame(() => this.mathBox?.classList.add('open'));
+  }
+
+  fillMath() {
+    this.mathBox.querySelector('div').innerHTML = math(this.key, this.values, this.sim.facts).map((b) => `<section><h3>${b.title}</h3>${b.lines.join('')}${b.formula ? `<p class="versus"><span>By hand <b>${b.formula}</b></span><span>ngspice <b>${b.sim}</b></span></p>` : ''}${b.note ? `<p>${b.note}</p>` : ''}</section>`).join('');
+  }
+
+  closeMath() {
+    const m = this.mathBox;
+    if (!m) return;
+    this.mathBox = null;
+    m.classList.remove('open');
+    setTimeout(() => m.remove(), 260);
+  }
+}
+
+export { MODES };

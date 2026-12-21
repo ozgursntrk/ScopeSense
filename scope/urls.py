@@ -2,9 +2,18 @@ from django.urls import include, path
 from django.views.generic import TemplateView
 
 from lab import rc_preview, views
+from lab.tutor import api as tutor
 
 urlpatterns = [
-    path("", TemplateView.as_view(template_name="index.html")),
+    path("", TemplateView.as_view(template_name="bench.html")),
+    path("classic/", TemplateView.as_view(template_name="index.html")),
+    path("api/tutor/", tutor.home),
+    path("api/tutor/ask/", tutor.ask),
+    path("api/tutor/hear/", tutor.hear),
+    path("api/tutor/say/", tutor.say),
+    path("api/tutor/game/", tutor.play),
+    path("api/tutor/<slug:key>/ask/", tutor.ask),
+    path("api/tutor/<slug:key>/<slug:action>/", tutor.lab),
     path("api/login/", views.Login.as_view()),
     path("api/validation/",views.validation),
     path("api/labs/", views.labs),

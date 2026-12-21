@@ -1,0 +1,278 @@
+{
+"bjt-bias-ask-engineer": {
+"seconds": 4.69,
+"text": "c034b907ce"
+},
+"bjt-bias-ask-no": {
+"seconds": 4.44,
+"text": "17895ecaaf"
+},
+"bjt-bias-ask-simple": {
+"seconds": 4.25,
+"text": "b16885868c"
+},
+"bjt-bias-ask-yes": {
+"seconds": 4.27,
+"text": "78e05137c4"
+},
+"bjt-bias-bias-engineer": {
+"seconds": 6.23,
+"text": "37293fc12c"
+},
+"bjt-bias-bias-simple": {
+"seconds": 4.61,
+"text": "b9d43bf3bb"
+},
+"bjt-bias-build-engineer": {
+"seconds": 4.84,
+"text": "7414f50c42"
+},
+"bjt-bias-build-simple": {
+"seconds": 3.5,
+"text": "c458821683"
+},
+"bjt-bias-flow-engineer": {
+"seconds": 4.52,
+"text": "bae3567440"
+},
+"bjt-bias-flow-simple": {
+"seconds": 3.54,
+"text": "8b55580794"
+},
+"bjt-bias-hand": {
+"seconds": 4.03,
+"text": "157d6415cd"
+},
+"bjt-bias-handle-engineer": {
+"seconds": 2.58,
+"text": "d080b88334"
+},
+"bjt-bias-handle-simple": {
+"seconds": 4.48,
+"text": "c64f7788ff"
+},
+"bjt-bias-life-engineer": {
+"seconds": 7.55,
+"text": "ea12fac0f7"
+},
+"bjt-bias-life-simple": {
+"seconds": 6.23,
+"text": "4606a166f4"
+},
+"bjt-bias-oral-falls": {
+"seconds": 3.71,
+"text": "ecb411f05d"
+},
+"bjt-bias-oral-ground": {
+"seconds": 6.17,
+"text": "81d87c56b9"
+},
+"bjt-bias-oral-middle": {
+"seconds": 4.16,
+"text": "9f28585401"
+},
+"bjt-bias-push-engineer": {
+"seconds": 6.66,
+"text": "46f3fd028f"
+},
+"bjt-bias-push-simple": {
+"seconds": 2.47,
+"text": "132ea627c3"
+},
+"bjt-bias-stuck-engineer": {
+"seconds": 5.93,
+"text": "b461b53e85"
+},
+"bjt-bias-stuck-simple": {
+"seconds": 5.1,
+"text": "2d50e7c49c"
+},
+"bjt-bias-voice": {
+"seconds": 4.01,
+"text": "f83e49f9d2"
+},
+"check": {
+"seconds": 2.73,
+"text": "0268813da5"
+},
+"diode-halfwave-ask-engineer": {
+"seconds": 3.93,
+"text": "7ef665f3cc"
+},
+"diode-halfwave-ask-no": {
+"seconds": 4.35,
+"text": "51fd3c0d31"
+},
+"diode-halfwave-ask-simple": {
+"seconds": 4.61,
+"text": "c6d5bd3ba4"
+},
+"diode-halfwave-ask-yes": {
+"seconds": 2.65,
+"text": "05dd20729b"
+},
+"diode-halfwave-build-engineer": {
+"seconds": 4.31,
+"text": "e4ad0fa7c1"
+},
+"diode-halfwave-build-simple": {
+"seconds": 3.61,
+"text": "dd4685ab38"
+},
+"diode-halfwave-gap-engineer": {
+"seconds": 4.05,
+"text": "3df28083f1"
+},
+"diode-halfwave-gap-simple": {
+"seconds": 4.2,
+"text": "8f4c32d371"
+},
+"diode-halfwave-hand": {
+"seconds": 3.35,
+"text": "bad6bb3a17"
+},
+"diode-halfwave-life-engineer": {
+"seconds": 7.64,
+"text": "62e9b61fa7"
+},
+"diode-halfwave-life-simple": {
+"seconds": 9.6,
+"text": "165c749c53"
+},
+"diode-halfwave-open-engineer": {
+"seconds": 6.36,
+"text": "fd022ac9da"
+},
+"diode-halfwave-open-simple": {
+"seconds": 4.59,
+"text": "f1f60da7d6"
+},
+"diode-halfwave-oral-gap": {
+"seconds": 4.57,
+"text": "3d6f0a4f35"
+},
+"diode-halfwave-oral-half": {
+"seconds": 3.61,
+"text": "157f1517a4"
+},
+"diode-halfwave-oral-smooth": {
+"seconds": 4.37,
+"text": "9f23b41543"
+},
+"diode-halfwave-shut-engineer": {
+"seconds": 6.68,
+"text": "a1474b88d4"
+},
+"diode-halfwave-shut-simple": {
+"seconds": 5.35,
+"text": "64824e0272"
+},
+"diode-halfwave-valve-engineer": {
+"seconds": 4.78,
+"text": "933b082a8f"
+},
+"diode-halfwave-valve-simple": {
+"seconds": 3.97,
+"text": "82a6e9280f"
+},
+"diode-halfwave-voice": {
+"seconds": 3.24,
+"text": "61ee7fa3ef"
+},
+"game": {
+"seconds": 2.88,
+"text": "7559bc068c"
+},
+"oral": {
+"seconds": 4.18,
+"text": "1e43c4aefe"
+},
+"rc-lowpass-ask-engineer": {
+"seconds": 4.59,
+"text": "2d372ce4f5"
+},
+"rc-lowpass-ask-no": {
+"seconds": 3.67,
+"text": "7844d826af"
+},
+"rc-lowpass-ask-simple": {
+"seconds": 5.16,
+"text": "2e6caa103d"
+},
+"rc-lowpass-ask-yes": {
+"seconds": 3.31,
+"text": "0fad796087"
+},
+"rc-lowpass-bigger-engineer": {
+"seconds": 4.82,
+"text": "f7b723eb4a"
+},
+"rc-lowpass-bigger-simple": {
+"seconds": 3.75,
+"text": "5c4d8eb344"
+},
+"rc-lowpass-bucket-engineer": {
+"seconds": 5.61,
+"text": "2e1836588b"
+},
+"rc-lowpass-bucket-simple": {
+"seconds": 4.27,
+"text": "91ff102b7c"
+},
+"rc-lowpass-build-engineer": {
+"seconds": 5.12,
+"text": "6bb43d7bdb"
+},
+"rc-lowpass-build-simple": {
+"seconds": 3.37,
+"text": "10b042789c"
+},
+"rc-lowpass-fast-engineer": {
+"seconds": 6.98,
+"text": "f2063432eb"
+},
+"rc-lowpass-fast-simple": {
+"seconds": 4.42,
+"text": "6e049027d3"
+},
+"rc-lowpass-hand": {
+"seconds": 4.25,
+"text": "c228daf2ad"
+},
+"rc-lowpass-life-engineer": {
+"seconds": 5.74,
+"text": "657d1ea72e"
+},
+"rc-lowpass-life-simple": {
+"seconds": 7.42,
+"text": "02dba4efcd"
+},
+"rc-lowpass-oral-bigger": {
+"seconds": 4.69,
+"text": "719e8438d6"
+},
+"rc-lowpass-oral-probe": {
+"seconds": 4.67,
+"text": "8c5f7261b9"
+},
+"rc-lowpass-oral-why": {
+"seconds": 3.07,
+"text": "8138520281"
+},
+"rc-lowpass-slow-engineer": {
+"seconds": 5.91,
+"text": "fe23692f94"
+},
+"rc-lowpass-slow-simple": {
+"seconds": 4.63,
+"text": "9e536aa606"
+},
+"rc-lowpass-voice": {
+"seconds": 3.31,
+"text": "b2dc97cfb9"
+},
+"sample": {
+"seconds": 3.8,
+"text": "e9be90d0c9"
+}
+}
