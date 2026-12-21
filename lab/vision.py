@@ -191,7 +191,9 @@ def locate(raw):
                 hue, sat, light = cv2.split(sample)
                 background = np.mean((light < 125) | ((hue > 65) & (hue < 143) & (sat > 65)))
                 coloured = ((hue > 14) & (hue < 115)) | ((hue > 128) & (hue < 172))
-                signal = coloured & (sat > 60) & (light > 120)
+                signal = coloured & (
+                    ((sat > 60) & (light > 120)) | ((sat > 105) & (light > 70))
+                )
                 spread = signal[12:90, 10:120].any(0).mean()
                 if background < 0.72 or spread < 0.08:
                     continue
@@ -211,7 +213,12 @@ def locate(raw):
     small = cv2.resize(panel, (200, 120))
     a, b, c = cv2.split(cv2.cvtColor(small, cv2.COLOR_RGB2HSV))
     blue = (a > 62) & (a < 135) & (b > 68) & (c > 90)
-    band = blue[13:103, 169:195].mean()
+    # Thin grid lines and trace strokes in low-resolution photos must not look like a
+    # solid side-menu colour band; opening keeps only a real thick UI region.
+    blue_solid = cv2.morphologyEx(
+        blue.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)
+    ).astype(bool)
+    band = blue_solid[13:103, 169:195].mean()
     aspect = panel.shape[1] / panel.shape[0]
     dark_blue = np.mean(
         (a[60:106, 20:165] > 109)

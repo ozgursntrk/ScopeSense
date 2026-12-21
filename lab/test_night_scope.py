@@ -116,6 +116,12 @@ class NightScopeTests(SimpleTestCase):
         self.assertAlmostEqual(short_m["frequency"], 1000.0, delta=15.0)
         self.assertAlmostEqual(short_m["vpp"], 2.0, delta=0.08)
         self.assertLess(short_info["confidence"], 0.95)
+        self.assertFalse(short_info["auto_evaluation_eligible"])
+        self.assertFalse(short_info["measurement_reliability"]["amplitude"]["auto_usable"])
+        self.assertEqual(
+            short_info["measurement_reliability"]["amplitude"]["reason"],
+            "partial_trace_gap_interpolated",
+        )
 
         for name, raw in [
             ("missing", make_scope_png([channel("yellow", 1.0)], missing=[(340, 560)])),
@@ -298,3 +304,82 @@ class NightScopeTests(SimpleTestCase):
                     "sdiv": 0.0005,
                 },
             )
+
+    def test_clipping_kind_and_per_measurement_reliability(self):
+        flat = make_scope_png([channel("yellow", 1.2, clip_limit=0.8)])
+        _, _, flat_info, _ = trace(flat, "yellow", zero=50)
+        self.assertEqual(flat_info["waveform_type"], "clipped_sine")
+        self.assertEqual(flat_info["clipping"]["kind"], "signal_flat_top")
+        self.assertTrue(flat_info["clipping"]["signal_clipped"])
+        self.assertFalse(flat_info["clipping"]["screen_overflow"])
+        self.assertTrue(flat_info["measurement_reliability"]["frequency"]["reliable"])
+        self.assertTrue(flat_info["measurement_reliability"]["frequency"]["auto_usable"])
+        self.assertFalse(flat_info["measurement_reliability"]["amplitude"]["reliable"])
+        self.assertFalse(flat_info["measurement_reliability"]["amplitude"]["auto_usable"])
+        self.assertFalse(flat_info["auto_evaluation_eligible"])
+
+        edge = make_scope_png([channel("yellow", 4.5)])
+        _, _, edge_info, _ = trace(edge, "yellow", zero=50)
+        self.assertEqual(edge_info["clipping"]["kind"], "screen_overflow")
+        self.assertTrue(edge_info["clipping"]["screen_overflow"])
+        self.assertFalse(edge_info["clipping"]["signal_clipped"])
+        self.assertFalse(edge_info["measurement_reliability"]["vpp"]["reliable"])
+        self.assertIn("screen_overflow", edge_info["measurement_reliability"]["vpp"]["reason"])
+        self.assertFalse(edge_info["auto_evaluation_eligible"])
+
+    def test_transfer_clipped_input_has_separate_measurement_reliability(self):
+        clipped = make_scope_png(
+            [
+                channel("green", 1.2, 0.0, clip_limit=0.7),
+                channel("magenta", 0.8, 40.0),
+            ]
+        )
+        res = transfer(
+            clipped,
+            {
+                "input": "green",
+                "output": "magenta",
+                "vdiv": 1.0,
+                "vdiv2": 1.0,
+                "sdiv": 0.0005,
+            },
+        )
+        self.assertEqual(res["clipping"]["kind"], "signal_flat_top")
+        self.assertEqual(res["input_clipping"]["kind"], "signal_flat_top")
+        self.assertEqual(res["output_clipping"]["kind"], "none")
+        rel = res["measurement_reliability"]
+        self.assertTrue(rel["frequency"]["reliable"])
+        self.assertTrue(rel["frequency"]["auto_usable"])
+        self.assertTrue(rel["phase"]["reliable"])
+        self.assertFalse(rel["phase"]["auto_usable"])
+        self.assertFalse(rel["gain"]["reliable"])
+        self.assertFalse(rel["gain"]["auto_usable"])
+        self.assertIn("clip", rel["gain"]["reason"].lower())
+        self.assertFalse(rel["input_vpp"]["reliable"])
+        self.assertFalse(rel["input_vpp"]["auto_usable"])
+        self.assertTrue(rel["output_vpp"]["reliable"])
+        self.assertTrue(rel["output_vpp"]["auto_usable"])
+        self.assertFalse(res["auto_evaluation_eligible"])
+        self.assertIn("gain", res["auto_evaluation_blockers"])
+        self.assertIn("input_vpp", res["auto_evaluation_blockers"])
+        self.assertTrue(res["warning"])
+
+        clean = make_scope_png(
+            [channel("yellow", 1.0), channel("cyan", 0.8, 90.0, offset=-0.4)]
+        )
+        ok = transfer(
+            clean,
+            {
+                "input": "yellow",
+                "output": "cyan",
+                "vdiv": 1.0,
+                "vdiv2": 1.0,
+                "sdiv": 0.0005,
+            },
+        )
+        self.assertEqual(ok["clipping"]["kind"], "none")
+        self.assertTrue(ok["auto_evaluation_eligible"])
+        self.assertEqual(ok["auto_evaluation_blockers"], [])
+        for entry in ok["measurement_reliability"].values():
+            self.assertTrue(entry["reliable"])
+            self.assertTrue(entry["auto_usable"])

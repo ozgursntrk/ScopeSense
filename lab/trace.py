@@ -23,7 +23,7 @@ def _missing_run(valid):
     return int(np.max(ends - starts)) if len(starts) else 0
 
 
-def _extract_centerline(img, channel, style="grid"):
+def _extract_centerline(img, channel, style="grid", min_span_ratio=0.025):
     # Saturation alone responds to blue menu backgrounds. Require a local colour contrast.
     h, w = img.shape[:2]
     r, g, b = cv2.split(img.astype(np.float32))
@@ -57,17 +57,11 @@ def _extract_centerline(img, channel, style="grid"):
             mask[round(0.89 * h) :, round(0.63 * w) :] = False
             mask[: round(0.16 * h), : round(0.36 * w)] = False
     mask[:, mask.mean(0) > 0.45] = False
-    # Bridge tiny one or two pixel gaps from grid crossings/JPEG artefacts without
-    # inventing long segments across a glare reflection.
-    bridged = cv2.morphologyEx(
-        mask.astype("uint8"), cv2.MORPH_CLOSE, np.ones((1, max(3, w // 120)), np.uint8)
-    ).astype(bool)
-    if bridged.any():
-        mask = bridged
     count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype("uint8"))
     good = (stats[:, 4] >= max(3, w // 230)) & (stats[:, 2] >= max(2, w // 320))
-    # Thin horizontal reference cursors are not a signal.
-    good &= ~((stats[:, 2] > w * 0.85) & (stats[:, 3] < max(4, h * 0.012)))
+    # Only reject very thin full-width horizontal cursor rules; a thick horizontal
+    # trace can be a legitimate DC waveform.
+    good &= ~((stats[:, 2] > w * 0.85) & (stats[:, 3] < max(2, h * 0.004)))
     if style != "grid":
         good &= ~((stats[:, 2] > w * 0.62) & (stats[:, 3] < h * 0.022))
     good[0] = False
@@ -94,9 +88,21 @@ def _extract_centerline(img, channel, style="grid"):
     filtered = np.zeros(count, dtype=bool)
     filtered[keep] = True
     mask = filtered[labels]
-    valid = mask.any(axis=0)
-    cols = np.flatnonzero(valid)
-    coverage = len(cols) / w
+    raw_valid = mask.any(axis=0)
+    cols = np.flatnonzero(raw_valid)
+    # Bridge only short missing runs at column level. Morphological closing of the
+    # bitmap would erode the thin tips of sharp triangle/sawtooth/rectified peaks.
+    valid = raw_valid.copy()
+    bridge_len = max(3, w // 120)
+    if len(cols) >= 2:
+        padded = np.concatenate(([False], ~raw_valid, [False]))
+        edges = np.diff(padded.astype(np.int8))
+        starts = np.flatnonzero(edges == 1)
+        ends = np.flatnonzero(edges == -1)
+        for start, end in zip(starts, ends, strict=False):
+            if start > 0 and end < w and (end - start) <= bridge_len:
+                valid[start:end] = True
+    coverage = float(np.mean(valid))
     if coverage < 0.52:
         raise ValueError(
             "Trace obscured or too faint. Keep menus/cursors off the waveform, raise trace "
@@ -105,11 +111,9 @@ def _extract_centerline(img, channel, style="grid"):
     # Median prevents a few bright pixels from deciding the centre of a thick trace.
     yy = np.array([np.median(np.flatnonzero(mask[:, x])) for x in cols])
     span = np.ptp(np.percentile(yy, [2, 98]))
-    if span < h * 0.025:
+    if min_span_ratio > 0 and span < h * min_span_ratio:
         raise ValueError("Too little vertical excursion to resolve a waveform.")
-    line = median_filter(
-        np.interp(np.arange(w), cols, yy), size=max(3, (w // 170) | 1), mode="nearest"
-    )
+    line = np.interp(np.arange(w), cols, yy)
     diagnostics = {
         "max_gap_fraction": _missing_run(valid) / w,
         "missing_fraction": 1.0 - coverage,
@@ -407,6 +411,80 @@ def trace_image(raw, options, screen=None):
         gap_cycles=gap_cycles,
         distortion=float(m.get("thd") or 0.0),
     )
+    from .measurement_quality import auto_eligible, clipping_assessment, reliability
+    from .waveform_analysis import analyze_waveform
+
+    interior_flat_top = bool(flat_top and not clipped)
+    try:
+        analysis = analyze_waveform(
+            t,
+            y,
+            known_zero=("zero" in options),
+            meta={
+                "pixel_volts": vdiv_value * dy / (h - 1),
+                "screen_clipped": clipped,
+                "interior_flat_top": interior_flat_top,
+            },
+        )
+        waveform_type = analysis["type"]
+        waveform_type_confidence = analysis["type_confidence"]
+        waveform_ambiguous = analysis["ambiguous"]
+        clipping_info = analysis["clipping"]
+        measurement_reliability = dict(analysis["reliability"])
+        measurement_reliability.setdefault("amplitude", measurement_reliability.get("vpp"))
+        eligible = bool(analysis["auto_evaluation_eligible"])
+        blockers = list(analysis.get("auto_evaluation_blockers", []))
+    except Exception:
+        waveform_type = "unknown"
+        waveform_type_confidence = 0.0
+        waveform_ambiguous = True
+        clipping_info = clipping_assessment(
+            screen_clipped=clipped,
+            flat_top=interior_flat_top,
+            signal_clip_fraction=None,
+        )
+        freq_ok = bool(similarity >= 0.65 and qual["quality"] != "Low")
+        amp_ok = bool(not clipped and not flat_top and qual["quality"] != "Low")
+        frequency_rel = reliability(
+            freq_ok,
+            qual["confidence"] if freq_ok else 0.2,
+            "" if freq_ok else "weak_periodic_extraction",
+        )
+        amplitude_rel = reliability(
+            amp_ok,
+            qual["confidence"] if amp_ok else 0.2,
+            "" if amp_ok else "clipped_or_unstable_amplitude",
+        )
+        measurement_reliability = {
+            "frequency": frequency_rel,
+            "period": dict(frequency_rel),
+            "vpp": amplitude_rel,
+            "amplitude": dict(amplitude_rel),
+        }
+        eligible, blockers = auto_eligible(
+            measurement_reliability, ["frequency", "period", "vpp"]
+        )
+        blockers.append("waveform_analysis_unavailable")
+    if gap_cycles > 0.10:
+        eligible = False
+        if "missing_trace_section" not in blockers:
+            blockers.append("missing_trace_section")
+        for key in ("vmax", "vmin", "vpp", "amplitude", "rms", "rms_ac", "dc_offset", "duty_cycle"):
+            entry = measurement_reliability.get(key)
+            if not entry:
+                continue
+            if not entry.get("reliable", False) and not entry.get("auto_usable", False):
+                continue
+            updated = dict(entry)
+            updated["reliable"] = False
+            updated["auto_usable"] = False
+            updated["reason"] = "partial_trace_gap_interpolated"
+            updated["confidence"] = round(min(float(updated.get("confidence", 0.0)), 0.35), 3)
+            measurement_reliability[key] = updated
+    if qual["quality"] == "Low":
+        eligible = False
+        if "low_capture_quality" not in blockers:
+            blockers.append("low_capture_quality")
     return (
         t,
         y,
@@ -420,6 +498,13 @@ def trace_image(raw, options, screen=None):
             "divy": dy,
             "zero": 100 * zero,
             **qual,
+            "waveform_type": waveform_type,
+            "waveform_type_confidence": round(float(waveform_type_confidence), 3),
+            "waveform_ambiguous": bool(waveform_ambiguous),
+            "clipping": clipping_info,
+            "measurement_reliability": measurement_reliability,
+            "auto_evaluation_eligible": bool(eligible),
+            "auto_evaluation_blockers": blockers,
         },
     )
 
@@ -495,6 +580,88 @@ def transfer(raw, opt):
     confidence = min(ix["confidence"], iy["confidence"])
     if distorted:
         confidence = max(0.0, confidence - 0.12)
+    from .measurement_quality import (
+        auto_eligible,
+        clipping_assessment,
+        combine_reliability,
+        reliability,
+    )
+
+    in_map = ix.get("measurement_reliability", {})
+    out_map = iy.get("measurement_reliability", {})
+    fallback = reliability(False, 0.2, "missing_measurement_reliability")
+    frequency_rel = combine_reliability(
+        in_map.get("frequency", fallback), out_map.get("frequency", fallback)
+    )
+    period_rel = dict(frequency_rel)
+    in_vpp_rel = in_map.get("vpp") or in_map.get("amplitude") or fallback
+    out_vpp_rel = out_map.get("vpp") or out_map.get("amplitude") or fallback
+    in_clip = ix.get("clipping") or clipping_assessment()
+    out_clip = iy.get("clipping") or clipping_assessment()
+    combined_clip = clipping_assessment(
+        screen_clipped=bool(in_clip.get("screen_overflow") or out_clip.get("screen_overflow")),
+        flat_top=bool(in_clip.get("signal_clipped") or out_clip.get("signal_clipped")),
+        flat_fraction=max(
+            float(in_clip.get("flat_fraction", 0.0)),
+            float(out_clip.get("flat_fraction", 0.0)),
+        ),
+        signal_clip_fraction=in_clip.get("signal_clip_fraction")
+        or out_clip.get("signal_clip_fraction"),
+    )
+    clipped_channels = [
+        name
+        for name, entry in (("input", in_clip), ("output", out_clip))
+        if entry.get("detected")
+    ]
+    gain_rel = None
+    if combined_clip["detected"]:
+        gain_rel = reliability(
+            False,
+            0.12,
+            f"{'/'.join(clipped_channels)}_{combined_clip['kind']}_clipping_gain_not_recoverable",
+            auto_usable=False,
+            clipping=combined_clip["kind"],
+        )
+    elif distorted:
+        gain_rel = reliability(
+            False,
+            0.35,
+            "harmonic_distortion_above_10pct_gain_biased",
+            auto_usable=False,
+        )
+    else:
+        gain_rel = combine_reliability(in_vpp_rel, out_vpp_rel)
+    if combined_clip["screen_overflow"]:
+        phase_rel = reliability(
+            False,
+            0.18,
+            "screen_overflow_truncates_fundamental_phase",
+            auto_usable=False,
+            clipping=combined_clip["kind"],
+        )
+    elif distorted:
+        phase_rel = reliability(
+            bool(frequency_rel.get("reliable", False)),
+            max(0.2, 0.8 * float(frequency_rel.get("confidence", 0.0))),
+            "distortion_or_signal_clipping_fundamental_phase_only",
+            auto_usable=False,
+            clipping=combined_clip["kind"],
+        )
+    else:
+        phase_rel = combine_reliability(frequency_rel)
+    measurement_reliability = {
+        "frequency": frequency_rel,
+        "period": period_rel,
+        "gain": gain_rel,
+        "phase": phase_rel,
+        "input_vpp": in_vpp_rel,
+        "output_vpp": out_vpp_rel,
+    }
+    eligible, blockers = auto_eligible(
+        measurement_reliability, ["frequency", "period", "gain", "phase", "input_vpp", "output_vpp"]
+    )
+    if distorted and "clipping_or_distortion_detected" not in blockers:
+        blockers.append("clipping_or_distortion_detected")
     return {
         "gain": float(20 * np.log10(abs(h))),
         "phase": float(np.angle(h, deg=True)),
@@ -507,6 +674,12 @@ def transfer(raw, opt):
         "output_vpp": my["vpp"],
         "suggestions": suggestions,
         "samples": np.column_stack((t, x, y)).tolist(),
+        "clipping": combined_clip,
+        "input_clipping": in_clip,
+        "output_clipping": out_clip,
+        "measurement_reliability": measurement_reliability,
+        "auto_evaluation_eligible": bool(eligible),
+        "auto_evaluation_blockers": blockers,
         "warning": "Compare the fundamental only. Inspect distortion or clipping before interpreting the gain."
         if distorted
         else "",
