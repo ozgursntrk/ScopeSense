@@ -1944,27 +1944,29 @@ def _wire_segments(active, used):
         found = []
         valid_curve_path = True
         min_piece = 0.45
+        allow_any_angle = stroke.get("synthetic") in ("diode-lead", "zigzag-lead")
         for a, b in zip(pts, pts[1:]):
             if _dist(a, b) < min_piece:
                 if curved:
                     valid_curve_path = False
                     break
                 continue
-            dx = abs(a[0] - b[0])
-            dy = abs(a[1] - b[1])
-            span = math.hypot(dx, dy)
-            # Fragmented paths can produce very short pieces; keep angular
-            # tolerance proportional for tiny strokes so diagonals are not
-            # snapped onto axis wires.
-            tolerance = max(0.25, min(1.0, 0.05 * span + 0.05))
-            if curved:
-                tolerance = max(0.35, min(0.6, 0.03 * span + 0.1))
-            axis = "v" if dx <= tolerance else ("h" if dy <= tolerance else None)
-            if not axis:
+            if not allow_any_angle:
+                dx = abs(a[0] - b[0])
+                dy = abs(a[1] - b[1])
+                span = math.hypot(dx, dy)
+                # Fragmented paths can produce very short pieces; keep angular
+                # tolerance proportional for tiny strokes so diagonals are not
+                # snapped onto axis wires, while allowing minor CAD tilt (~4.6 deg).
+                tolerance = max(0.30, min(1.35, 0.08 * span + 0.08))
                 if curved:
-                    valid_curve_path = False
-                    break
-                continue
+                    tolerance = max(0.35, min(0.6, 0.03 * span + 0.1))
+                axis = "v" if dx <= tolerance else ("h" if dy <= tolerance else None)
+                if not axis:
+                    if curved:
+                        valid_curve_path = False
+                        break
+                    continue
             # Keep original endpoints so component pins on slightly skewed
             # PDF paths stay attached; collinear gaps are closed separately.
             found.append(((float(a[0]), float(a[1])), (float(b[0]), float(b[1]))))
@@ -2472,12 +2474,36 @@ def _trace_figure(figure, page, fig_index, page_size, *, local_tables=None):
     # A figure needs at least a two-terminal part or active device + wires.
     if len(components) < 2 and not opamps:
         return None, {"reason": "isolated symbol without a network", "strokes": len(active)}
-    from . import vector_ports
+    from . import vector_nodes, vector_ports
 
     used.update(vector_ports.connector_tag_ids(active, _joined_labels(labels)))
+    arrow_strokes, arrow_fills = vector_nodes.find_annotation_arrows(
+        active, fills, used, components=components
+    )
+    used.update(arrow_strokes)
+    used.update(arrow_fills)
     wire_segments, wire_strokes = _wire_segments(active, used)
+    node_circles = vector_nodes.find_node_circles(
+        active, fills, used=used, components=components
+    )
+    diag_segments, diag_strokes = vector_nodes.find_anchored_diagonal_wires(
+        active,
+        used,
+        wire_segments,
+        components=components,
+        node_circles=node_circles,
+    )
+    if diag_segments:
+        wire_segments.extend(diag_segments)
+        wire_strokes.extend(diag_strokes)
     dots = _junction_dots(fills, active)
     t_points = _t_junctions(wire_segments)
+    t_overshoots = vector_nodes.find_t_overshoot_junctions(
+        wire_segments,
+        existing_junctions=[d["point"] for d in dots] + [p["point"] for p in t_points],
+    )
+    if t_overshoots:
+        t_points = [*t_points, *t_overshoots]
     bridges = _wire_gap_bridges(
         wire_segments,
         components=components,
@@ -2490,11 +2516,25 @@ def _trace_figure(figure, page, fig_index, page_size, *, local_tables=None):
         synthetic_id = -1000 - bridge_index
         wire_segments.append((synthetic_id, item["p"], item["q"]))
         bridge_evidence[synthetic_id] = item
+    node_bridges, node_junctions = vector_nodes.find_node_circle_bridges(
+        active,
+        fills,
+        wire_segments,
+        components=components,
+        used=used,
+    )
+    for nb_index, item in enumerate(node_bridges):
+        synthetic_id = -1000 - len(bridges) - nb_index
+        wire_segments.append((synthetic_id, item["p"], item["q"]))
+        bridge_evidence[synthetic_id] = item
     _snap_component_pins(components, wire_segments)
     junction_records = [
         {"point": d["point"], "kind": "dot", "verified": True, "evidence": [{"kind": "filled-dot", "stroke": d["stroke"]}]}
         for d in dots
     ] + t_points
+    for nj in node_junctions:
+        if not any(_dist(nj["point"], rec["point"]) <= 0.8 for rec in junction_records):
+            junction_records.append(nj)
     # Build graph shell.
     graph = new_graph(
         page,
