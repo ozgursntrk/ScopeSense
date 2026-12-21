@@ -370,6 +370,29 @@ class ApiTests(Silent, APITestCase):
             for bad in (clip(0.1), clip(1, 8000), SimpleUploadedFile("q.wav", b"nope")):
                 self.assertEqual(self.client.post("/api/tutor/hear/", {"file": bad}).status_code, 400)
 
+    def test_photo_of_a_scope(self):
+        from pathlib import Path
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        def send(key="rc-lowpass", **extra):
+            raw = (Path(__file__).resolve().parents[1] / "examples/scope.png").read_bytes()
+            return self.client.post(
+                f"/api/tutor/{key}/photo/", {"file": SimpleUploadedFile("s.png", raw), **extra}
+            )
+
+        with patch("lab.assistant.screen", side_effect=ValueError("no model")):
+            seen = send()
+        self.assertEqual(seen.status_code, 200, seen.data)
+        self.assertTrue(seen.json()["picture"].startswith("data:image/jpeg"))
+        r = send(volts="0.5", seconds="0.0005").json()
+        self.assertAlmostEqual(r["vpp"], 1.69, delta=0.08)
+        self.assertAlmostEqual(r["frequency"], 1000, delta=20)
+        r = send(volts="0.5", seconds="0.0005", settings='{"f": 200}').json()
+        self.assertIn("200 Hz", r["notes"][0])
+        self.assertEqual(send(volts="x", seconds="0.0005").status_code, 400)
+        self.assertEqual(send(key="bjt-bias").status_code, 400)
+
     def test_game_hides_the_answer_until_you_guess(self):
         from .tutor import game
 

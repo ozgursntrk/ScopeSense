@@ -14,6 +14,10 @@ One laptop, browser full screen (F11), voice on, signed in as **student**, home 
 | 2:15 | **Beat the neural net**, one round. | "This is our PyTorch model. Can you beat it?" |
 | 2:35 | Stop. | "Speech, language models with tools, PyTorch, MediaPipe, Django, tests in CI. Which course topic would you like to see more of?" |
 
+## If you have 30 seconds more: your own lab photo
+
+Open **Half-wave rectifier**. Say "set the input to 1 volt". In **Check**, **Use a photo**, pick the scope photo from your proposal. Enter 500 mV, 250 µs, yellow, then **Check this reading**. The tutor answers "That looks like the full input", which is the exact mistake from your proposal slide. In our test the photo gave 1.97 Vpp, and the scope itself printed 2.06. Say that the photo reading is about 5% off.
+
 ## If something fails
 
 | Problem | Do this |
@@ -32,4 +36,4 @@ One laptop, browser full screen (F11), voice on, signed in as **student**, home 
 
 **Did you test it with students?** Say what is true on Monday. Do not claim learning results we have not measured.
 
-**Is it finished?** Not yet: phone photos of a real scope are not in the new bench, and exams still use the older screens.
+**Is it finished?** Not yet: the phone app still uses the older screens, and so do exams.

@@ -7,7 +7,7 @@ export function readingPanel(lab) {
   const box = el(`<div class="reading">
     <form><label for="reading">${lab.key === 'bjt-bias' ? 'Collector voltage on your meter' : 'Output on your scope'}</label>
       <span class="field"><input id="reading" inputmode="decimal" autocomplete="off" required><b>${unit}</b></span>
-      <button class="main" type="submit">Check it</button></form>
+      <button class="main" type="submit">Check it</button>${lab.key === 'bjt-bias' ? '' : '<button type="button" data-photo>Use a photo</button>'}</form>
     <div class="scale" aria-hidden="true"></div>
   </div>`);
   const form = box.querySelector('form'), input = box.querySelector('input');
@@ -40,7 +40,74 @@ export function readingPanel(lab) {
       lab.tutor.say(`${r.title} ${r.say}`, { chips: chips.length ? chips : lab.chips() });
     } catch (x) { notify(x.message); }
   });
+  box.querySelector('[data-photo]')?.addEventListener('click', () => photo(lab, (v) => { input.value = v; form.requestSubmit(); }));
   return box;
+}
+
+// ---- a photo of a real scope
+
+const STEPS = [1, 2, 5];
+const volts = [-2, -1, 0, 1].flatMap((e) => STEPS.map((s) => s * 10 ** e)).filter((v) => v >= 0.05 && v <= 10);
+const times = [-6, -5, -4, -3, -2].flatMap((e) => [1, 2, 2.5, 5].map((s) => +(s * 10 ** e).toPrecision(2))).filter((v) => v <= 0.02);
+const unitV = (v) => (v < 1 ? `${+(v * 1000).toPrecision(3)} mV` : `${v} V`);
+const unitS = (s) => (s < 1e-3 ? `${+(s * 1e6).toPrecision(3)} µs` : `${+(s * 1e3).toPrecision(3)} ms`);
+
+export function photo(lab, use) {
+  const pick = el('<input type="file" accept="image/*" capture="environment" hidden>');
+  document.body.append(pick);
+  pick.addEventListener('cancel', () => pick.remove());
+  pick.onchange = async () => {
+    const file = pick.files[0];
+    pick.remove();
+    if (!file) return;
+    const send = (extra = {}) => { const f = new FormData(); f.append('file', file); Object.entries(extra).forEach(([k, v]) => f.append(k, v)); return call(`tutor/${lab.key}/photo`, f); };
+    lab.tutor.think('Finding the screen in your photo');
+    let seen;
+    try { seen = await send(); } catch (e) { lab.tutor.say(e.message, { quiet: true }); return; }
+    lab.tutor.say(seen.vdiv && seen.sdiv ? 'I read the scales off the screen. Check them before you go on.' : 'I found the screen. Now copy the two scales from it.', { chips: [] });
+    const near = (list, v) => list.reduce((a, b) => (Math.abs(Math.log(b / v)) < Math.abs(Math.log(a / v)) ? b : a));
+    const options = (list, name, v) => `<option value="">Choose</option>${list.map((q) => `<option value="${q}" ${v && near(list, v) === q ? 'selected' : ''}>${name(q)}</option>`).join('')}`;
+    const box = el(`<dialog class="photo" aria-label="Photo of your scope"><header><h2>Your scope</h2><button type="button" class="icon" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+      <div class="pic"><img alt="The screen found in your photo"><canvas hidden></canvas></div>
+      <form><label>Volts per square<select name="volts" required>${options(volts, unitV, seen.vdiv)}</select></label>
+      <label>Time per square<select name="seconds" required>${options(times, unitS, seen.sdiv)}</select></label>
+      <label>Trace<select name="channel"><option value="yellow">Yellow</option><option value="cyan">Cyan</option></select></label>
+      <button class="main" type="submit">Read the trace</button></form><div class="found" aria-live="polite"></div></dialog>`);
+    box.querySelector('img').src = seen.picture;
+    document.body.append(box);
+    box.showModal();
+    box.querySelector('.icon').onclick = () => box.close();
+    box.addEventListener('close', () => box.remove());
+    box.querySelector('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target, out = box.querySelector('.found');
+      out.textContent = 'Following the trace…';
+      try {
+        const r = await send({ volts: f.volts.value, seconds: f.seconds.value, channel: f.channel.value, settings: JSON.stringify(lab.settings()) });
+        const c = box.querySelector('canvas');
+        c.hidden = false; box.querySelector('img').hidden = true;
+        overlay(c, r);
+        out.innerHTML = `<p><b>${nice(r.vpp)} Vpp</b> at <b>${nice(r.frequency, 'Hz')}</b></p>${r.notes.map((q) => `<p>${esc(q)}</p>`).join('')}<div><button type="button" data-again>Look at the photo</button><button type="button" class="main" data-use>Check this reading</button></div>`;
+        out.querySelector('[data-again]').onclick = () => { c.hidden = true; box.querySelector('img').hidden = false; };
+        out.querySelector('[data-use]').onclick = () => { box.close(); use(r.vpp); };
+      } catch (x) { out.textContent = x.message; }
+    });
+  };
+  pick.click();
+}
+
+function overlay(c, r) {
+  const w = c.clientWidth, h = c.clientHeight, d = Math.min(2, devicePixelRatio), x = c.getContext('2d');
+  c.width = w * d; c.height = h * d; x.scale(d, d);
+  const top = Math.max(...r.wave.map(Math.abs), ...r.expected.map(Math.abs)) * 1.25;
+  const line = (a) => { x.beginPath(); a.forEach((v, k) => x.lineTo((k / (a.length - 1)) * w, h / 2 - (v / top) * (h / 2))); x.stroke(); };
+  x.strokeStyle = '#d3dfcf';
+  for (let k = 26; k < w; k += 26) { x.beginPath(); x.moveTo(k, 0); x.lineTo(k, h); x.stroke(); }
+  for (let k = (h / 2) % 26; k < h; k += 26) { x.beginPath(); x.moveTo(0, k); x.lineTo(w, k); x.stroke(); }
+  x.lineJoin = 'round';
+  x.strokeStyle = '#16242b'; x.lineWidth = 5; line(r.wave);
+  x.strokeStyle = '#ffd23f'; x.lineWidth = 2.5; x.setLineDash([7, 7]); line(r.expected); x.setLineDash([]);
+  x.font = '500 14px Bricolage, sans-serif'; x.fillStyle = '#16242b'; x.fillText('Solid: your scope. Dashed: what this circuit should give.', 12, h - 12);
 }
 
 function scale(host, r) {

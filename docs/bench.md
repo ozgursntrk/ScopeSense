@@ -39,6 +39,7 @@ A model never supplies a number. A sentence with an unsupported number is sent b
 | Your hand, diode and transistor | A lookup in an ngspice sweep of the same circuit. No capacitances. |
 | A voice | The same first-order filter or the same ngspice curve, on real audio. The RC level is honest. The transistor output is scaled down to fit a loudspeaker. |
 | Moving dots | Direction and relative size of the simulated current. Not electron speed. |
+| Use a photo | The trace found in the photo, scaled by the two settings the student confirms. About 5% off on the one real lab photo we checked. |
 | Beat the neural net | `faults.pt`, a small PyTorch network trained on synthetic waves |
 
 Hand tracking is MediaPipe Hands 0.4 (Apache 2.0), run in the browser. No picture leaves the computer. The recorded voices are Kokoro (Apache 2.0). Fonts are Bricolage Grotesque and Shantell Sans (OFL).

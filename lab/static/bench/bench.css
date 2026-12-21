@@ -271,6 +271,7 @@ dialog::backdrop { background: rgb(22 36 43 / .45); }
   .cam { width: 120px; height: 90px; top: 10px; left: 10px; bottom: auto; }
   .sliders, .sources, .reading, .reading form { width: 100%; }
   .sources button { flex: 1; padding: 0 6px; }
+  .reading form { flex-wrap: wrap; }
   .scale { margin: 0 20px; min-width: 0; flex-basis: 100%; }
   .oral form { min-width: 0; flex-direction: column; align-items: stretch; width: 100%; }
   #tutor { height: auto; position: sticky; bottom: 0; padding: 10px 14px 14px; gap: 12px; min-height: 0; }
@@ -289,3 +290,13 @@ dialog::backdrop { background: rgb(22 36 43 / .45); }
 }
 
 .lab:is([data-source="hand"], [data-source="voice"]) [data-param="f"] { display: none; }
+
+.pic { margin: 14px 0; height: 340px; display: grid; place-items: center; background: var(--ink); border-radius: 8px; overflow: hidden; }
+.pic img { max-width: 100%; max-height: 340px; }
+.pic canvas { width: 100%; height: 340px; background: #fbfdf9; }
+.photo form { display: flex; align-items: end; gap: 14px; flex-wrap: wrap; }
+.photo label { display: grid; gap: 4px; font-weight: 540; flex: 1; min-width: 130px; }
+select { height: 46px; padding: 0 10px; border: 1.5px solid var(--ink); border-radius: 8px; background: #fff; font: inherit; color: inherit; }
+.found { min-height: 60px; margin-top: 14px; display: flex; align-items: center; gap: 8px 22px; flex-wrap: wrap; }
+.found b { font-size: 21px; }
+.found div { margin-left: auto; display: flex; gap: 10px; }

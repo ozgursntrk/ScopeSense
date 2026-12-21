@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from .. import policy, showcase
 from ..models import Measurement, Session
 from ..views import allowed
-from . import agent, brains, evidence, game, lessons, oral, speech
+from . import agent, brains, evidence, game, lessons, oral, photo, speech
 from .circuits import CIRCUITS
 from .tools import Context
 
@@ -144,6 +144,17 @@ def lab(request, key, action):
         if not 0 <= reading <= 100:
             raise ValueError("Enter a voltage between 0 and 100.")
         return Response(evidence.check(circuit, _settings(circuit, d), reading))
+    if action == "photo":
+        file = request.FILES.get("file")
+        if key == "bjt-bias" or file is None:
+            raise ValueError("Choose a photo of a scope screen, for the filter or the rectifier.")
+        raw = file.read()
+        if not d.get("volts"):
+            return Response(photo.look(raw))
+        values = _settings(circuit, {"settings": json.loads(d.get("settings") or "{}")})
+        return Response(
+            photo.measure(raw, d["volts"], d.get("seconds"), d.get("channel", "yellow"), circuit, values)
+        )
     if action == "oral":
         if d.get("question"):
             return Response(oral.listen(key, d["question"], d.get("text", "")))

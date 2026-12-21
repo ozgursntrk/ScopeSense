@@ -173,6 +173,20 @@ async function check(name, run) {
     ok(await count() === before + 1, 'expected exactly one saved reading');
   });
 
+  await check('a photo of a scope becomes a reading', async () => {
+    await go('rc-lowpass/check');
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-photo]')]);
+    await chooser.setFiles(path.join(ROOT, 'examples/scope.png'));
+    await page.waitForSelector('.photo', { timeout: 20000 });
+    await page.selectOption('[name=volts]', '0.5');
+    await page.selectOption('[name=seconds]', '0.0005');
+    await page.click('.photo form .main');
+    await page.waitForSelector('[data-use]', { timeout: 20000 });
+    await snap('photo');
+    await page.click('[data-use]');
+    await until(/that is the output/);
+  });
+
   await check('the spoken exam listens for ideas and remembers what was missing', async () => {
     await page.click('[data-oral]');
     await until(/why does the output get smaller/);
