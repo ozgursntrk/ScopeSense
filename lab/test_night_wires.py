@@ -1294,6 +1294,18 @@ class RasterWireCoreTests(SimpleTestCase):
         self.assertEqual(result["contacts"], [])
         self.assertEqual(result["junctions"], [])
         self.assertIsInstance(result["warnings"], list)
+        self.assertTrue(result["warnings"])
+
+        malformed = trace_wires(
+            blank,
+            [
+                {"id": "R1", "class": "resistor", "box": [0.8, 0.8, 0.2, 0.2], "score": 0.9},
+                {"id": "R2", "class": "resistor", "box": [float("nan"), 0, 1, 1], "score": 0.9},
+                {"id": "", "class": "resistor", "box": [0.1, 0.1, 0.2, 0.2], "score": 0.9},
+            ],
+        )
+        self.assertEqual(malformed["contacts"], [])
+        self.assertGreaterEqual(len(malformed["warnings"]), 3)
 
         # Degenerate / invalid boxes are ignored with warnings, not crashes.
         noisy_blank = np.full((160, 220, 3), 250, dtype=np.uint8)
@@ -1308,8 +1320,12 @@ class RasterWireCoreTests(SimpleTestCase):
         self.assertTrue(result["warnings"])
         bad = trace_wires(np.zeros((2, 2, 3), dtype=np.uint8), [])
         self.assertIsInstance(bad["warnings"], list)
-        not_array = trace_wires([[0]], [])
-        self.assertIsInstance(not_array["warnings"], list)
+        with self.assertRaises(ValueError):
+            trace_wires([[0]], [])
+        with self.assertRaises(ValueError):
+            trace_wires(np.zeros((10, 10), dtype=np.uint8), [])
+        with self.assertRaises(ValueError):
+            trace_wires(np.zeros((10, 10, 3), dtype=np.float32), [])
 
     def test_no_detections_still_traces_crossing_without_merge(self):
         rgb = np.full((320, 440, 3), PAPER, dtype=np.uint8)

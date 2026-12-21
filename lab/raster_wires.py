@@ -44,15 +44,16 @@ def _as_float(value):
 def _validate_inputs(rgb, detections):
     warnings = []
     if not isinstance(rgb, np.ndarray):
-        return None, None, None, ["rgb input is not a NumPy array."]
+        raise ValueError("rgb input must be a NumPy array with shape HxWx3 and dtype uint8.")
     if rgb.ndim != 3 or rgb.shape[2] != 3:
-        return None, None, None, ["rgb input must have shape HxWx3."]
+        raise ValueError("rgb input must have shape HxWx3 (RGB channel order).")
     if rgb.dtype != np.uint8:
-        rgb = np.clip(rgb, 0, 255).astype(np.uint8)
-        warnings.append("rgb input was converted to uint8.")
+        raise ValueError("rgb input must have dtype uint8.")
     height, width = rgb.shape[:2]
     if height < 8 or width < 8:
-        return None, None, None, ["Image is too small to trace wires."]
+        return None, None, ["Image is too small to trace wires."], []
+    if height < 1 or width < 1:
+        return None, None, ["Image is empty."], []
 
     if detections is None:
         detections = []
@@ -63,6 +64,10 @@ def _validate_inputs(rgb, detections):
     for index, item in enumerate(detections):
         if not isinstance(item, dict):
             warnings.append(f"Detection {index} is not a dict; ignored.")
+            continue
+        ident = item.get("id")
+        if not isinstance(ident, str) or not ident.strip():
+            warnings.append(f"Detection {index} has a missing or empty id; ignored.")
             continue
         box = item.get("box")
         try:
@@ -76,13 +81,19 @@ def _validate_inputs(rgb, detections):
             warnings.append(f"Detection {index} has a non-finite box; ignored.")
             continue
         if x2 > x1 + 1e-5 and y2 > y1 + 1e-5:
+            try:
+                score = float(item.get("score", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                score = 0.0
+            if not math.isfinite(score):
+                score = 0.0
             boxes.append(
                 {
                     "index": index,
-                    "id": str(item.get("id", f"det-{index}")),
+                    "id": ident,
                     "class": str(item.get("class", "")),
                     "box": [x1, y1, x2, y2],
-                    "score": float(item.get("score", 0.0) or 0.0),
+                    "score": score,
                 }
             )
         else:
@@ -736,6 +747,14 @@ def _trace(image_rgb, boxes, scale_x, scale_y, original_size):
     height, width = image_rgb.shape[:2]
     warnings = []
     ink = _binarize(image_rgb, boxes)
+    if not ink.any():
+        warnings.append("No dark ink strokes were detected in the image.")
+        return {
+            "segments": [],
+            "junctions": [],
+            "contacts": [],
+            "warnings": warnings,
+        }
     if float(ink.mean()) > 0.18:
         warnings.append(
             "Too much dark ink detected (possible heavy noise or inverted scan); tracing skipped."
@@ -771,6 +790,97 @@ def _trace(image_rgb, boxes, scale_x, scale_y, original_size):
         iy2 = min(height, int(math.ceil(y2)) + 1)
         if ix2 > ix1 and iy2 > iy1:
             masked[iy1:iy2, ix1:ix2] = False
+
+    # Detector boxes can follow symbol stroke centre lines, leaving a long
+    # glyph-outline fringe just outside a box side.  Erase only long runs
+    # parallel to a side (not short perpendicular leads or squeezed leads next
+    # to a nearby box).
+    if boxes:
+        fringe = max(1, int(round(0.45 * lw)))
+        expanded = []
+        for box in boxes:
+            x1, y1, x2, y2 = box["px"]
+            ix1 = max(0, int(math.floor(x1)))
+            iy1 = max(0, int(math.floor(y1)))
+            ix2 = min(width, int(math.ceil(x2)) + 1)
+            iy2 = min(height, int(math.ceil(y2)) + 1)
+            expanded.append(
+                (
+                    max(0, ix1 - fringe),
+                    max(0, iy1 - fringe),
+                    min(width, ix2 + fringe),
+                    min(height, iy2 + fringe),
+                )
+            )
+        for index, box in enumerate(boxes):
+            ex1, ey1, ex2, ey2 = expanded[index]
+            if ex2 <= ex1 or ey2 <= ey1:
+                continue
+            x1, y1, x2, y2 = box["px"]
+            ix1 = max(0, int(math.floor(x1)))
+            iy1 = max(0, int(math.floor(y1)))
+            ix2 = min(width, int(math.ceil(x2)) + 1)
+            iy2 = min(height, int(math.ceil(y2)) + 1)
+            allowed = np.ones((ey2 - ey1, ex2 - ex1), dtype=bool)
+            for other_index in range(len(boxes)):
+                if other_index == index:
+                    continue
+                ox1, oy1, ox2, oy2 = expanded[other_index]
+                sx0, sy0 = max(ex1, ox1), max(ey1, oy1)
+                sx1, sy1 = min(ex2, ox2), min(ey2, oy2)
+                if sx1 > sx0 and sy1 > sy0:
+                    allowed[sy0 - ey1 : sy1 - ey1, sx0 - ex1 : sx1 - ex1] = False
+            if not allowed.any():
+                continue
+
+            def _erase_long_runs(side_region, allow_region, axis, min_len):
+                if side_region.size == 0:
+                    return
+                occupied = np.any(side_region & allow_region, axis=axis)
+                if not occupied.any():
+                    return
+                padded = np.concatenate(([False], occupied, [False]))
+                changes = np.flatnonzero(padded[1:] != padded[:-1])
+                for start, end in zip(changes[0::2], changes[1::2]):
+                    if end - start < min_len:
+                        continue
+                    if axis == 1:
+                        side_region[start:end, :] &= ~allow_region[start:end, :]
+                    else:
+                        side_region[:, start:end] &= ~allow_region[:, start:end]
+
+            side_len_v = max(1, iy2 - iy1)
+            side_len_h = max(1, ix2 - ix1)
+            min_v = max(4.0 * lw, 0.65 * side_len_v)
+            min_h = max(4.0 * lw, 0.65 * side_len_h)
+            # Left/right vertical side bands.
+            for c0, c1 in (
+                (max(0, ix1 - fringe - ex1), max(0, ix1 - ex1)),
+                (max(0, ix2 - ex1), min(ex2 - ex1, ix2 + fringe - ex1)),
+            ):
+                if c1 <= c0:
+                    continue
+                r0 = max(0, iy1 - ey1)
+                r1 = min(ey2 - ey1, iy2 - ey1)
+                if r1 <= r0:
+                    continue
+                region = masked[ey1 + r0 : ey1 + r1, ex1 + c0 : ex1 + c1]
+                allow_region = allowed[r0:r1, c0:c1]
+                _erase_long_runs(region, allow_region, axis=1, min_len=min_v)
+            # Top/bottom horizontal side bands.
+            for r0, r1 in (
+                (max(0, iy1 - fringe - ey1), max(0, iy1 - ey1)),
+                (max(0, iy2 - ey1), min(ey2 - ey1, iy2 + fringe - ey1)),
+            ):
+                if r1 <= r0:
+                    continue
+                c0 = max(0, ix1 - ex1)
+                c1 = min(ex2 - ex1, ix2 - ex1)
+                if c1 <= c0:
+                    continue
+                region = masked[ey1 + r0 : ey1 + r1, ex1 + c0 : ex1 + c1]
+                allow_region = allowed[r0:r1, c0:c1]
+                _erase_long_runs(region, allow_region, axis=0, min_len=min_h)
 
     # Remove tiny isolated noise specks but keep junction dots attached to lines.
     num, labels, stats, _ = cv2.connectedComponentsWithStats(masked.astype(np.uint8), 8)
@@ -2519,6 +2629,8 @@ def _trace(image_rgb, boxes, scale_x, scale_y, original_size):
     segments.sort(key=lambda s: (s[0][0], s[0][1], s[1][0], s[1][1]))
     out_contacts.sort(key=lambda c: (c["id"], c["side"], c["point"][0], c["point"][1]))
     out_junctions.sort(key=lambda j: (j["point"][0], j["point"][1], j["kind"]))
+    if not segments and not out_contacts:
+        warnings.append("No wire segments or component contacts were detected.")
     # Deduplicate warnings preserving order.
     unique_warnings = list(dict.fromkeys(warnings))
     return {
@@ -2599,7 +2711,7 @@ def trace_wires(rgb, detections):
     if errors:
         return _empty_result(errors)
     if rgb_checked is None:
-        return _empty_result(warnings)
+        return _empty_result(warnings if warnings else ["Invalid input."])
 
     work_rgb, scale_x, scale_y = _working_copy(rgb_checked)
     result = _trace(
