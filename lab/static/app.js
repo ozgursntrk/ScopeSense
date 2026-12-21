@@ -50,7 +50,11 @@ function tiles(obj,keys=Object.keys(obj)){return `<div class="quad gap">${keys.m
  return `<div class="tile"><small>${esc(k.toUpperCase())}</small><b>${fmt(obj[k])} <small>${units[k]||''}</small></b>${note}</div>`;
 }).join('')}</div>`}
 function login(){
+ window.S1Home?.reset?.();
+ document.body?.classList.remove('s1-student-body');
+ $('header').className='';
  $('header').innerHTML='';
+ $('main').classList.remove('s1-main');
  $('main').innerHTML=`<section class="login"><div class="screen"><div class="brand">${brand}</div><div><div class="tag">Analog electronics lab</div><h1>From circuit to signal.</h1><p>Simulate your circuit, check a measurement and investigate the difference.</p></div><canvas id="hero"></canvas><div class="spread"><small>RC low-pass · 1 kHz</small><div class="row"><span class="legend">Output</span><span class="legend orange">Input</span></div></div></div>
  <form id="signin"><h1>Sign in</h1><p>Choose a workspace to get started.</p><div class="switch"><button type="button" id="student" onclick="selectWorkspace('student')" class="active">Student</button><button type="button" id="instructor" onclick="selectWorkspace('instructor')">Instructor</button></div>
  ${field('Username','username','student','text','autocomplete="username" required')}${field('Password','password','','password','autocomplete="current-password" required')}<button>Open workspace →</button><div class="note"><b>Local demo</b><br>Use <code>Scope471!</code> with either role. All experiment data stays on this computer by default.</div></form></section>`;
@@ -59,10 +63,14 @@ function login(){
  plot('hero',line(.84673,-.561),line(1,0))
 }
 function selectWorkspace(r){$('username').value=r;for(let n of ['student','instructor'])$(n).classList.toggle('active',n===r)}
-function logout(){clearImportSession();currentAssignment=null;sessionStorage.removeItem('account');user=null;lab=null;login()}
+function logout(){window.S1Home?.reset?.();labLoadToken++;if(typeof assignmentLoadToken!=='undefined')assignmentLoadToken++;clearImportSession();currentAssignment=null;sessionStorage.removeItem('account');user=null;lab=null;login()}
+function legacyHeaderHtml(){
+ return `<div class="top"><div class="spread"><button class="brand" onclick="currentAssignment=null;home()">${brand}</button><div class="row"><span class="sub">${esc(user.name)}</span><span class="pill">${user.staff?'Instructor':'Student'}</span><button class="alt small" onclick="logout()">Sign out</button></div></div></div>`;
+}
 async function start(){
  if(!user)return login();
- $('header').innerHTML=`<div class="top"><div class="spread"><button class="brand" onclick="currentAssignment=null;home()">${brand}</button><div class="row"><span class="sub">${esc(user.name)}</span><span class="pill">${user.staff?'Instructor':'Student'}</span><button class="alt small" onclick="logout()">Sign out</button></div></div></div>`;
+ if(!user.staff&&window.S1Home){window.S1Home.mountHeader();}
+ else{window.S1Home?.clearChrome?.();$('header').className='';$('header').innerHTML=legacyHeaderHtml();}
  await home()
 }
 function isExamLocked(o){return o?.mode==='exam'&&!o?.policy?.results_released}
@@ -83,6 +91,26 @@ function clearTransientState(){
  document.body?.classList.remove('schematic-fullscreen-open');
 }
 async function home(){
+ if(user&&!user.staff&&window.S1Home)return window.S1Home.showHome();
+ return legacyHome();
+}
+function libraryCardHtml(o,i,assignmentHandler='openAssignment'){
+ const isGroup=o.kind==='assignment';
+ const id=Number(o.id),safeId=Number.isInteger(id)&&id>0?id:0;
+ const done=Number.isFinite(Number(o.done))?Math.max(0,Number(o.done)):0;
+ const count=Number.isFinite(Number(o.count))?Math.max(0,Number(o.count)):0;
+ const total=Math.max(1,count);
+ const pct=count?Math.round(100*Math.min(done,count)/total):0;
+ const locked=!user.staff&&isExpectedHidden(o);
+ const handler=isGroup?assignmentHandler:'openLab';
+ const status=user.staff?(o.published?'Published':(o.archived?'Archived':'Draft')):o.submitted_at?'Submitted':(count&&done>=count)?'Complete':done?'In progress':'Ready';
+ const action=isGroup?(user.staff?'Manage lab':'Open lab'):(user.staff?'View results':done?'Resume lab':'Open lab');
+ const studentMeta=`<div><small>${isGroup?esc(o.done_sections||0)+'/'+esc(o.section_count||0)+' sections · ':''}${done} / ${count} measurements ${o.fault?' · '+esc(o.fault):''}</small><div class="stripe"><div style="width:${pct}%"></div></div></div>`;
+ const staffMeta=`<small>${Array.isArray(o.stats?.students)?o.stats.students.length:0} students · ${Number.isFinite(Number(o.stats?.hints))?Number(o.stats.hints):0} help steps${isGroup?' · '+esc(o.approved_count??0)+'/'+esc(o.section_count??0)+' approved':''}</small>`;
+ return `<section class="card experiment" data-idx="${Number(i)}"><div class="spread"><div class="tag">${esc(o.course||'Lab '+String(Number(i)+1).padStart(2,'0'))}${isGroup?' · '+esc(o.section_count??0)+' sections':''}</div><div class="row" style="gap:6px">${o.mode==='exam'?modeBadge(o):''}<span class="pill">${status}</span></div></div><div class="miniwrap">${locked?'<div class="sm" style="color:#b5cbd7;padding:28px 6px;text-align:center">Exam mode · Reference hidden</div>':'<canvas class="mini" id="mini'+Number(i)+'" aria-label="Reference waveform"></canvas>'}</div><h2>${esc(o.title)}</h2><p>${esc(o.summary)}</p>${user.staff?staffMeta:studentMeta}<button type="button" onclick="${handler}(${safeId})">${action} →</button></section>`;
+}
+async function legacyHome(){
+ $('main')?.classList.remove('s1-main');
  if($('main'))$('main').innerHTML=loadingCard('Loading your experiments…');
  let res;
  try{res=await api('labs')}catch(e){
@@ -90,19 +118,28 @@ async function home(){
   throw e;
  }
  items=res.items;azure=res.azure;lab=null;currentAssignment=null;clearTransientState();
- $('main').innerHTML=`<div class="spread"><div><div class="tag">EE 471 &nbsp; / &nbsp; Analog electronics</div><h1>${user.staff?'Teaching workspace':'My experiments'}</h1><p>${user.staff?esc(res.weekly):'Choose an experiment to open your lab bench.'}</p></div>${user.staff?'<button onclick="studio()">＋ New experiment</button>':''}</div><div class="row filters gap"><input aria-label="Filter experiments" placeholder="Search topics or courses" oninput="filterLibrary()" id="findLab"><select id="labGroup" aria-label="Course" onchange="filterLibrary()"><option value="">All courses</option><option value="İYTE">İYTE EE315</option><option value="MIT">MIT</option><option value="UC Berkeley">UC Berkeley</option><option value="CU Boulder">CU Boulder</option><option value="Kansas">Kansas</option><option value="_">Other labs</option></select><small id="showing"></small><button class="alt small" onclick="validation()">Validation results</button></div><div class="grid gap">${items.map((o,i)=>{const isGroup=o.kind==='assignment';const total=Math.max(1,o.count||0);const pct=o.count?Math.round(100*(o.done||0)/total):0;const locked=!user.staff&&isExpectedHidden(o);return `<section class="card experiment" data-idx="${i}"><div class="spread"><div class="tag">${esc(o.course||'Lab '+String(i+1).padStart(2,'0'))}${isGroup?' · '+o.section_count+' sections':''}</div><div class="row" style="gap:6px">${o.mode==='exam'?modeBadge(o):''}<span class="pill">${user.staff?(o.published?'Published':(o.archived?'Archived':'Draft')):o.submitted_at?'Submitted':(o.count&&o.done>=o.count)?'Complete':o.done?'In progress':'Ready'}</span></div></div><div class="miniwrap">${locked?'<div class="sm" style="color:#b5cbd7;padding:28px 6px;text-align:center">Exam mode · Reference hidden</div>':'<canvas class="mini" id="mini'+i+'" aria-label="Reference waveform"></canvas>'}</div><h2>${esc(o.title)}</h2><p>${esc(o.summary)}</p>${user.staff?`<small>${o.stats.students.length} students · ${o.stats.hints} help steps${isGroup?' · '+o.approved_count+'/'+o.section_count+' approved':''}</small>`:`<div><small>${isGroup?(o.done_sections||0)+'/'+o.section_count+' sections · ':''}${o.done||0} / ${o.count||0} measurements ${o.fault?' · '+esc(o.fault):''}</small><div class="stripe"><div style="width:${pct}%"></div></div></div>`}<button type="button" onclick="${isGroup?'openAssignment('+o.id+')':'openLab('+o.id+')'}">${user.staff?(isGroup?'Manage lab':'View results'):o.done?'Resume lab':'Open lab'} →</button></section>`}).join('')}</div>${items.length?'':'<p>No published labs yet.</p>'}`;
+ $('main').innerHTML=`<div class="spread"><div><div class="tag">EE 471 &nbsp; / &nbsp; Analog electronics</div><h1>${user.staff?'Teaching workspace':'My experiments'}</h1><p>${user.staff?esc(res.weekly):'Choose an experiment to open your lab bench.'}</p></div>${user.staff?'<button onclick="studio()">＋ New experiment</button>':''}</div><div class="row filters gap"><input aria-label="Filter experiments" placeholder="Search topics or courses" oninput="filterLibrary()" id="findLab"><select id="labGroup" aria-label="Course" onchange="filterLibrary()"><option value="">All courses</option><option value="İYTE">İYTE EE315</option><option value="MIT">MIT</option><option value="UC Berkeley">UC Berkeley</option><option value="CU Boulder">CU Boulder</option><option value="Kansas">Kansas</option><option value="_">Other labs</option></select><small id="showing"></small><button class="alt small" onclick="validation()">Validation results</button></div><div class="grid gap">${items.map((o,i)=>libraryCardHtml(o,i,'openAssignment')).join('')}</div>${items.length?'':'<p>No published labs yet.</p>'}`;
  items.forEach((o,i)=>{if(o.mini?.length)plot('mini'+i,o.mini,[],false,true)});filterLibrary()
 }
 function filterLibrary(){
+ const find=$('findLab');if(!find)return;
  const text=val('findLab').trim().toLowerCase(),grp=val('labGroup');let count=0;
  for(let card of document.querySelectorAll('.experiment')){
- const o=items[card.dataset.idx];let match=(grp==='_'?!o.course:(o.course||'').startsWith(grp))&&[o.course,o.title,o.summary].join(' ').toLowerCase().includes(text);
- card.style.display=match?'':'none';if(match){count++;card.querySelector('canvas')?.redraw?.()}
+  const o=items[Number(card.dataset.idx)];if(!o){card.style.display='none';continue}
+  const course=String(o.course||'');
+  const match=(grp==='_'?!course:course.startsWith(grp))&&[course,o.title,o.summary].join(' ').toLowerCase().includes(text);
+  card.style.display=match?'':'none';if(match){count++;card.querySelector('canvas')?.redraw?.()}
  }
- $('showing').textContent=count+' of '+items.length+' experiments'
+ document.querySelectorAll('[data-s1-group]').forEach(group=>{
+  const any=[...group.querySelectorAll('.experiment')].some(card=>card.style.display!=='none');
+  group.hidden=!any;
+ });
+ const empty=$('s1-no-results');if(empty)empty.hidden=count>0;
+ const showing=$('showing');if(showing)showing.textContent=count+' of '+items.length+' experiments';
 }
 let labLoadToken=0;
 async function openLab(id,next=0){
+ window.S1Home?.prepareLegacyRoute?.();
  const token=++labLoadToken;
  clearTransientState();
  $('main').innerHTML=loadingCard('Loading experiment…');
