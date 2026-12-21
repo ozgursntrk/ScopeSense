@@ -112,6 +112,34 @@ except ImportError:  # pragma: no cover - exercised only when the module is remo
     _DEFAULT_TRACE_WIRES = None
 trace_wires = _DEFAULT_TRACE_WIRES
 
+try:  # Optional pin recognizer; tests may inject a fake here as well.
+    from .raster_pins import recognize_pins as _DEFAULT_RECOGNIZE_PINS
+except ImportError:  # pragma: no cover
+    _DEFAULT_RECOGNIZE_PINS = None
+recognize_pins = _DEFAULT_RECOGNIZE_PINS
+
+PIN_MIN_CONFIDENCE = 0.5
+
+
+def _call_recognize_pins(rgb, detections):
+    recognizer = recognize_pins
+    if recognizer is _DEFAULT_RECOGNIZE_PINS:
+        try:
+            from . import raster_pins
+
+            recognizer = getattr(raster_pins, "recognize_pins", None)
+        except ImportError:
+            recognizer = None
+    if not callable(recognizer):
+        return {}
+    try:
+        result = recognizer(rgb, detections)
+    except Exception as exc:
+        return {"symbols": {}, "warnings": [f"Pin recognition failed: {type(exc).__name__}: {exc}"]}
+    if not isinstance(result, dict):
+        return {}
+    return result
+
 
 def configured_model():
     """Return (Path | None, warnings) for the opt-in local ONNX model."""
@@ -537,7 +565,7 @@ def _incomplete_record(
     return record
 
 
-def _build_figure(page, figure_index, detections, trace, transform, warnings):
+def _build_figure(page, figure_index, detections, trace, transform, warnings, pin_result=None):
     """Build a shared graph and decide draft versus staff-only metadata."""
     page_w, page_h = transform["page_size"]
     width, height = transform["working_size"]
@@ -569,6 +597,14 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings):
     graph["figure_count_on_page"] = 1
     figure_warnings = list(warnings)
     blockers = []
+    pin_entries = {}
+    if isinstance(pin_result, dict):
+        if isinstance(pin_result.get("symbols"), dict):
+            pin_entries = pin_result["symbols"]
+        for note in pin_result.get("warnings") or []:
+            text = str(note)[:240]
+            if text and text not in figure_warnings:
+                figure_warnings.append(text)
 
     det_by_id = {det["id"]: det for det in detections}
     contacts_by_id = {det_id: [] for det_id in det_by_id}
@@ -609,7 +645,79 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings):
                     "confidence": contact["confidence"],
                 }
             )
+        rec = pin_entries.get(ident) if isinstance(pin_entries, dict) else None
+        rec_conf = 0.0
+        rec_pins = {}
+        if (
+            isinstance(rec, dict)
+            and rec.get("status") == "ok"
+            and float(rec.get("confidence", 0.0)) >= PIN_MIN_CONFIDENCE
+        ):
+            rec_conf = float(rec.get("confidence", 0.0))
+            for pname, pdata in (rec.get("pins") or {}).items():
+                if not isinstance(pdata, dict):
+                    continue
+                pconf = float(pdata.get("confidence", 0.0))
+                point = pdata.get("point")
+                if pconf < PIN_MIN_CONFIDENCE or not (
+                    isinstance(point, (list, tuple)) and len(point) >= 2
+                ):
+                    continue
+                rec_pins[pname] = ([float(point[0]), float(point[1])], pconf)
+            for pname, (crop_point, pconf) in rec_pins.items():
+                evidence.append(
+                    {
+                        "kind": "raster-pin",
+                        "role": pname,
+                        "point": list(crop_point),
+                        "confidence": round(pconf, 3),
+                        "source": "raster_pins_geometry",
+                    }
+                )
+        if isinstance(rec, dict):
+            for note in rec.get("warnings") or []:
+                text = str(note)[:240]
+                if text and text not in figure_warnings:
+                    figure_warnings.append(text)
+
+        def rec_point(name):
+            return crop_point_to_page(rec_pins[name][0], transform)
+
+        def rec_meta():
+            return {
+                "orientation_deg": rec.get("orientation_deg"),
+                "mirrored": rec.get("mirrored"),
+                "polarity": rec.get("polarity"),
+                "pin_source": "raster_pins_geometry",
+                "pin_confidences": {
+                    name: round(data[1], 3) for name, data in rec_pins.items()
+                },
+                "raster_symbol_confidence": round(rec_conf, 3),
+            }
+
         if cls == "ground":
+            if "gnd" in rec_pins:
+                gnd_crop, gnd_conf = rec_pins["gnd"]
+                # Prefer a nearby traced wire endpoint as the anchor proof when
+                # it lies within a few pixels of the recognized stem tip.
+                anchor_crop = gnd_crop
+                best_dist = 6.0
+                for seg in trace["segments"]:
+                    for point in seg:
+                        dist = math.hypot(point[0] - gnd_crop[0], point[1] - gnd_crop[1])
+                        if dist <= best_dist:
+                            best_dist = dist
+                            anchor_crop = [point[0], point[1]]
+                ground_anchors.append(crop_point_to_page(anchor_crop, transform))
+                graph["labels"].append(
+                    {
+                        "text": "GND",
+                        "bbox": page_box,
+                        "role": "ground",
+                        "confidence": round(float(gnd_conf), 3),
+                    }
+                )
+                continue
             if contacts:
                 # A ground symbol's reliable contact anchors the ground net.
                 best = max(contacts, key=lambda c: c["confidence"])
@@ -634,6 +742,45 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings):
 
         if cls in PASSIVE_KINDS:
             kind = PASSIVE_KINDS[cls]
+            if "a" in rec_pins and "b" in rec_pins:
+                extras = rec_meta()
+                extras.update(
+                    {
+                        "orientation_uncertain": True,
+                        "pin_order_uncertain": True,
+                        "value_source": None,
+                    }
+                )
+                add_component(
+                    graph,
+                    ident,
+                    kind,
+                    [
+                        {"name": "a", "point": rec_point("a"), "net": None},
+                        {"name": "b", "point": rec_point("b"), "net": None},
+                    ],
+                    value="?",
+                    subtype={"R": "resistor", "C": "capacitor", "L": "inductor"}[kind],
+                    orientation=float(rec.get("orientation_deg") or 0.0),
+                    bbox=page_box,
+                    confidence=rec_conf,
+                    evidence=evidence,
+                    extra=extras,
+                )
+                add_unknown(
+                    graph,
+                    "missing_value",
+                    f"{ident}: value is not read from the raster image; enter it before simulation.",
+                    component=ident,
+                )
+                add_unknown(
+                    graph,
+                    "uncertain_orientation",
+                    f"{ident}: symbol orientation and pin labels come from raster pin geometry; verify rotation.",
+                    component=ident,
+                    points=[rec_point("a"), rec_point("b")],
+                )
+                continue
             sides = {c["side"] for c in contacts}
             opposite = len(contacts) == 2 and any(sides == pair for pair in OPPOSITE_PAIRS)
             if opposite:
@@ -723,7 +870,174 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings):
                     )
             continue
 
-        # Active, polarized or source symbols: never assume polarity or pin order.
+        # Recognized active/polarized symbols use only reliable geometric pins.
+        if cls == "diode" and {"anode", "cathode"} <= set(rec_pins):
+            add_component(
+                graph,
+                ident,
+                "D",
+                [
+                    {"name": "a", "point": rec_point("anode"), "net": None},
+                    {"name": "b", "point": rec_point("cathode"), "net": None},
+                ],
+                value="?",
+                model="DGEN",
+                subtype="diode",
+                orientation=float(rec.get("orientation_deg") or 0.0),
+                bbox=page_box,
+                confidence=rec_conf,
+                evidence=evidence,
+                extra=rec_meta(),
+            )
+            add_unknown(
+                graph,
+                "missing_value",
+                f"{ident}: value/model is not read from the raster image; verify before simulation.",
+                component=ident,
+            )
+            if rec_conf < 0.8:
+                add_unknown(
+                    graph,
+                    "uncertain_orientation",
+                    f"{ident}: diode polarity was recognized with moderate confidence; verify orientation.",
+                    component=ident,
+                )
+            continue
+        if cls == "bjt" and {"base", "collector", "emitter"} <= set(rec_pins):
+            polarity = str(rec.get("polarity") or "").lower()
+            if polarity not in ("npn", "pnp"):
+                blockers.append(f"{ident} BJT polarity is not reliable")
+            else:
+                add_component(
+                    graph,
+                    ident,
+                    "Q",
+                    [
+                        {"name": "c", "point": rec_point("collector"), "net": None},
+                        {"name": "b", "point": rec_point("base"), "net": None},
+                        {"name": "e", "point": rec_point("emitter"), "net": None},
+                    ],
+                    value="?",
+                    model="QNPN" if polarity == "npn" else "QPNP",
+                    subtype="bjt",
+                    orientation=float(rec.get("orientation_deg") or 0.0),
+                    bbox=page_box,
+                    confidence=rec_conf,
+                    evidence=evidence,
+                    extra={**rec_meta(), "polarity": polarity},
+                )
+                add_unknown(
+                    graph,
+                    "missing_value",
+                    f"{ident}: value is not read from the raster image; enter it before simulation.",
+                    component=ident,
+                )
+                if rec_conf < 0.8:
+                    add_unknown(
+                        graph,
+                        "uncertain_orientation",
+                        f"{ident}: BJT pin roles/polarity recognized with moderate confidence; verify orientation.",
+                        component=ident,
+                    )
+                continue
+        if cls == "mosfet" and {"gate", "drain", "source"} <= set(rec_pins):
+            polarity = str(rec.get("polarity") or "").lower()
+            if polarity not in ("n", "p"):
+                blockers.append(f"{ident} MOSFET polarity is not reliable")
+            else:
+                bulk_name = "bulk" if "bulk" in rec_pins else "source"
+                if "bulk" not in rec_pins:
+                    add_unknown(
+                        graph,
+                        "bulk_internal_to_source",
+                        f"{ident}: 3-pin MOSFET symbol; bulk is internally tied to source.",
+                        component=ident,
+                    )
+                add_component(
+                    graph,
+                    ident,
+                    "M",
+                    [
+                        {"name": "d", "point": rec_point("drain"), "net": None},
+                        {"name": "g", "point": rec_point("gate"), "net": None},
+                        {"name": "s", "point": rec_point("source"), "net": None},
+                        {"name": "b", "point": rec_point(bulk_name), "net": None},
+                    ],
+                    value="?",
+                    model="MN" if polarity == "n" else "MP",
+                    subtype="mosfet",
+                    orientation=float(rec.get("orientation_deg") or 0.0),
+                    bbox=page_box,
+                    confidence=rec_conf,
+                    evidence=evidence,
+                    extra={**rec_meta(), "polarity": polarity},
+                )
+                add_unknown(
+                    graph,
+                    "missing_value",
+                    f"{ident}: value is not read from the raster image; enter it before simulation.",
+                    component=ident,
+                )
+                if rec_conf < 0.8:
+                    add_unknown(
+                        graph,
+                        "uncertain_orientation",
+                        f"{ident}: MOSFET pin roles/polarity recognized with moderate confidence; verify orientation.",
+                        component=ident,
+                    )
+                continue
+        if cls == "opamp" and {"plus", "minus", "out"} <= set(rec_pins):
+            add_component(
+                graph,
+                ident,
+                "E",
+                [
+                    {"name": "out", "point": rec_point("out"), "net": None},
+                    {"name": "plus", "point": rec_point("plus"), "net": None},
+                    {"name": "minus", "point": rec_point("minus"), "net": None},
+                ],
+                value="?",
+                subtype="opamp",
+                orientation=float(rec.get("orientation_deg") or 0.0),
+                bbox=page_box,
+                confidence=rec_conf,
+                evidence=evidence,
+                extra=rec_meta(),
+            )
+            add_unknown(
+                graph,
+                "missing_value",
+                f"{ident}: op-amp gain is not read from the raster image; enter it before simulation.",
+                component=ident,
+            )
+            continue
+        if cls in ("voltage", "current") and {"pos", "neg"} <= set(rec_pins):
+            kind = "V" if cls == "voltage" else "I"
+            add_component(
+                graph,
+                ident,
+                kind,
+                [
+                    {"name": "a", "point": rec_point("pos"), "net": None},
+                    {"name": "b", "point": rec_point("neg"), "net": None},
+                ],
+                value="?",
+                subtype="voltage_source" if kind == "V" else "current_source",
+                orientation=float(rec.get("orientation_deg") or 0.0),
+                bbox=page_box,
+                confidence=rec_conf,
+                evidence=evidence,
+                extra={**rec_meta(), "terminal_roles": {"a": "pos", "b": "neg"}},
+            )
+            add_unknown(
+                graph,
+                "missing_value",
+                f"{ident}: source value is not read from the raster image; enter it before simulation.",
+                component=ident,
+            )
+            continue
+
+        # Unrecognized active, polarized or source symbols: never guess pins.
         kind = CLASS_KINDS.get(cls)
         if kind is None:
             blockers.append(f"unsupported symbol class {cls}")
@@ -816,7 +1130,7 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings):
         (bbox[2] - bbox[0]) / max(width, 1),
         (bbox[3] - bbox[1]) / max(height, 1),
     )
-    tolerance = max(0.6, min(3.0, page_px * 4.0))
+    tolerance = max(0.75, min(3.5, page_px * 6.0))
     resolver, raw_net, conflicts = resolve_pin_nets(
         graph,
         mapped_segments,
@@ -825,11 +1139,28 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings):
         tol=tolerance,
     )
     if conflicts:
-        blockers.append("pin touches multiple disconnected nets")
+        # Do not guess which disconnected wire belongs to an ambiguous pin:
+        # leave that pin on its own open/unresolved net and record a warning.
+        conflict_names = ", ".join(
+            f"{item.get('component')}.{item.get('pin')}" for item in conflicts[:6]
+        )
+        for item in conflicts:
+            component_id = item.get("component")
+            pin_index = item.get("pin")
+            for ci, component in enumerate(graph["components"]):
+                if component["id"] != component_id:
+                    continue
+                if isinstance(pin_index, int) and 0 <= pin_index < len(component["pins"]):
+                    pin_name = component["pins"][pin_index]["name"]
+                    raw_net[(ci, pin_index)] = ("open", f"ambiguous_{component_id}_{pin_name}")
+                break
         add_unknown(
             graph,
             "ambiguous_pin_junction",
-            f"{len(conflicts)} pin(s) touch multiple disconnected wires without a verified junction.",
+            f"{len(conflicts)} pin(s) touch multiple disconnected wires without a verified junction; "
+            "left unconnected instead of guessing"
+            + (f": {conflict_names}." if conflict_names else "."),
+            points=[item.get("point") for item in conflicts[:6] if item.get("point")],
         )
     preferred = {}
     for anchor in ground_anchors:
@@ -841,6 +1172,20 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings):
         preferred_names=preferred,
         name_prefix="rn",
     )
+    for (ci, pi), key in raw_net.items():
+        if not (isinstance(key, tuple) and key and key[0] == "open"):
+            continue
+        if str(key[1] if len(key) > 1 else "").startswith("ambiguous_"):
+            continue
+        component = graph["components"][ci]
+        pin = component["pins"][pi]
+        add_unknown(
+            graph,
+            "unconnected_pin",
+            f"{component['id']}.{pin['name']}: no verified wire contact found; pin left open.",
+            component=component["id"],
+            points=[pin["point"]],
+        )
     graph["rows"] = graph_to_rows(graph)
     graph["arrows"] = []
     graph["figure_count_on_page"] = 1
@@ -848,14 +1193,11 @@ def _build_figure(page, figure_index, detections, trace, transform, warnings):
     issues = validate_graph(graph)
     graph["graph_issues"] = issues
 
-    active_or_unsupported = [d for d in detections if d["class"] not in PASSIVE_KINDS and d["class"] != "ground"]
     complete = (
         bool(graph["components"])
         and not blockers
         and not missing_contact_ids
-        and not conflicts
         and not issues
-        and not active_or_unsupported
     )
     diagnostics = {
         "page": page,
@@ -1136,6 +1478,7 @@ def extract_raster(raw, number, *, model=None, page_text="", progress=None, geom
         ]
         raw_trace = _call_trace_wires(working_rgb, trace_input)
         trace = sanitize_trace(raw_trace, work_w, work_h, detections)
+        pin_result = _call_recognize_pins(working_rgb, trace_input)
         draft, incomplete, diagnostics = _build_figure(
             number,
             figure_index,
@@ -1143,6 +1486,7 @@ def extract_raster(raw, number, *, model=None, page_text="", progress=None, geom
             trace,
             transform,
             list(det_warnings),
+            pin_result=pin_result,
         )
         if draft is not None:
             result["drafts"].append(draft)

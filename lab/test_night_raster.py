@@ -17,6 +17,7 @@ from django.test import SimpleTestCase
 from PIL import Image, ImageDraw
 
 from . import assistant, detector, raster_import
+from .circuit_graph import validate_graph
 from .local_import import local_handout
 from .pdf_geometry import extract as extract_geometry
 from .raster_import import (
@@ -683,14 +684,18 @@ class RasterGraphAndPipelineTests(SimpleTestCase):
                     detector, "_legacy_detect", side_effect=AssertionError("legacy fallback")
                 ), patch.object(detector, "detect", side_effect=AssertionError("legacy detect")):
                     result = local_handout(raw)
-            self.assertEqual(result["circuits"], [], name)
-            self.assertEqual(len(result["incomplete_figures"]), 1, name)
-            record = result["incomplete_figures"][0]
-            self.assertEqual(record["status"], "incomplete")
-            self.assertTrue(record["staff_only"])
-            self.assertFalse(record["auto_grade"])
-            self.assertTrue(record["symbols"])
-            self.assertTrue(record["wiring"]["segments"])
-            self.assertTrue(record["warnings"])
-            for key in ("config", "source", "readings", "questions", "netlist"):
-                self.assertNotIn(key, record)
+            # Phase 2 recognizes active-device pins/polarity, so both raster
+            # PDFs now yield a structurally valid review draft with unknown
+            # values instead of staff-only incomplete metadata.
+            self.assertEqual(len(result["circuits"]), 1, name)
+            self.assertEqual(result.get("incomplete_figures"), [], name)
+            circuit = result["circuits"][0]
+            self.assertEqual(validate_graph(circuit["graph"]), [], name)
+            self.assertFalse(circuit["ok"])
+            self.assertTrue(circuit["graph"]["wires"])
+            self.assertIn("?", circuit["config"]["source"])
+            kinds = {component["kind"] for component in circuit["graph"]["components"]}
+            self.assertIn("Q", kinds, name)
+            self.assertTrue(
+                all(component["value"] == "?" for component in circuit["graph"]["components"])
+            )
