@@ -1192,15 +1192,27 @@ def _find_bjts(active, fills, labels, used):
     return transistors, used_ids
 
 
-def _find_mosfets(active, fills, labels, used):
-    """Recognise enhancement MOSFETs from gate/channel bars and source arrow.
+def _find_mosfets(active, fills, labels, used, *, leftovers=None):
+    """Recognise enhancement MOSFETs (both 3-segment broken-channel and continuous-bar).
 
-    Supports NMOS/PMOS, vertical or horizontal orientation.  The source lead
-    carries the arrowhead; gate pin sits on the gate bar midpoint and the
-    fourth (bulk) pin uses the source terminal.
+    Supports NMOS/PMOS, arbitrary orthogonal rotation/reflection, and 3- or
+    4-terminal bulk configurations.
     """
-    used_ids = set()
-    transistors = []
+    from . import vector_mosfet
+
+    broken_mos, broken_used, broken_leftovers = vector_mosfet.find_broken_channel_mosfets(
+        active, fills, labels, used
+    )
+    for item in broken_mos:
+        center = _bbox_center(item["bbox"])
+        printed_id = _nearest_label(labels, center, ID_PATTERNS["M"], 46.0)
+        if printed_id:
+            item["designator"] = printed_id
+            item["_printed_id"] = printed_id
+    if leftovers is not None and broken_leftovers:
+        leftovers.extend(broken_leftovers)
+    used_ids = set(broken_used)
+    transistors = list(broken_mos)
     bars = []
     for stroke in active:
         if stroke["id"] in used or stroke["id"] in used_ids:
@@ -2476,8 +2488,32 @@ def _trace_figure(figure, page, fig_index, page_size, *, local_tables=None):
     used.update(s_used)
     bjts, b_used = _find_bjts(active, fills, labels, used)
     used.update(b_used)
-    mosfets, m_used = _find_mosfets(active, fills, labels, used)
+    mos_leftovers = []
+    mosfets, m_used = _find_mosfets(
+        active, fills, labels, used, leftovers=mos_leftovers
+    )
     used.update(m_used)
+    next_id = max((s["id"] for s in active), default=-1) + 1
+    for points in mos_leftovers:
+        pts = tuple((float(x), float(y)) for x, y in points)
+        if len(pts) < 2 or _dist(pts[0], pts[-1]) < 0.3:
+            continue
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        active.append({
+            "id": next_id,
+            "points": pts,
+            "closed": False,
+            "curved": False,
+            "filled": False,
+            "stroked": True,
+            "stroke": None,
+            "fill": None,
+            "width": 1.0,
+            "bbox": (min(xs), min(ys), max(xs), max(ys)),
+            "synthetic": "mosfet-lead",
+        })
+        next_id += 1
     opamps, o_used = _find_opamps(active, fills, labels, used)
     used.update(o_used)
     components = [
