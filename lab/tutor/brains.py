@@ -50,6 +50,7 @@ class Brain:
 class Gemini(Brain):
     name = "Gemini"
     url = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
+    models = "gemini-flash-lite-latest,gemini-3.1-flash-lite"  # each has its own free quota
 
     @property
     def limit(self):
@@ -77,12 +78,22 @@ class Gemini(Brain):
         )
 
     def _post(self, parts, config, system=None):
+        names = [m.strip() for m in (os.getenv("GEMINI_TUTOR_MODEL") or self.models).split(",") if m.strip()]
+        for name in names:
+            try:
+                return self._send(name, parts, config, system)
+            except requests.HTTPError as ex:  # over its quota, unknown, or busy: the next one may work
+                if name == names[-1] or ex.response is None or ex.response.status_code not in (404, 429, 500, 503):
+                    raise
+        raise BrainError("no Gemini model is set")
+
+    def _send(self, name, parts, config, system):
         self._usage(1)
         body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": config}
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
         r = requests.post(
-            self.url.format(os.getenv("GEMINI_TUTOR_MODEL") or "gemini-flash-lite-latest"),
+            self.url.format(name),
             headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
             json=body,
             timeout=(4, 20),

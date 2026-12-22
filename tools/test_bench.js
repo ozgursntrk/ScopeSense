@@ -2,7 +2,7 @@
 'use strict';
 /* The student app in a real Chrome, on a fresh database, with real clicks and no network.
 
-     node tools/test_bench.js [--shots DIR]
+     node tools/test_bench.js [--shots DIR] [--only REGEX]
 
    Needs: Playwright on NODE_PATH, Chrome, Python with the requirements, ngspice.
    CHROME_PATH, SCOPE_PYTHON and NGSPICE override where they are found. */
@@ -16,16 +16,18 @@ const local = path.join(os.homedir(), 'AppData/Local/ScopeSense');
 const python = process.env.SCOPE_PYTHON || (WIN ? path.join(local, 'venv/Scripts/python.exe') : 'python3');
 const chrome = process.env.CHROME_PATH || (WIN ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/usr/bin/google-chrome');
 const shots = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : '';
+const only = process.argv.includes('--only') ? new RegExp(process.argv[process.argv.indexOf('--only') + 1], 'i') : null;
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-'));
 const env = { ...process.env, SCOPE_HOME: home, SCOPE_LIVE_STATIC: '1', ENABLE_GEMINI: '0', ENABLE_AZURE: '0', TUTOR_LOCAL_MODEL: '0' };
 if (!env.NGSPICE && WIN) env.NGSPICE = path.join(local, 'ngspice_fftw.exe');
 const KEYS = ['rc-lowpass', 'diode-halfwave', 'bridge-reservoir', 'bjt-bias', 'opamp-integrator'];
-let failed = 0;
+let failed = 0, caption = async () => '';
 
 const ok = (cond, text) => { if (!cond) throw Error(text); };
 async function check(name, run) {
+  if (only && !only.test(name) && !/password/.test(name)) return;
   const t = Date.now();
-  try { await run(); console.log(`ok    ${name}  (${((Date.now() - t) / 1000).toFixed(1)} s)`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message.split('\n')[0]}`); }
+  try { await run(); console.log(`ok    ${name}  (${((Date.now() - t) / 1000).toFixed(1)} s)`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message.split('\n')[0]}\n      The tutor says: ${await caption().catch(() => '')}`); }
 }
 
 (async () => {
@@ -44,9 +46,10 @@ async function check(name, run) {
   page.on('request', (r) => { if (!/^(http:\/\/127\.0\.0\.1|blob:|data:)/.test(r.url())) outside.push(r.url()); });
   const said = () => page.locator('#tutor .say').innerText();
   const head = () => page.locator('.head').innerText();
+  caption = said;
   const until = (re, ms = 9000) => page.waitForFunction((s) => new RegExp(s, 'i').test(document.querySelector('#tutor .say').innerText), re.source, { timeout: ms });
   const ask = async (t) => { await page.fill('.reply input', t); await page.keyboard.press('Enter'); };
-  const go = async (h) => { await page.goto(`${url}#/${h}`); await page.waitForSelector('.lab .head b'); await page.waitForTimeout(500); };
+  const go = async (h) => { await page.goto(`${url}#/${h}`); await page.waitForSelector('.lab .stage'); await page.waitForTimeout(500); };
   const snap = async (n) => { if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, `${n}.png`) }); } };
   const count = async () => { const r = spawnSync(python, ['manage.py', 'shell', '-c', 'from lab.models import Measurement; print("n", Measurement.objects.count())'], { cwd: ROOT, env, encoding: 'utf8' }); return Number(/n (\d+)/.exec(r.stdout)[1]); };
 
@@ -209,6 +212,119 @@ async function check(name, run) {
     }
   });
 
+  const screen = () => page.getAttribute('.tube', 'aria-label');
+  const seen = (re, ms = 40000) => page.waitForFunction((s) => new RegExp(s).test(document.querySelector('.tube')?.getAttribute('aria-label') || ''), re.source, { timeout: ms });
+
+  await check('the tutor sets up the scope and measures the delay with cursors', async () => {
+    await go('rc-lowpass/scope');
+    await seen(/Not triggered/);
+    await snap('scope-power-on');
+    await page.locator('.chips button', { hasText: 'Set it up for me' }).click();
+    await until(/a picture you can measure/, 40000);
+    ok(/500 mV per division.*200 µs per division. Triggered/.test(await screen()), await screen());
+    await page.click('[data-wire]');
+    await page.locator('.measures button', { hasText: 'The delay' }).click();
+    await until(/89.* microseconds late/, 40000);
+    ok(/ΔT 89/.test(await screen()), await screen());
+    ok(/^:\w+/.test(await page.locator('.wire code').innerText()), 'no command shown');
+    await snap('scope-delay');
+  });
+
+  await check('the student turns the same knobs, by hand and by voice', async () => {
+    await go('rc-lowpass/scope');
+    await page.click('[data-auto]');
+    await until(/a picture you can measure/, 40000);
+    await page.locator('.measures button', { hasText: 'The delay' }).click();
+    await until(/microseconds late/, 40000);
+    await page.focus('[data-at=v2]');
+    await page.keyboard.press('ArrowUp');
+    await seen(/Channel 2, 200 mV per division/);
+    await page.focus('.tube');
+    const was = await screen();
+    for (let k = 0; k < 4; k++) await page.keyboard.press('ArrowRight');
+    ok(await screen() !== was, 'the cursor did not move');
+    await ask('set channel 2 to 1 volt per division');
+    await seen(/Channel 2, 1 V per division/);
+    await ask('what does the trigger do?');
+    await until(/when to start drawing/);
+    ok(await page.getAttribute('.hand', 'data-at') === 'level', 'the tutor points somewhere else');
+    await ask('double the resistor');
+    await until(/1\.25 Vpp/);
+    await ask('measure the output');
+    await until(/output is 1\.2[45] volts/, 40000);
+  });
+
+  await check('zooming in on the ripple fails first, then AC coupling saves it', async () => {
+    await go('bridge-reservoir/learn');
+    await ask('measure the ripple');
+    await until(/now it is gone/, 30000);
+    await until(/ripple is 1\.86 volts/, 30000);
+    await snap('scope-ripple');
+  });
+
+  await check('a messed up scope can be repaired in three rounds', async () => {
+    await go('diode-halfwave/scope');
+    await page.click('[data-fix]');
+    for (let round = 0; round < 3; round++) {
+      await page.waitForSelector('[data-hint]');
+      await page.waitForTimeout(1600);
+      if (!round) await snap('scope-puzzle');
+      for (let step = 0; step < 4 && !(await page.locator('.round .main').count()); step++) {
+        for (let k = 0; k < 4 && !(await page.locator('.hand:visible').count()); k++) { await page.click('[data-hint]'); await page.waitForTimeout(300); }
+        const at = await page.getAttribute('.hand', 'data-at');
+        if (/^(c|x|on)\d/.test(at)) await page.click(`[data-toggle=${at}]`);
+        else {
+          const wrong = await said();
+          await page.focus(`[data-at=${at}]`);
+          const less = /fewer|less/.test(wrong), knob = /^[vt]/.test(at), note = await page.locator('.round b').innerText();
+          const moved = async () => await page.locator('.round .main').count() > 0 || await page.locator('.round b').innerText() !== note;
+          for (const key of knob ? [less ? 'ArrowUp' : 'ArrowDown'] : ['ArrowDown', 'ArrowUp']) {
+            for (let k = 0; k < (knob ? 9 : key === 'ArrowUp' ? 120 : 60) && !(await moved()); k++) {
+              await page.keyboard.press(key);
+              if (knob || k % 8 === 7) await page.waitForTimeout(420);
+            }
+          }
+        }
+        await page.waitForTimeout(500);
+      }
+      ok(/Fixed with/.test(await page.locator('.round b').innerText()), `round ${round + 1} is not solved`);
+      await page.click('.round .main');
+    }
+    await until(/three out of three/);
+  });
+
+  await check('the viva asks two partners about their own numbers', async () => {
+    await go('rc-lowpass/check');
+    for (const v of ['2', '1.69']) { await page.fill('#reading', v); await page.click('.reading .main'); await page.waitForTimeout(500); }
+    await page.click('[data-viva]');
+    await page.fill('[name=a]', 'Ada'); await page.fill('[name=b]', 'Bob');
+    await page.click('.names .main');
+    await until(/your output is 1\.69/);
+    const answer = async (t) => { await page.fill('.floor textarea', t); await page.click('.floor form button'); };
+    await answer('the capacitor needs time to fill up');
+    await until(/what is the input doing/);
+    ok(await page.locator('.seat.on h3').innerText() === 'Bob', 'the turn did not pass to the partner');
+    await answer('it turns around before the capacitor is full');
+    await until(/missing piece/);
+    await snap('viva');
+    await page.locator('.after .main').click();
+    await until(/your first number was 2/);
+    await answer('we moved the probe, and the number was the same as the input');
+    await page.locator('.after .main').click({ timeout: 15000 });
+    await until(/raise the frequency to 5 kilohertz/);
+    await answer('it gets bigger I guess');
+    await until(/do you agree/);
+    await answer('no, smaller, there is less time to charge');
+    await until(/simulator says 0\.61/, 20000);
+    await page.waitForFunction(() => /0\.61/.test(document.querySelector('.head').innerText));
+    await page.locator('.after .main').click();
+    await page.locator('.chips button', { hasText: 'Finish here' }).click();
+    const card = await page.locator('.vivacard').innerText();
+    ok(/Ada[\s\S]*time to fill up[\s\S]*Bob[\s\S]*turns around/.test(card), card);
+    await snap('viva-card');
+    await page.click('[data-close]');
+  });
+
   await check('a voice goes through every circuit', async () => {
     for (const key of KEYS.filter((k) => k !== 'bridge-reservoir')) {
       await go(`${key}/try`);
@@ -318,7 +434,7 @@ async function check(name, run) {
   await check('nothing scrolls or spills at 1280, 1366, 1536 and 1920', async () => {
     for (const [width, height] of [[1280, 720], [1366, 768], [1536, 864], [1920, 1080]]) {
       await page.setViewportSize({ width, height });
-      for (const h of ['', 'rc-lowpass/learn', 'bjt-bias/try', 'bridge-reservoir/play', 'diode-halfwave/check']) {
+      for (const h of ['', 'rc-lowpass/learn', 'bjt-bias/try', 'bridge-reservoir/play', 'opamp-integrator/scope', 'diode-halfwave/check']) {
         if (h) await go(h); else { await page.goto(`${url}#/`); await page.waitForSelector('.strip'); }
         const r = await page.evaluate(() => ({ x: document.documentElement.scrollWidth - innerWidth, y: document.documentElement.scrollHeight - innerHeight, stage: document.querySelector('.stage')?.clientHeight ?? 999 }));
         ok(r.x <= 0 && r.y <= 0 && r.stage >= 300, `${width} ${h} ${JSON.stringify(r)}`);
@@ -326,7 +442,7 @@ async function check(name, run) {
       }
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const h of ['rc-lowpass/learn', 'bjt-bias/try', 'opamp-integrator/play', 'diode-halfwave/check']) { await go(h); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `390 ${h}`); await snap(`390-${h.replace('/', '-')}`); }
+    for (const h of ['rc-lowpass/learn', 'bjt-bias/try', 'opamp-integrator/play', 'rc-lowpass/scope', 'diode-halfwave/check']) { await go(h); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `390 ${h}`); await snap(`390-${h.replace('/', '-')}`); }
     await page.setViewportSize({ width: 1366, height: 768 });
   });
 

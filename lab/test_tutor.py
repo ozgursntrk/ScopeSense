@@ -16,7 +16,20 @@ from . import showcase
 from .catalog import LIBRARY
 from .models import Experiment, Measurement, Session
 from .spice import SpiceRunner
-from .tutor import agent, brains, evidence, faults, guess, lessons, oral, rules
+from .tutor import (
+    agent,
+    brains,
+    evidence,
+    faults,
+    guess,
+    lessons,
+    oral,
+    rules,
+    scope,
+    speech,
+    viva,
+)
+from .tutor import words as plain
 from .tutor.circuits import CIRCUITS, solve
 from .tutor.tools import Context
 
@@ -289,6 +302,22 @@ class AgentTests(SimpleTestCase):
             self.assertEqual(agent.answer(ctx(RC, "hmm"))["say"], "Hello.")
         self.assertFalse(broken.available)
 
+    def test_a_second_gemini_model_takes_over_when_the_first_is_out_of_quota(self):
+        import requests
+
+        def post(url, **_):
+            tried.append(url.split("/models/")[1].split(":")[0])
+            r = requests.Response()
+            r.status_code = 429 if len(tried) == 1 else 200
+            r._content = b'{"candidates":[{"content":{"parts":[{"text":"{\\"tool\\":\\"answer\\"}"}]}}]}'
+            return r
+
+        tried, g = [], brains.Gemini()
+        env = {"GEMINI_API_KEY": "x", "GEMINI_TUTOR_MODEL": "one, two"}
+        with patch.dict("os.environ", env), patch.object(brains.requests, "post", post), patch.object(g, "_usage", lambda add=0: 0):
+            self.assertEqual(g.think("s", "u", {"type": "object"}), {"tool": "answer"})
+        self.assertEqual(tried, ["one", "two"])
+
     def test_gemini_request_and_daily_cap(self):
         import tempfile
         from pathlib import Path
@@ -363,6 +392,179 @@ class LessonTests(SimpleTestCase):
         self.assertLess(BJT.run({"r2": 68000})["facts"]["collector_v"], facts["collector_v"] - 1)
 
 
+class ScopeTests(SimpleTestCase):
+    def test_the_tidy_picture_is_always_clean(self):
+        for c in CIRCUITS.values():
+            for values in [{}] + [{p.id: v} for p in c.params for v in (p.low, p.high)]:
+                with self.subTest(lab=c.key, values=values):
+                    w = scope.waves(c, c.settings(values))
+                    self.assertEqual(scope.look(c, w, scope.tidy(c, w)), [])
+
+    def test_cursor_readings_agree_with_ngspice(self):
+        cases = [
+            (RC, "output", "output_vpp"), (RC, "delay", "delay_us"), (DIODE, "peak", "output_peak"),
+            (DIODE, "drop", "diode_drop"), (BRIDGE, "ripple", "output_vpp"), (BRIDGE, "peak", "output_peak"),
+            (BJT, "rest", "collector_v"), (OPAMP, "output", "output_vpp"),
+        ]  # fmt: skip
+        for c, which, fact in cases:
+            for values in [{}] + [{p.id: (p.low * p.high) ** 0.5} for p in c.params]:
+                with self.subTest(lab=c.key, which=which, values=values):
+                    v = c.settings(values)
+                    got = scope.measure(c, v, scope.state(), which)["result"]["value"]
+                    self.assertAlmostEqual(got / c.run(v)["facts"][fact], 1, delta=0.015)
+
+    def test_every_measurement_ends_with_both_cursors_on_the_screen(self):
+        for c in CIRCUITS.values():
+            for which, *_ in scope.MEASURES[c.key]:
+                end = scope.measure(c, c.settings(), scope.state(), which)["end"]
+                limit = 5 if end["cur"] == "time" else 4
+                with self.subTest(lab=c.key, which=which):
+                    self.assertNotEqual(end["cur"], "off")
+                    self.assertTrue(abs(end["a"]) <= limit and abs(end["b"]) <= limit)
+
+    def test_a_puzzle_shows_exactly_the_faults_it_claims(self):
+        for c in CIRCUITS.values():
+            w = scope.waves(c, c.settings())
+            for number in range(12):
+                rounds = scope.deal(c, c.settings(), number)["rounds"]
+                self.assertEqual([len(r["kinds"]) for r in rounds], [1, 1, 2])
+                for r in rounds:
+                    with self.subTest(lab=c.key, number=number, kinds=r["kinds"]):
+                        self.assertEqual({p["id"] for p in scope.look(c, w, r["state"])}, set(r["kinds"]))
+
+    def test_a_wrong_probe_menu_makes_every_number_ten_times_bigger(self):
+        s = {**scope.measure(RC, RC.settings(), scope.state(), "output")["end"]}
+        right = scope.cursors(s)["volts"]
+        self.assertAlmostEqual(scope.cursors({**s, "x2": 10})["volts"], 10 * right)
+
+    def test_the_floating_source_is_never_connected(self):
+        w = scope.waves(BRIDGE, BRIDGE.settings())
+        self.assertIsNone(w["1"])
+        self.assertFalse(scope.tidy(BRIDGE, w)["on1"])
+
+    def test_bad_settings_are_refused(self):
+        for bad in ({"zoom": 1}, {"c1": "GND"}, {"t": float("nan")}, {"v1": "x"}, []):
+            with self.subTest(bad=bad), self.assertRaises((ValueError, TypeError)):
+                scope.state(bad or [1])
+
+    def test_orders(self):
+        s = scope.state(scope.tidy(RC, scope.waves(RC, RC.settings())))
+        for text, tool, wanted in (
+            ("measure the delay", "scope_measure", {"query": "delay"}),
+            ("how late is it? measure it", "scope_measure", {"query": "delay"}),
+            ("set channel two to 200 millivolts per division", "scope_set", {"v2": 0.2}),
+            ("half a volt per division on channel 1", "scope_set", {"v1": 0.5}),
+            ("set the time per division to 50 microseconds", "scope_set", {"t": 5e-05}),
+            ("zoom in", "scope_set", {"t": 1e-4}),
+            ("AC couple channel 2", "scope_set", {"c2": "AC"}),
+            ("trigger on channel 2", "scope_set", {"src": 2}),
+            ("trigger on the falling edge", "scope_set", {"slope": -1}),
+            ("turn off channel 1", "scope_set", {"on1": False}),
+            ("set it up for me", "scope_measure", {"query": "setup"}),
+            ("mess it up, I'll fix it", "scope_break", {}),
+            ("what's wrong with my picture?", "scope_look", {}),
+        ):
+            with self.subTest(text=text):
+                got = scope.order(RC, rules.digits(text), s)
+                self.assertEqual(got[0], tool)
+                self.assertEqual(got[1].get("do", got[1]), wanted)
+
+    def test_circuit_orders_and_questions_still_reach_the_circuit(self):
+        s = scope.state()
+        for text in ("double the resistor", "why is the output late?", "what does the trigger do?", "what is ac coupling?"):
+            with self.subTest(text=text):
+                self.assertIsNone(scope.order(RC, rules.digits(text), s))
+        self.assertIsNone(scope.order(RC, "make it bigger", None))
+
+
+class VivaTests(Silent, SimpleTestCase):
+    def ask(self, c, qid, text, have=(), readings=()):
+        ev = viva.evidence_of(c, list(readings), c.settings())
+        return viva.listen(c, ev, qid, text, list(have), ["Ada", "Bob"])
+
+    def test_the_model_answers_contain_their_own_ideas(self):
+        for c in CIRCUITS.values():
+            for values in [{}] + [{p.id: v} for p in c.params for v in (p.low, p.high)]:
+                ev = viva.evidence_of(c, [], c.settings(values))
+                for q in viva.questions(c, ev):
+                    with self.subTest(lab=c.key, q=q["id"], values=values):
+                        r = viva.listen(c, ev, q["id"], q["model"])
+                        self.assertEqual(r["missing"], [])
+
+    def test_it_asks_about_the_reading_they_took(self):
+        ev = viva.evidence_of(RC, [{"value": 0.61, "settings": {"f": 5000}}], RC.settings())
+        first = viva.questions(RC, ev)[0]
+        self.assertIn("0.61", first["q"])
+        self.assertEqual(first["values"]["f"], 5000)
+
+    def test_a_corrected_mistake_becomes_a_question(self):
+        reads = [{"value": 2.0, "settings": {"f": 5000}}, {"value": 0.61, "settings": {"f": 5000}}]
+        qs = viva.questions(RC, viva.evidence_of(RC, reads, RC.settings()))
+        self.assertIn("mistake", [q["id"] for q in qs])
+        self.assertIn("What did you do differently", next(q["q"] for q in qs if q["id"] == "mistake"))
+
+    def test_a_missing_idea_goes_to_the_partner_with_a_nudge(self):
+        r = self.ask(RC, "number", "well, it takes time to fill the capacitor")
+        self.assertEqual([h["id"] for h in r["heard"]], ["time"])
+        self.assertEqual(r["reply"], r["missing"][0]["nudge"])
+        r = self.ask(RC, "number", "the input turns around too early", have=["time"])
+        self.assertEqual((r["missing"], r["reply"]), ([], viva.ACKS["rest"]))
+
+    def test_the_opposite_prediction_is_questioned_and_then_shown(self):
+        r = self.ask(RC, "predict", "I think it gets bigger")
+        self.assertEqual((r["heard"], r["reply"]), ([], viva.ACKS["agree"]))
+        self.assertIn("0.61", r["reveal"]["say"])
+        self.assertEqual(self.ask(RC, "predict", "it does not get smaller")["heard"], [])
+        r = self.ask(RC, "predict", "there is less time to charge")
+        self.assertEqual([h["id"] for h in r["heard"]], ["why"])
+
+    def test_quotes_are_the_words_of_the_student(self):
+        text = "hmm, the capacitor needs time to charge, and the input goes back before that"
+        for h in self.ask(RC, "number", text)["heard"]:
+            self.assertIn(h["quote"], text)
+
+    def test_a_model_cannot_invent_a_quote_or_a_number(self):
+        script = Script({"heard": [{"id": "time", "quote": "tau equals RC"}, {"id": "nope", "quote": "x"}], "wrong": "",
+                         "reply": "Right, it lags by 77 degrees. What does the input do?"})  # fmt: skip
+        with patch.object(brains, "BRAINS", [script]):
+            r = self.ask(RC, "number", "the capacitor needs time to charge")
+        self.assertEqual([(h["id"], h["quote"]) for h in r["heard"]], [("time", "the capacitor needs time to charge")])
+        self.assertEqual(r["reply"], r["missing"][0]["nudge"])
+        self.assertEqual(r["source"], "Script")
+
+    def test_garbage_readings_are_ignored(self):
+        ev = viva.evidence_of(RC, [None, {"value": "x"}, {"value": 1e9}, {"value": 1, "settings": {"no": 1}}], RC.settings())
+        self.assertEqual(ev["readings"], [])
+        with self.assertRaises(ValueError):
+            self.ask(RC, "number", "yes")
+
+
+class WordsTests(Silent, SimpleTestCase):
+    def test_ordinary_questions_get_an_answer_without_a_model(self):
+        for text, part in (
+            ("What is impedance?", "moving signal"),
+            ("explain it differently", "Think of"),
+            ("why do we need filters in real life?", "Tone knobs"),
+            ("is this the same as in my lab sheet?", "course lab"),
+            ("how is this different from the diode circuit?", "direction"),
+            ("does the capacitor block DC?", "in full"),
+            ("how much is the output?", "1.69"),
+            ("what did I get wrong last time?", "nothing on record"),
+        ):
+            with self.subTest(text=text):
+                self.assertIn(part, agent.answer(ctx(RC, text))["say"])
+
+    def test_a_second_i_dont_get_it_gets_another_picture(self):
+        first = agent.answer(ctx(RC, "I don't get it"))["say"]
+        again = ctx(RC, "I still don't get it")
+        again.turns = [f"Tutor: {first}"]
+        self.assertNotEqual(agent.answer(again)["say"], first)
+
+    def test_units_are_read_as_words(self):
+        self.assertEqual(speech.aloud("1.69 V at 1 kHz, R1 1 kΩ, AC"), "1.69 volts at 1 kilohertz, R 1 1 kiloohms, A C")
+        self.assertTrue(plain.spoken_lines())
+
+
 class ApiTests(Silent, APITestCase):
     @classmethod
     def setUpTestData(cls):
@@ -392,6 +594,25 @@ class ApiTests(Silent, APITestCase):
         self.post("rc-lowpass/oral", question="why", text="the capacitor needs time to charge")
         self.assertEqual((Session.objects.count(), Measurement.objects.count()), (0, 0))
 
+    def test_the_scope_and_the_viva_answer(self):
+        r = self.post("rc-lowpass/scope", settings={}).json()
+        self.assertEqual([m["id"] for m in r["measures"]], ["output", "delay", "period"])
+        self.assertEqual(self.post("rc-lowpass/scope", settings={}, state=r["tidy"]).json(), {"wrong": []})
+        plan = self.post("rc-lowpass/scope", settings={}, state=r["power_on"], measure="delay").json()
+        self.assertTrue(all(s["clips"]["say"] for s in plan["steps"] if s["say"]))
+        self.assertEqual(len(self.post("rc-lowpass/scope", settings={}, deal=3).json()["rounds"]), 3)
+        qs = self.post("bjt-bias/viva", settings={}, readings=[{"value": 3.85, "settings": {}}]).json()["questions"]
+        self.assertEqual(len(qs), 4)
+        r = self.post("bjt-bias/viva", settings={}, question="partner", text="both are right, one used the emitter").json()
+        self.assertEqual(len(r["heard"]), 2)
+        self.assertEqual((Session.objects.count(), Measurement.objects.count()), (0, 0))
+
+    def test_the_tutor_drives_the_scope_on_request(self):
+        r = self.post("rc-lowpass/ask", text="measure the delay", settings={}).json()
+        self.assertEqual(r["actions"], [{"scope": "delay"}])
+        r = self.post("rc-lowpass/ask", text="put channel 2 at 200 millivolts", settings={}, scope={"v2": 0.5}).json()
+        self.assertEqual(r["actions"], [{"turn": {"v2": 0.2}, "at": "v2"}])
+
     def test_bad_input_is_explained(self):
         for path, body in (
             ("rc-lowpass/simulate", {"settings": {"r": "abc"}}),
@@ -403,6 +624,10 @@ class ApiTests(Silent, APITestCase):
             ("rc-lowpass/oral", {"question": "zzz", "text": "a b c"}),
             ("rc-lowpass/transfer", {}),
             ("rc-lowpass/unknown", {}),
+            ("rc-lowpass/scope", {"state": {"zoom": 2}}),
+            ("rc-lowpass/scope", {"measure": "nothing"}),
+            ("rc-lowpass/scope", {"deal": "x"}),
+            ("rc-lowpass/viva", {"question": "zzz", "text": "a b c"}),
             ("rc-lowpass/ask", {"text": " "}),
         ):
             with self.subTest(path=path, body=body):

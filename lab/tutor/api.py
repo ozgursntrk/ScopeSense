@@ -13,7 +13,20 @@ from rest_framework.response import Response
 from .. import policy, showcase
 from ..models import Measurement, Session
 from ..views import allowed
-from . import agent, brains, evidence, faults, game, guess, lessons, oral, photo, speech
+from . import (
+    agent,
+    brains,
+    evidence,
+    faults,
+    game,
+    guess,
+    lessons,
+    oral,
+    photo,
+    scope,
+    speech,
+    viva,
+)
 from .circuits import CIRCUITS
 from .tools import Context
 
@@ -116,8 +129,10 @@ def ask(request, key=None):
         question=str(d.get("text") or ""),
         level="engineer" if d.get("level") == "engineer" else "simple",
         turns=[str(t)[:300] for t in turns[-4:]],
+        missing=str(d.get("missing") or "")[:120],
+        scope=scope.state(d["scope"]) if circuit and d.get("scope") else None,
     )
-    result = agent.answer(ctx)
+    result = speech.voiced(agent.answer(ctx))
     if any(a.get("lab") not in (None, *labs) for a in result["actions"]):
         raise PermissionDenied("This lab is not open for practice.")
     return Response(result)
@@ -164,6 +179,22 @@ def lab(request, key, action):
         if d.get("question"):
             return Response(oral.listen(key, d["question"], d.get("text", "")))
         return Response({"questions": oral.public(key)})
+    if action == "scope":
+        values = _settings(circuit, d)
+        if d.get("measure"):
+            return Response(speech.voiced(scope.measure(circuit, values, scope.state(d.get("state")), d["measure"])))
+        if d.get("deal") is not None:
+            return Response(speech.voiced(scope.deal(circuit, values, d["deal"])))
+        w = scope.waves(circuit, values)
+        if d.get("state"):
+            return Response({"wrong": scope.look(circuit, w, scope.state(d["state"]))})
+        return Response({"waves": w, "power_on": scope.POWER_ON, "tidy": scope.tidy(circuit, w),
+                         "measures": [{"id": m[0], "label": m[1]} for m in scope.MEASURES[key]]})  # fmt: skip
+    if action == "viva":
+        readings = viva.evidence_of(circuit, d.get("readings"), _settings(circuit, d))
+        if d.get("question"):
+            return Response(speech.voiced(viva.listen(circuit, readings, d["question"], d.get("text", ""), d.get("have"), d.get("names"))))
+        return Response(speech.voiced({"questions": viva.public(circuit, readings)}))
     if action == "guess":
         if d.get("points") is None:
             return Response(guess.deal(key, d.get("number", 0)))

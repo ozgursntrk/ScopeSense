@@ -99,9 +99,9 @@ export class Paper {
     const W = this.host.clientWidth, H = this.host.clientHeight, [vw, vh] = this.draw.view;
     if (!W || !H) return;
     this.narrow = W < 720;
-    const room = this.narrow ? [W, H * 0.5] : [Math.min(W * 0.43, 760), H];
+    const room = this.narrow ? [W, H * 0.5] : [Math.min(W * (this.mode === 'scope' ? 0.35 : 0.43), 760), H];
     this.s = Math.min(room[0] / vw, room[1] / vh);
-    this.ox = this.narrow ? (W - vw * this.s) / 2 : clamp((W - 1240) / 2, 18, 70);
+    this.ox = this.narrow ? (W - vw * this.s) / 2 : clamp((W - 1240) / 2, 18, this.mode === 'scope' ? 30 : 70);
     this.oy = this.narrow ? 0 : (H - vh * this.s) / 2;
     for (const svg of [this.back1, this.front]) {
       Object.assign(svg.style, { left: `${this.ox}px`, top: `${this.oy}px`, width: `${vw * this.s}px`, height: `${vh * this.s}px` });
@@ -135,7 +135,7 @@ export class Paper {
     return { 'opamp-integrator': 2.2 * (500 / this.values.f) ** 0.45, 'bridge-reservoir': 2.4 }[this.lab.key] || 1.9;
   }
 
-  get slowed() { return this.mode === 'generator' ? this.cycle / this.sim.period : this.draw.slow || 1000; }
+  get slowed() { return this.mode === 'generator' || this.mode === 'scope' ? this.cycle / this.sim.period : this.draw.slow || 1000; }
 
   sample(sim, phase) {
     const n = sim.in.length, x = phase * n, i = Math.floor(x) % n, j = (i + 1) % n, k = x - Math.floor(x);
@@ -175,7 +175,7 @@ export class Paper {
   step(dt) {
     this.t += dt;
     let s;
-    if (this.mode === 'generator') {
+    if (this.mode === 'generator' || (this.mode === 'scope' && this.lab.key !== 'bjt-bias')) {
       this.phase = (this.phase + dt / this.cycle) % 1;
       s = this.sample(this.sim, this.phase);
       if (this.mix < 1) { // settle into the new circuit instead of jumping
@@ -187,8 +187,8 @@ export class Paper {
     } else if (this.mode === 'hand') {
       this.hand += (this.want - this.hand) * (1 - Math.exp(-dt / 0.035));
       s = this.live(this.hand, dt);
-    } else if (this.mode === 'wiggle') {
-      this.hand = this.sim.in[0] + 0.3 * Math.sin((2 * Math.PI * this.t) / 1.9);
+    } else if (this.mode === 'wiggle' || this.mode === 'scope') {
+      this.hand = this.sim.in[0] + (this.mode === 'scope' ? 0.2 : 0.3) * Math.sin((2 * Math.PI * this.t) / 1.9);
       s = this.live(this.hand, dt);
     } else if (this.mode === 'mystery') {
       this.phase = (this.phase + dt / this.cycle) % 1;
@@ -283,7 +283,9 @@ export class Paper {
 
   setMode(mode) {
     if (mode === this.mode) return;
+    const was = this.mode;
     this.mode = mode; this.old = null; this.release();
+    if (was === 'scope' || mode === 'scope') this.size();
     if (mode === 'hand') {
       this.want = this.hand = this.lab.key === 'bjt-bias' ? this.sim.in[0] : 0;
       this.y = 0; this.recurve();
@@ -416,14 +418,11 @@ export class Paper {
     return h[lo];
   }
 
-  paint() {
-    const c = this.ctx, { W, H, x0 } = this, [lo, hi] = this.limits, still = this.mode === 'guess', now = still ? 0 : this.t - this.back;
-    const dark = still ? !this.guess.truth : this.mode === 'mystery', gain = (this.mode === 'mystery' && this.probing?.gain) || 1;
-    const s = (this.state = this.current()), top = Math.max(Math.abs(lo), Math.abs(hi)) / 1.2;
-    c.clearRect(0, 0, W, H);
+  paintChart(c, { now, still, gain, top }) { // the recorder: paper, pens' traces and scale
+    const { x0, x1, H } = this, [lo, hi] = this.limits;
 
     // moving grid
-    const gy = (this.bottom - this.top) / 8, x1 = this.x1, shift = (now * SPEED) % (gy * 5);
+    const gy = (this.bottom - this.top) / 8, shift = (now * SPEED) % (gy * 5);
     for (let k = -5; x1 - shift - k * gy > x0; k++) {
       const x = x1 - shift - k * gy;
       if (x > x1) continue;
@@ -465,6 +464,15 @@ export class Paper {
       fade.addColorStop(0, '#f6f9f3'); fade.addColorStop(1, 'rgba(246,249,243,0)');
       c.fillStyle = fade; c.fillRect(x0 - 1, this.top - 8, 72, this.bottom - this.top + 16);
     }
+  }
+
+  paint() {
+    const c = this.ctx, { W, H, x1 } = this, [lo, hi] = this.limits, still = this.mode === 'guess', now = still ? 0 : this.t - this.back;
+    const dark = still ? !this.guess.truth : this.mode === 'mystery', gain = (this.mode === 'mystery' && this.probing?.gain) || 1;
+    const s = (this.state = this.current()), top = Math.max(Math.abs(lo), Math.abs(hi)) / 1.2;
+    c.clearRect(0, 0, W, H);
+
+    if (this.mode !== 'scope') this.paintChart(c, { now, still, gain, top });
     c.lineJoin = 'round'; c.lineCap = 'round';
 
     // wires, colored by their voltage right now
@@ -517,8 +525,11 @@ export class Paper {
       c.beginPath(); c.arc(x1, y, r, 0, 7); c.fill();
       if (name === 'in') { c.beginPath(); c.arc(x1, y, r - 2.5, 0, 7); c.fillStyle = '#f6f9f3'; c.fill(); }
     };
-    lead('in', s.in, SOFT, 1.5, this.mode === 'hand' ? 12 : 5.5);
-    lead('out', s.out, voltColor(s.out / top), 2.5, 7.5);
+    if (this.mode === 'scope') this.cables(c, P);
+    else {
+      lead('in', s.in, SOFT, 1.5, this.mode === 'hand' ? 12 : 5.5);
+      lead('out', s.out, voltColor(s.out / top), 2.5, 7.5);
+    }
 
     // parts that show their state
     if (this.charge) {
@@ -531,6 +542,24 @@ export class Paper {
       const on = clamp(lit[id] || 0, 0, 1);
       if (id === 'Q1') g.style.stroke = voltColor(on);
       else g.style.fill = `rgba(${HOT.join()},${on * 0.9})`;
+    }
+  }
+
+  cables(c, P) { // the two probes, from the circuit into the scope
+    if (!this.jacks || this.narrow) return;
+    for (const name of ['in', 'out']) {
+      const to = this.jacks[name];
+      if (!to) continue;
+      const { from, side, by } = this.draw.leads[name], a = P(from), start = P(from), up = side === 'top', rail = up ? (name === 'in' ? 13 : 27) : this.H - 11, d = up ? 1 : -1, q = 14, x = to[0] - (name === 'in' ? 14 : 24);
+      c.beginPath(); c.moveTo(...a);
+      if (by) { const bx = P([by, 0])[0]; c.lineTo(bx - q, a[1]); c.quadraticCurveTo(bx, a[1], bx, a[1] + (rail < a[1] ? -q : q)); a[0] = bx; }
+      c.lineTo(a[0], rail + d * q); c.quadraticCurveTo(a[0], rail, a[0] + q, rail);
+      c.lineTo(x - q, rail); c.quadraticCurveTo(x, rail, x, rail + d * q);
+      c.lineTo(x, to[1] - d * q); c.quadraticCurveTo(x, to[1], Math.min(to[0], x + q), to[1]); c.lineTo(to[0] + 2, to[1]);
+      c.strokeStyle = INK; c.lineWidth = 6; c.stroke();
+      c.strokeStyle = this.jacks.colors[name]; c.lineWidth = 3; c.stroke();
+      c.fillStyle = INK; c.beginPath(); c.arc(...start, 7, 0, 7); c.fill();
+      c.fillStyle = this.jacks.colors[name]; c.beginPath(); c.arc(...start, 4.5, 0, 7); c.fill();
     }
   }
 

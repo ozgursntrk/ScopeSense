@@ -21,7 +21,7 @@ export class Tutor {
     this.chips = q('.chips'); this.input = q('input');
     q('form').addEventListener('submit', (e) => { e.preventDefault(); this.ask(this.input.value); this.input.value = ''; });
     this.input.addEventListener('focus', () => this.scene?.onAsk?.());
-    this.cap.addEventListener('click', () => (this.recorder ? this.heard() : this.listen()));
+    this.cap.addEventListener('click', () => (this.recorder ? this.heard() : this.listen({ own: true })));
     addEventListener('keydown', (e) => {
       if (e.code !== 'Space' || e.repeat || e.target.closest('input,textarea,button,select,[role=button],dialog')) return;
       e.preventDefault();
@@ -79,23 +79,36 @@ export class Tutor {
 
   // ---- listening
 
-  async listen() {
+  // In a viva the microphone opens by itself after each question and closes when you stop talking.
+  async listen({ own = false } = {}) {
     if (this.recorder) return;
     this.scene?.onAsk?.();
+    const exam = this.scene?.oral?.wantsVoice ? this.scene.oral : null;
+    if (exam && own) exam.handsFree = true;
     this.stop();
     const r = (this.recorder = new Recorder());
     r.onLimit = () => this.heard();
+    if (exam) { r.onQuiet = () => this.heard(); r.onNothing = () => this.deaf(); }
     this.cap.classList.add('listening');
-    this.line.innerHTML = '<span class="on">I\'m listening.</span>';
+    if (!exam) this.line.innerHTML = '<span class="on">I\'m listening.</span>';
     try {
       this.opening = r.start((v) => this.cap.style.setProperty('--level', v.toFixed(2)));
       await this.opening;
     } catch (e) {
       this.recorder = null;
       this.cap.classList.remove('listening');
+      if (exam) exam.handsFree = false;
       this.say(e.message, { quiet: true });
       this.input.focus();
     }
+  }
+
+  async deaf() { // nobody spoke: close the microphone without a word
+    const r = this.recorder;
+    if (!r) return;
+    this.recorder = null;
+    this.cap.classList.remove('listening');
+    await r.stop().catch(() => {});
   }
 
   async heard() {
@@ -104,10 +117,11 @@ export class Tutor {
     try { await this.opening; } catch { return; }
     this.recorder = null;
     this.cap.classList.remove('listening');
-    this.think('Writing down what you said');
+    if (this.scene?.oral?.wantsVoice) this.scene.oral.writing(); else this.think('Writing down what you said');
     try {
       await r.stop();
       const text = (await r.text()).trim();
+      if (!text && this.scene?.oral?.wantsVoice) { notify("I didn't catch that. Press the yellow button and say it again."); return; }
       if (!text) { this.say("I didn't catch that. Try again, a little closer to the microphone.", { quiet: true }); return; }
       if (this.scene?.onSpoken?.(text)) return;
       this.ask(text);
@@ -131,12 +145,12 @@ export class Tutor {
     const turn = this.turn, lab = this.scene?.key;
     try {
       const r = await call(lab ? `tutor/${lab}/ask` : 'tutor/ask', {
-        text, level: this.level === 'engineer' ? 'engineer' : 'simple', turns: this.turns.slice(-4), ...(lab ? { settings: this.scene.settings() } : {}),
+        text, level: this.level === 'engineer' ? 'engineer' : 'simple', turns: this.turns.slice(-4), ...(lab ? { settings: this.scene.settings(), scope: this.scene.scopeState?.(), missing: this.scene.recall?.().missing?.idea } : {}),
       });
       if (this.turn !== turn) return;
       this.turns.push(`Student: ${text}`, `Tutor: ${r.say}`);
       const handled = await this.perform(r.actions);
-      if (!handled) await this.say(r.say, { steps: r.steps, more: r.more, source: r.source, chips: this.scene?.chips?.() });
+      if (!handled) await this.say(r.say, { clip: r.clips?.say, steps: r.steps, more: r.more, source: r.source, chips: this.scene?.chips?.() });
       this.scene?.onAnswered?.();
     } catch (e) { if (this.turn === turn) this.say(e.message, { quiet: true }); }
   }

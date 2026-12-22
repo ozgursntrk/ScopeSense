@@ -5,10 +5,14 @@ Out: the open Kokoro voice if its two files are in SCOPE_HOME/kokoro. Otherwise 
 """
 
 import io
+import json
 import os
+import re
 import wave
 from functools import lru_cache
+from hashlib import sha1
 from importlib.util import find_spec
+from pathlib import Path
 from threading import Lock
 
 import numpy as np
@@ -81,3 +85,50 @@ def speak(text):
         w.setframerate(rate)
         w.writeframes((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
     return out.getvalue()
+
+
+# ---- recorded sentences
+
+VOICE_INDEX = Path(__file__).resolve().parent.parent / "static/bench/voice/index.json"
+
+
+SOUNDS = (
+    (r"(\d) ?kΩ", r"\1 kiloohms"), (r"(\d) ?Ω", r"\1 ohms"), (r"(\d) ?kHz", r"\1 kilohertz"), (r"(\d) ?Hz", r"\1 hertz"),
+    (r"(\d) ?Vpp", r"\1 volts peak to peak"), (r"(\d) ?mV", r"\1 millivolts"), (r"(\d) ?V\b", r"\1 volts"),
+    (r"(\d) ?µA", r"\1 microamps"), (r"(\d) ?mA", r"\1 milliamps"), (r"(\d) ?nF", r"\1 nanofarads"),
+    (r"\b(R|C)(\d)", r"\1 \2"), (r"\b(R|C)(C|E|F|I|L)\b", r"\1 \2"), (r"\b(A|D)C\b", r"\1 C"), (r"\bRMS\b", "R M S"),
+)  # fmt: skip
+
+
+def aloud(text):
+    """How a line sounds: units as words. The same rules as in voice.js, for the recordings."""
+    for written, spoken in SOUNDS:
+        text = re.sub(written, spoken, text)
+    return text
+
+
+def digest(text):
+    return sha1(text.encode()).hexdigest()[:10]
+
+
+@lru_cache(maxsize=1)
+def recordings():
+    """Which file holds which sentence, by the fingerprint of its words."""
+    try:
+        return {v["text"]: name for name, v in json.loads(VOICE_INDEX.read_text()).items()}
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+SPOKEN = ("say", "ask", "why", "q", "reply", "nudge", "model")
+
+
+def voiced(data):
+    """Name the recording next to every sentence that has one, so the tutor keeps one voice."""
+    if isinstance(data, list):
+        return [voiced(d) for d in data]
+    if not isinstance(data, dict):
+        return data
+    out = {k: voiced(v) for k, v in data.items()}
+    clips = {k: name for k in SPOKEN if isinstance(data.get(k), str) and (name := recordings().get(digest(data[k])))}
+    return {**out, "clips": clips} if clips else out

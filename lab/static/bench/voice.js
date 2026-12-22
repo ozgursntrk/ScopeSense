@@ -31,7 +31,7 @@ function pickVoice() {
 export const aloud = (s) => s
   .replace(/(\d) ?kΩ/g, '$1 kiloohms').replace(/(\d) ?Ω/g, '$1 ohms').replace(/(\d) ?kHz/g, '$1 kilohertz').replace(/(\d) ?Hz/g, '$1 hertz')
   .replace(/(\d) ?Vpp/g, '$1 volts peak to peak').replace(/(\d) ?mV/g, '$1 millivolts').replace(/(\d) ?V\b/g, '$1 volts')
-  .replace(/(\d) ?µA/g, '$1 microamps').replace(/(\d) ?mA/g, '$1 milliamps').replace(/(\d) ?nF/g, '$1 nanofarads').replace(/\bR(\d)/g, 'R $1').replace(/\bC(\d)/g, 'C $1').replace(/\b(R)(C|E)\b/g, '$1 $2');
+  .replace(/(\d) ?µA/g, '$1 microamps').replace(/(\d) ?mA/g, '$1 milliamps').replace(/(\d) ?nF/g, '$1 nanofarads').replace(/\bR(\d)/g, 'R $1').replace(/\bC(\d)/g, 'C $1').replace(/\b(R|C)(C|E|F|I|L)\b/g, '$1 $2').replace(/\b(A|D)C\b/g, '$1 C').replace(/\bRMS\b/g, 'R M S');
 
 // Says a line. onProgress gets 0..1 so the caption can follow. Resolves true if it finished.
 export function speak(text, { clip, onProgress = () => {} } = {}) {
@@ -108,6 +108,7 @@ function wav(samples) {
 
 export class Recorder {
   // Records until stop(). onLevel gets loudness 0..1 for the button's ring.
+  // onQuiet fires when somebody spoke and then stopped, onNothing when nobody spoke at all.
   async start(onLevel = () => {}, limit = 18) {
     hush();
     if (!navigator.mediaDevices?.getUserMedia) throw Error('This browser cannot use the microphone here. Type instead.');
@@ -125,10 +126,17 @@ export class Recorder {
     const meter = this.audio.createAnalyser(), data = new Float32Array(512);
     this.audio.createMediaStreamSource(this.stream).connect(meter);
     meter.fftSize = 512;
+    const t0 = performance.now();
+    let room = 0.02, spoke = 0, last = 0;
     const f = () => {
       if (!this.stream) return;
       meter.getFloatTimeDomainData(data);
-      onLevel(Math.min(1, Math.sqrt(data.reduce((a, x) => a + x * x, 0) / 512) * 7));
+      const level = Math.min(1, Math.sqrt(data.reduce((a, x) => a + x * x, 0) / 512) * 7), now = performance.now();
+      onLevel(level);
+      if (now - t0 < 350) room = Math.max(room, Math.min(level, 0.25));
+      else if (level > Math.max(0.05, room * 1.8)) { spoke += 1; last = now; }
+      if (spoke > 12 && now - last > 1700) { spoke = 0; this.onQuiet?.(); return; }
+      if (spoke <= 12 && now - t0 > 9000) { this.onNothing?.(); return; }
       requestAnimationFrame(f);
     };
     f();

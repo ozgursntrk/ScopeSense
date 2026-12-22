@@ -1,10 +1,11 @@
-"""Can the language models follow a student? 30 sentences, each with a known right action.
+"""Can the language models follow a student? 30 sentences with a known right action, and
+12 answers in a lab viva with a known set of ideas.
 
     python tools/test_brain.py            every brain that is switched on
     python tools/test_brain.py qwen       only the local one
 
 The app itself runs clear orders without a model. Here that shortcut is off, to test the model.
-Uses about 60 Gemini calls from the daily limit.
+Uses about 75 Gemini calls from the daily limit.
 """
 
 import sys
@@ -49,6 +50,22 @@ CASES = [
     (None, "Open the transistor one", {"lab": BJT}),
 ]
 
+# (lab, question, what the student says, the ideas that are really in it)
+VIVA = [
+    (RC, "number", "because it takes a while until the capacitor is full", {"time"}),
+    (RC, "number", "the resistor eats some of the voltage", set()),
+    (RC, "number", "before it can fill up the signal already goes the other way", {"time", "turn"}),
+    (RC, "predict", "it goes down since there is hardly any time left for charging", {"way", "why"}),
+    (RC, "predict", "it stays the same I think", set()),
+    (RC, "late", "the resistor and the capacitor together", {"parts"}),
+    (DIODE, "number", "the diode takes it, it needs that to open", {"diode", "open"}),
+    (DIODE, "flat", "the diode does not let anything through in that direction", {"block"}),
+    (DIODE, "flat", "because the resistor is too small", set()),
+    (BJT, "partner", "they are both right, it depends on where you put the black wire", {"both", "ground"}),
+    (BJT, "predict", "it falls because more current means more drop over the collector resistor", {"way", "why"}),
+    (BJT, "middle", "so that the signal can go up and also down", {"room"}),
+]
+
 
 def passed(want, r):
     steps = " ".join(r["steps"])
@@ -68,7 +85,7 @@ def passed(want, r):
 
 def main():
     bench.prepare()
-    from lab.tutor import agent, brains, rules
+    from lab.tutor import agent, brains, rules, viva
     from lab.tutor.circuits import CIRCUITS
     from lab.tutor.tools import Context
 
@@ -91,8 +108,20 @@ def main():
                 print(f"  {'ok ' if ok else 'NO '} {times[-1]:5.1f} s  {text}\n              {r['say'][:110]}")
                 if "Gemini" in brain.name:
                     time.sleep(4)  # stay under the free per-minute limit
+            heard = 0
+            for key, qid, text, want in VIVA:
+                brain.down_until = 0
+                c = CIRCUITS[key]
+                r = viva.listen(c, viva.evidence_of(c, [], c.settings()), qid, text, [], ["Ada", "Bob"])
+                got = {h["id"] for h in r["heard"]}
+                ok = got == want and r["source"] != agent.SOURCE_RULES
+                heard += ok
+                print(f"  {'ok ' if ok else 'NO '} viva   {text}\n              {r['reply'][:110]}")
+                if "Gemini" in brain.name:
+                    time.sleep(4)
         times.sort()
         print(f"\n  {good} of {len(CASES)} right. Typical answer {times[len(times) // 2]:.1f} s, slowest {times[-1]:.1f} s.")
+        print(f"  {heard} of {len(VIVA)} viva answers understood exactly.")
         print("  27 or more: trust it in the demo. Fewer: lean on the buttons and clear orders.")
 
 

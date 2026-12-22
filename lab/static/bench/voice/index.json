@@ -1,4 +1,12 @@
 {
+"bjt-bias-again0": {
+"seconds": 5.44,
+"text": "b2158bf4f6"
+},
+"bjt-bias-again1": {
+"seconds": 5.5,
+"text": "6bf6751440"
+},
 "bjt-bias-ask-engineer": {
 "seconds": 4.69,
 "text": "c034b907ce"
@@ -87,6 +95,18 @@
 "seconds": 2.47,
 "text": "132ea627c3"
 },
+"bjt-bias-scope-gain": {
+"seconds": 7.06,
+"text": "0b4c4746be"
+},
+"bjt-bias-scope-period": {
+"seconds": 4.07,
+"text": "e77126d421"
+},
+"bjt-bias-scope-rest": {
+"seconds": 2.56,
+"text": "c4cff1e37f"
+},
 "bjt-bias-stuck-engineer": {
 "seconds": 5.93,
 "text": "b461b53e85"
@@ -139,9 +159,121 @@
 "seconds": 4.95,
 "text": "c6dc47db13"
 },
+"bjt-bias-topic0": {
+"seconds": 5.7,
+"text": "4156bfd740"
+},
+"bjt-bias-topic1": {
+"seconds": 8.26,
+"text": "8eb870e6f9"
+},
+"bjt-bias-topic2": {
+"seconds": 5.01,
+"text": "a64f277cac"
+},
+"bjt-bias-topic3": {
+"seconds": 4.95,
+"text": "e3f7b99b9f"
+},
+"bjt-bias-topic4": {
+"seconds": 5.85,
+"text": "1028d741a3"
+},
+"bjt-bias-topic5": {
+"seconds": 5.74,
+"text": "41c5613a54"
+},
+"bjt-bias-topic6": {
+"seconds": 3.8,
+"text": "a7d1302581"
+},
+"bjt-bias-topic7": {
+"seconds": 4.27,
+"text": "647f0f30f3"
+},
+"bjt-bias-topic8": {
+"seconds": 2.77,
+"text": "b7c0864a3a"
+},
+"bjt-bias-viva-middle": {
+"seconds": 2.56,
+"text": "00e7b301c0"
+},
+"bjt-bias-viva-middle-clip": {
+"seconds": 2.9,
+"text": "b9fcf5f5d2"
+},
+"bjt-bias-viva-middle-model": {
+"seconds": 7.57,
+"text": "f6ce0b2b78"
+},
+"bjt-bias-viva-middle-room": {
+"seconds": 2.65,
+"text": "35a3db3c02"
+},
+"bjt-bias-viva-number": {
+"seconds": 5.59,
+"text": "e54f4fb874"
+},
+"bjt-bias-viva-number-current": {
+"seconds": 2.6,
+"text": "9ef4eb4fd1"
+},
+"bjt-bias-viva-number-model": {
+"seconds": 4.39,
+"text": "f1c4d44046"
+},
+"bjt-bias-viva-number-rc": {
+"seconds": 2.71,
+"text": "545bdcd3bb"
+},
+"bjt-bias-viva-partner": {
+"seconds": 4.82,
+"text": "90e14baa06"
+},
+"bjt-bias-viva-partner-both": {
+"seconds": 1.58,
+"text": "a90cd994f9"
+},
+"bjt-bias-viva-partner-ground": {
+"seconds": 1.9,
+"text": "5acac61c2f"
+},
+"bjt-bias-viva-partner-model": {
+"seconds": 4.78,
+"text": "3c96c1504b"
+},
+"bjt-bias-viva-predict": {
+"seconds": 6.02,
+"text": "7ac8017e37"
+},
+"bjt-bias-viva-predict-model": {
+"seconds": 5.55,
+"text": "902c03d3d0"
+},
+"bjt-bias-viva-predict-shown": {
+"seconds": 3.48,
+"text": "9ffc584b53"
+},
+"bjt-bias-viva-predict-way": {
+"seconds": 1.9,
+"text": "4c31b05428"
+},
+"bjt-bias-viva-predict-why": {
+"seconds": 3.01,
+"text": "1479b713f6"
+},
 "bjt-bias-voice": {
 "seconds": 4.01,
 "text": "f83e49f9d2"
+},
+"bridge-reservoir-again0": {
+"seconds": 5.89,
+"text": "398e1fe201"
+},
+"bridge-reservoir-again1": {
+"seconds": 5.57,
+"text": "f39fda91f7"
 },
 "bridge-reservoir-ask-engineer": {
 "seconds": 4.03,
@@ -235,6 +367,18 @@
 "seconds": 3.24,
 "text": "5d8e72367d"
 },
+"bridge-reservoir-scope-peak": {
+"seconds": 3.56,
+"text": "ac780e3a7d"
+},
+"bridge-reservoir-scope-refill": {
+"seconds": 6.06,
+"text": "f2de0db9f8"
+},
+"bridge-reservoir-scope-ripple": {
+"seconds": 3.46,
+"text": "ff3b863bcd"
+},
 "bridge-reservoir-talk0": {
 "seconds": 3.78,
 "text": "0bfa822b01"
@@ -291,9 +435,129 @@
 "seconds": 5.48,
 "text": "d92b32fe49"
 },
+"bridge-reservoir-topic0": {
+"seconds": 5.38,
+"text": "8ab582b90c"
+},
+"bridge-reservoir-topic1": {
+"seconds": 5.33,
+"text": "5db794b56c"
+},
+"bridge-reservoir-topic10": {
+"seconds": 3.16,
+"text": "8186038c11"
+},
+"bridge-reservoir-topic2": {
+"seconds": 4.61,
+"text": "71ce23d6b4"
+},
+"bridge-reservoir-topic3": {
+"seconds": 3.69,
+"text": "423194bf67"
+},
+"bridge-reservoir-topic4": {
+"seconds": 6.19,
+"text": "cb91b1e078"
+},
+"bridge-reservoir-topic5": {
+"seconds": 6.44,
+"text": "4aa83c60e7"
+},
+"bridge-reservoir-topic6": {
+"seconds": 4.35,
+"text": "0132374ef2"
+},
+"bridge-reservoir-topic7": {
+"seconds": 4.89,
+"text": "01d300aa5d"
+},
+"bridge-reservoir-topic8": {
+"seconds": 4.01,
+"text": "d8e986ab98"
+},
+"bridge-reservoir-topic9": {
+"seconds": 6.1,
+"text": "c0b1ff13e3"
+},
+"bridge-reservoir-viva-clip": {
+"seconds": 5.01,
+"text": "c9eb7a5de0"
+},
+"bridge-reservoir-viva-clip-model": {
+"seconds": 7.13,
+"text": "da24e842ae"
+},
+"bridge-reservoir-viva-clip-same": {
+"seconds": 3.24,
+"text": "323d3b885f"
+},
+"bridge-reservoir-viva-clip-short": {
+"seconds": 2.54,
+"text": "cbeb585f62"
+},
+"bridge-reservoir-viva-number": {
+"seconds": 5.03,
+"text": "c342c9e549"
+},
+"bridge-reservoir-viva-number-drain": {
+"seconds": 2.05,
+"text": "f00ef73116"
+},
+"bridge-reservoir-viva-number-model": {
+"seconds": 6.55,
+"text": "4e6858577e"
+},
+"bridge-reservoir-viva-number-shut": {
+"seconds": 2.43,
+"text": "d4cccf1c58"
+},
+"bridge-reservoir-viva-predict": {
+"seconds": 4.12,
+"text": "11b7d3a991"
+},
+"bridge-reservoir-viva-predict-model": {
+"seconds": 5.82,
+"text": "51f45a8520"
+},
+"bridge-reservoir-viva-predict-shown": {
+"seconds": 3.18,
+"text": "a9f0c3eb2d"
+},
+"bridge-reservoir-viva-predict-way": {
+"seconds": 1.6,
+"text": "f368f09158"
+},
+"bridge-reservoir-viva-predict-why": {
+"seconds": 2.26,
+"text": "4bd44235a3"
+},
+"bridge-reservoir-viva-twice": {
+"seconds": 4.93,
+"text": "02fdac4816"
+},
+"bridge-reservoir-viva-twice-both": {
+"seconds": 2.77,
+"text": "6181bc5d81"
+},
+"bridge-reservoir-viva-twice-hundred": {
+"seconds": 2.07,
+"text": "2b04b09556"
+},
+"bridge-reservoir-viva-twice-model": {
+"seconds": 6.95,
+"text": "213eb7895c"
+},
 "check": {
 "seconds": 2.73,
 "text": "0268813da5"
+},
+"diode-halfwave-again0": {
+"seconds": 6.36,
+"text": "f4817fe6b6"
+},
+"diode-halfwave-again1": {
+"seconds": 5.59,
+"text": "a011418df0"
 },
 "diode-halfwave-ask-engineer": {
 "seconds": 3.93,
@@ -371,6 +635,18 @@
 "seconds": 4.37,
 "text": "9f23b41543"
 },
+"diode-halfwave-scope-drop": {
+"seconds": 3.97,
+"text": "328dc2e6d0"
+},
+"diode-halfwave-scope-peak": {
+"seconds": 3.07,
+"text": "1f8caed3df"
+},
+"diode-halfwave-scope-period": {
+"seconds": 4.07,
+"text": "e77126d421"
+},
 "diode-halfwave-shut-engineer": {
 "seconds": 6.68,
 "text": "a1474b88d4"
@@ -419,6 +695,42 @@
 "seconds": 3.61,
 "text": "38fa0f5963"
 },
+"diode-halfwave-topic0": {
+"seconds": 4.65,
+"text": "b895232197"
+},
+"diode-halfwave-topic1": {
+"seconds": 4.05,
+"text": "3ee153c51d"
+},
+"diode-halfwave-topic2": {
+"seconds": 6.38,
+"text": "b044313067"
+},
+"diode-halfwave-topic3": {
+"seconds": 4.44,
+"text": "fca0cf123e"
+},
+"diode-halfwave-topic4": {
+"seconds": 4.57,
+"text": "3173dd8ab2"
+},
+"diode-halfwave-topic5": {
+"seconds": 5.67,
+"text": "5d7287f117"
+},
+"diode-halfwave-topic6": {
+"seconds": 4.84,
+"text": "8bb5cbc017"
+},
+"diode-halfwave-topic7": {
+"seconds": 4.59,
+"text": "948b885640"
+},
+"diode-halfwave-topic8": {
+"seconds": 3.22,
+"text": "ceb1c99f6d"
+},
 "diode-halfwave-valve-engineer": {
 "seconds": 4.78,
 "text": "933b082a8f"
@@ -426,6 +738,74 @@
 "diode-halfwave-valve-simple": {
 "seconds": 3.97,
 "text": "82a6e9280f"
+},
+"diode-halfwave-viva-flat": {
+"seconds": 3.52,
+"text": "62891e89b3"
+},
+"diode-halfwave-viva-flat-block": {
+"seconds": 3.18,
+"text": "2042ba89e7"
+},
+"diode-halfwave-viva-flat-model": {
+"seconds": 6.46,
+"text": "edfe4d3b99"
+},
+"diode-halfwave-viva-flat-zero": {
+"seconds": 3.69,
+"text": "3917a550ce"
+},
+"diode-halfwave-viva-number": {
+"seconds": 5.93,
+"text": "eb3675e1cb"
+},
+"diode-halfwave-viva-number-diode": {
+"seconds": 2.73,
+"text": "f9eb5fe7cc"
+},
+"diode-halfwave-viva-number-model": {
+"seconds": 5.76,
+"text": "57c1ee879d"
+},
+"diode-halfwave-viva-number-open": {
+"seconds": 2.75,
+"text": "dc0cca3f02"
+},
+"diode-halfwave-viva-predict": {
+"seconds": 5.87,
+"text": "d3fb6959ce"
+},
+"diode-halfwave-viva-predict-model": {
+"seconds": 5.33,
+"text": "201e7cb1ae"
+},
+"diode-halfwave-viva-predict-same": {
+"seconds": 3.54,
+"text": "5174b2c556"
+},
+"diode-halfwave-viva-predict-shown": {
+"seconds": 6.42,
+"text": "c506221a8e"
+},
+"diode-halfwave-viva-predict-way": {
+"seconds": 1.6,
+"text": "f368f09158"
+},
+"diode-halfwave-viva-steady": {
+"seconds": 3.97,
+"text": "b5f7c8350c"
+},
+"diode-halfwave-viva-steady-cap": {
+"seconds": 1.6,
+"text": "d989691c2f"
+},
+"diode-halfwave-viva-steady-hold": {
+"seconds": 2.39,
+"text": "7dcfd747bd"
+},
+"diode-halfwave-viva-steady-model": {
+"seconds": 5.93,
+"text": "9c601af37f"
 },
 "diode-halfwave-voice": {
 "seconds": 3.24,
@@ -438,6 +818,14 @@
 "game": {
 "seconds": 2.88,
 "text": "7559bc068c"
+},
+"opamp-integrator-again0": {
+"seconds": 7.83,
+"text": "83ef65561a"
+},
+"opamp-integrator-again1": {
+"seconds": 7.66,
+"text": "aba6ba8777"
 },
 "opamp-integrator-ask-engineer": {
 "seconds": 4.2,
@@ -539,6 +927,18 @@
 "seconds": 4.82,
 "text": "c9e0899490"
 },
+"opamp-integrator-scope-output": {
+"seconds": 3.46,
+"text": "67a1b5994a"
+},
+"opamp-integrator-scope-period": {
+"seconds": 4.22,
+"text": "39ef6883c8"
+},
+"opamp-integrator-scope-slope": {
+"seconds": 6.85,
+"text": "5bd9656c5e"
+},
 "opamp-integrator-talk0": {
 "seconds": 3.33,
 "text": "4d1d066f3f"
@@ -587,6 +987,122 @@
 "seconds": 5.8,
 "text": "a95baf82a3"
 },
+"opamp-integrator-topic0": {
+"seconds": 6.61,
+"text": "8bfdad5e31"
+},
+"opamp-integrator-topic1": {
+"seconds": 6.78,
+"text": "dcefdb471e"
+},
+"opamp-integrator-topic10": {
+"seconds": 6.21,
+"text": "36868364ad"
+},
+"opamp-integrator-topic11": {
+"seconds": 4.46,
+"text": "58023646ff"
+},
+"opamp-integrator-topic2": {
+"seconds": 6.78,
+"text": "eb120b8bc9"
+},
+"opamp-integrator-topic3": {
+"seconds": 6.34,
+"text": "2270448077"
+},
+"opamp-integrator-topic4": {
+"seconds": 4.67,
+"text": "fb2a899ad1"
+},
+"opamp-integrator-topic5": {
+"seconds": 4.31,
+"text": "921114b05d"
+},
+"opamp-integrator-topic6": {
+"seconds": 4.8,
+"text": "c898bd13d9"
+},
+"opamp-integrator-topic7": {
+"seconds": 5.72,
+"text": "731ef200d7"
+},
+"opamp-integrator-topic8": {
+"seconds": 4.44,
+"text": "70c5adc132"
+},
+"opamp-integrator-topic9": {
+"seconds": 3.54,
+"text": "cd0684a888"
+},
+"opamp-integrator-viva-down": {
+"seconds": 3.43,
+"text": "12b6ffd666"
+},
+"opamp-integrator-viva-down-hold": {
+"seconds": 2.41,
+"text": "48163ea17e"
+},
+"opamp-integrator-viva-down-minus": {
+"seconds": 2.82,
+"text": "348981646d"
+},
+"opamp-integrator-viva-down-model": {
+"seconds": 7.0,
+"text": "3d489ba23a"
+},
+"opamp-integrator-viva-leak": {
+"seconds": 3.09,
+"text": "a5254169af"
+},
+"opamp-integrator-viva-leak-drift": {
+"seconds": 4.22,
+"text": "2cbcf0c9dc"
+},
+"opamp-integrator-viva-leak-model": {
+"seconds": 7.38,
+"text": "dddaa4c349"
+},
+"opamp-integrator-viva-leak-rail": {
+"seconds": 1.26,
+"text": "2f8c802aff"
+},
+"opamp-integrator-viva-number": {
+"seconds": 5.97,
+"text": "efa5c3f165"
+},
+"opamp-integrator-viva-number-fill": {
+"seconds": 2.39,
+"text": "741ccafcac"
+},
+"opamp-integrator-viva-number-model": {
+"seconds": 6.87,
+"text": "abe3c05ffc"
+},
+"opamp-integrator-viva-number-steady": {
+"seconds": 2.84,
+"text": "5754c70f84"
+},
+"opamp-integrator-viva-predict": {
+"seconds": 3.5,
+"text": "aec3a63547"
+},
+"opamp-integrator-viva-predict-model": {
+"seconds": 4.14,
+"text": "4bfbcd1e0d"
+},
+"opamp-integrator-viva-predict-shown": {
+"seconds": 2.94,
+"text": "19e8562f2d"
+},
+"opamp-integrator-viva-predict-time": {
+"seconds": 2.3,
+"text": "0d60a28c44"
+},
+"opamp-integrator-viva-predict-way": {
+"seconds": 1.6,
+"text": "f368f09158"
+},
 "opamp-integrator-voice": {
 "seconds": 4.25,
 "text": "56a6d21601"
@@ -598,6 +1114,14 @@
 "play": {
 "seconds": 2.26,
 "text": "393809b90c"
+},
+"rc-lowpass-again0": {
+"seconds": 7.53,
+"text": "ffabb25c30"
+},
+"rc-lowpass-again1": {
+"seconds": 6.08,
+"text": "35e68406c6"
 },
 "rc-lowpass-ask-engineer": {
 "seconds": 4.59,
@@ -683,6 +1207,18 @@
 "seconds": 3.07,
 "text": "8138520281"
 },
+"rc-lowpass-scope-delay": {
+"seconds": 7.38,
+"text": "1aab18ad0d"
+},
+"rc-lowpass-scope-output": {
+"seconds": 5.03,
+"text": "0669c82a89"
+},
+"rc-lowpass-scope-period": {
+"seconds": 4.07,
+"text": "e77126d421"
+},
 "rc-lowpass-slow-engineer": {
 "seconds": 5.91,
 "text": "fe23692f94"
@@ -735,6 +1271,118 @@
 "seconds": 4.74,
 "text": "774e8bdbca"
 },
+"rc-lowpass-topic0": {
+"seconds": 6.4,
+"text": "f90c2002b2"
+},
+"rc-lowpass-topic1": {
+"seconds": 6.87,
+"text": "aefce885d9"
+},
+"rc-lowpass-topic10": {
+"seconds": 3.97,
+"text": "e4c3bbd433"
+},
+"rc-lowpass-topic2": {
+"seconds": 4.95,
+"text": "576fabc3dc"
+},
+"rc-lowpass-topic3": {
+"seconds": 4.37,
+"text": "f2ff3e2f6b"
+},
+"rc-lowpass-topic4": {
+"seconds": 6.25,
+"text": "7b1922c24d"
+},
+"rc-lowpass-topic5": {
+"seconds": 4.1,
+"text": "791b08e7fb"
+},
+"rc-lowpass-topic6": {
+"seconds": 5.55,
+"text": "522cbcb8ed"
+},
+"rc-lowpass-topic7": {
+"seconds": 4.29,
+"text": "26ef99c6ba"
+},
+"rc-lowpass-topic8": {
+"seconds": 3.78,
+"text": "0d9c28ce8a"
+},
+"rc-lowpass-topic9": {
+"seconds": 5.31,
+"text": "0170daaa2b"
+},
+"rc-lowpass-viva-late": {
+"seconds": 3.75,
+"text": "b71d0397ac"
+},
+"rc-lowpass-viva-late-model": {
+"seconds": 6.04,
+"text": "b04b618c68"
+},
+"rc-lowpass-viva-late-more": {
+"seconds": 2.5,
+"text": "c6730dc6f6"
+},
+"rc-lowpass-viva-late-parts": {
+"seconds": 4.89,
+"text": "1b1b8ca9b4"
+},
+"rc-lowpass-viva-number": {
+"seconds": 5.03,
+"text": "2f8c41eda3"
+},
+"rc-lowpass-viva-number-model": {
+"seconds": 5.78,
+"text": "24efe48bb4"
+},
+"rc-lowpass-viva-number-time": {
+"seconds": 3.16,
+"text": "694aec1e38"
+},
+"rc-lowpass-viva-number-turn": {
+"seconds": 3.37,
+"text": "89c4b211c3"
+},
+"rc-lowpass-viva-predict": {
+"seconds": 4.89,
+"text": "0c06d9641f"
+},
+"rc-lowpass-viva-predict-model": {
+"seconds": 5.31,
+"text": "69a0116076"
+},
+"rc-lowpass-viva-predict-shown": {
+"seconds": 3.41,
+"text": "7e3c21cd8e"
+},
+"rc-lowpass-viva-predict-way": {
+"seconds": 2.01,
+"text": "c5546d76d6"
+},
+"rc-lowpass-viva-predict-why": {
+"seconds": 2.62,
+"text": "95f8bac4a5"
+},
+"rc-lowpass-viva-proof": {
+"seconds": 4.86,
+"text": "0c5a46813a"
+},
+"rc-lowpass-viva-proof-model": {
+"seconds": 8.41,
+"text": "f8711679d0"
+},
+"rc-lowpass-viva-proof-tell": {
+"seconds": 3.48,
+"text": "d94b816138"
+},
+"rc-lowpass-viva-proof-test": {
+"seconds": 3.26,
+"text": "12c773a011"
+},
 "rc-lowpass-voice": {
 "seconds": 3.31,
 "text": "b2dc97cfb9"
@@ -742,5 +1390,485 @@
 "sample": {
 "seconds": 3.8,
 "text": "e9be90d0c9"
+},
+"scope-ask-ac": {
+"seconds": 2.24,
+"text": "b4cdc0d478"
+},
+"scope-ask-clipped": {
+"seconds": 2.45,
+"text": "a5073bb55f"
+},
+"scope-ask-lost": {
+"seconds": 2.69,
+"text": "c6c1141650"
+},
+"scope-ask-off": {
+"seconds": 2.01,
+"text": "6a5bbff576"
+},
+"scope-ask-probe": {
+"seconds": 2.65,
+"text": "cb472f548a"
+},
+"scope-ask-rolling": {
+"seconds": 1.96,
+"text": "122164cf4d"
+},
+"scope-ask-small": {
+"seconds": 2.54,
+"text": "efc5f54af0"
+},
+"scope-ask-squeezed": {
+"seconds": 1.58,
+"text": "54c8fac8d1"
+},
+"scope-ask-stretched": {
+"seconds": 1.69,
+"text": "a0faae7af7"
+},
+"scope-bad-ac": {
+"seconds": 4.05,
+"text": "54cbca6da7"
+},
+"scope-bad-clipped": {
+"seconds": 3.63,
+"text": "9cfb92a868"
+},
+"scope-bad-lost": {
+"seconds": 3.69,
+"text": "a206ad51bd"
+},
+"scope-bad-off": {
+"seconds": 1.51,
+"text": "1d7384c6d7"
+},
+"scope-bad-probe": {
+"seconds": 5.91,
+"text": "7d07be368b"
+},
+"scope-bad-rolling": {
+"seconds": 3.9,
+"text": "8077652977"
+},
+"scope-bad-small": {
+"seconds": 3.35,
+"text": "3c7bb216e7"
+},
+"scope-bad-squeezed": {
+"seconds": 3.01,
+"text": "f3be6a204a"
+},
+"scope-bad-stretched": {
+"seconds": 3.73,
+"text": "feb85f8bf1"
+},
+"scope-base_first": {
+"seconds": 1.11,
+"text": "74846e052b"
+},
+"scope-both_ac": {
+"seconds": 3.97,
+"text": "a555e62bcc"
+},
+"scope-bottom": {
+"seconds": 1.56,
+"text": "3310fddaaf"
+},
+"scope-dc": {
+"seconds": 5.06,
+"text": "1221eed5c8"
+},
+"scope-fix-all": {
+"seconds": 2.28,
+"text": "6dbded3cc2"
+},
+"scope-fix-one": {
+"seconds": 3.2,
+"text": "fbb44bc470"
+},
+"scope-fix-some": {
+"seconds": 2.33,
+"text": "9eb180fc88"
+},
+"scope-fix-two": {
+"seconds": 2.65,
+"text": "2d4df6210c"
+},
+"scope-ground": {
+"seconds": 4.18,
+"text": "def610832d"
+},
+"scope-highest": {
+"seconds": 2.13,
+"text": "266e2083f9"
+},
+"scope-in_crosses": {
+"seconds": 3.07,
+"text": "776313acc6"
+},
+"scope-in_top": {
+"seconds": 1.83,
+"text": "0a2847ef46"
+},
+"scope-lowest": {
+"seconds": 1.98,
+"text": "4fc3aad0cc"
+},
+"scope-middle": {
+"seconds": 2.05,
+"text": "ced6e2791e"
+},
+"scope-next_wave": {
+"seconds": 2.18,
+"text": "71645e4a73"
+},
+"scope-on": {
+"seconds": 3.69,
+"text": "b0b7638690"
+},
+"scope-one_wave": {
+"seconds": 3.09,
+"text": "829ee98438"
+},
+"scope-open": {
+"seconds": 3.26,
+"text": "490770f323"
+},
+"scope-out_crosses": {
+"seconds": 2.88,
+"text": "21b75e6949"
+},
+"scope-out_top": {
+"seconds": 2.09,
+"text": "83ad6736be"
+},
+"scope-peak1": {
+"seconds": 1.6,
+"text": "8e00e1ec8e"
+},
+"scope-peak2": {
+"seconds": 2.01,
+"text": "4f2d2e2ba8"
+},
+"scope-probe": {
+"seconds": 3.63,
+"text": "5e1ce2c01a"
+},
+"scope-ready": {
+"seconds": 1.58,
+"text": "ebbde6c3b1"
+},
+"scope-ripple_ac": {
+"seconds": 3.78,
+"text": "f0bd68b1da"
+},
+"scope-ripple_lost": {
+"seconds": 6.17,
+"text": "e6a500d150"
+},
+"scope-single": {
+"seconds": 4.27,
+"text": "60611ca961"
+},
+"scope-then_collector": {
+"seconds": 1.13,
+"text": "06226e278d"
+},
+"scope-time": {
+"seconds": 3.09,
+"text": "0567afcb4f"
+},
+"scope-time_cursors": {
+"seconds": 1.51,
+"text": "875339d06a"
+},
+"scope-to_ground": {
+"seconds": 1.64,
+"text": "be72bc10fd"
+},
+"scope-to_middle": {
+"seconds": 2.35,
+"text": "67525f5108"
+},
+"scope-to_top": {
+"seconds": 1.45,
+"text": "ae8b9e0463"
+},
+"scope-top": {
+"seconds": 1.75,
+"text": "1a7c18060c"
+},
+"scope-topic0": {
+"seconds": 8.28,
+"text": "f831fdb7d5"
+},
+"scope-topic1": {
+"seconds": 5.8,
+"text": "ddeb3f300c"
+},
+"scope-topic2": {
+"seconds": 5.91,
+"text": "cc06460b4c"
+},
+"scope-topic3": {
+"seconds": 4.84,
+"text": "4d9486df96"
+},
+"scope-topic4": {
+"seconds": 7.47,
+"text": "fd59f1452c"
+},
+"scope-topic5": {
+"seconds": 5.33,
+"text": "c268ce6235"
+},
+"scope-topic6": {
+"seconds": 6.44,
+"text": "c71f6af54a"
+},
+"scope-topic7": {
+"seconds": 5.95,
+"text": "7b6feee3cd"
+},
+"scope-topic8": {
+"seconds": 7.27,
+"text": "e182dc2545"
+},
+"scope-topic9": {
+"seconds": 6.91,
+"text": "c35d530049"
+},
+"scope-tops": {
+"seconds": 2.92,
+"text": "56dcf75113"
+},
+"scope-trigger": {
+"seconds": 5.5,
+"text": "7713cb8820"
+},
+"scope-volt_cursors": {
+"seconds": 1.62,
+"text": "5cbe77081b"
+},
+"scope-volts": {
+"seconds": 3.93,
+"text": "d366c5b613"
+},
+"scope-why-ac": {
+"seconds": 5.61,
+"text": "a05d1d9915"
+},
+"scope-why-clipped": {
+"seconds": 2.65,
+"text": "a08265ea91"
+},
+"scope-why-lost": {
+"seconds": 4.29,
+"text": "e20c8a68fd"
+},
+"scope-why-off": {
+"seconds": 2.01,
+"text": "39452bb542"
+},
+"scope-why-probe": {
+"seconds": 5.16,
+"text": "0cd553473d"
+},
+"scope-why-rolling": {
+"seconds": 6.1,
+"text": "da3a8461ed"
+},
+"scope-why-small": {
+"seconds": 4.84,
+"text": "5137dcacf8"
+},
+"scope-why-squeezed": {
+"seconds": 2.28,
+"text": "e65d04c27c"
+},
+"scope-why-stretched": {
+"seconds": 2.62,
+"text": "cf0bb5d830"
+},
+"scope-zoom_time": {
+"seconds": 2.37,
+"text": "d8578e7f01"
+},
+"scope-zoom_volts": {
+"seconds": 2.52,
+"text": "63037859a7"
+},
+"start-values": {
+"seconds": 4.07,
+"text": "984e4769dd"
+},
+"viva-ack-agree": {
+"seconds": 2.6,
+"text": "d1af9a990d"
+},
+"viva-ack-all": {
+"seconds": 1.75,
+"text": "5d14801a46"
+},
+"viva-ack-rest": {
+"seconds": 2.11,
+"text": "ed6898d586"
+},
+"viva-close": {
+"seconds": 2.52,
+"text": "534ebe4a79"
+},
+"viva-empty": {
+"seconds": 3.97,
+"text": "02d9d9ce33"
+},
+"viva-open": {
+"seconds": 4.97,
+"text": "5b5878135f"
+},
+"word0": {
+"seconds": 6.72,
+"text": "262be99ccc"
+},
+"word1": {
+"seconds": 5.67,
+"text": "5e67beb658"
+},
+"word10": {
+"seconds": 6.74,
+"text": "0f2a9f5ca2"
+},
+"word11": {
+"seconds": 4.95,
+"text": "77b223227f"
+},
+"word12": {
+"seconds": 3.33,
+"text": "7df761ee11"
+},
+"word13": {
+"seconds": 8.79,
+"text": "9f2ca1d418"
+},
+"word14": {
+"seconds": 5.1,
+"text": "db63d62703"
+},
+"word15": {
+"seconds": 5.72,
+"text": "b6470ab682"
+},
+"word16": {
+"seconds": 3.93,
+"text": "863f1d10a9"
+},
+"word17": {
+"seconds": 3.5,
+"text": "c2a7300f0b"
+},
+"word18": {
+"seconds": 4.95,
+"text": "9f2a26bba2"
+},
+"word19": {
+"seconds": 7.0,
+"text": "62020df642"
+},
+"word2": {
+"seconds": 7.51,
+"text": "990e70bd65"
+},
+"word20": {
+"seconds": 3.35,
+"text": "617a63f6ee"
+},
+"word21": {
+"seconds": 4.16,
+"text": "4298dd831d"
+},
+"word22": {
+"seconds": 4.2,
+"text": "5b704d60b6"
+},
+"word23": {
+"seconds": 4.99,
+"text": "ad0bb65729"
+},
+"word24": {
+"seconds": 4.46,
+"text": "1184c1bb95"
+},
+"word25": {
+"seconds": 5.35,
+"text": "7f57c45bf8"
+},
+"word26": {
+"seconds": 4.91,
+"text": "c4aebc1d8f"
+},
+"word27": {
+"seconds": 5.42,
+"text": "7f4edb70f4"
+},
+"word28": {
+"seconds": 4.5,
+"text": "0c32ded731"
+},
+"word29": {
+"seconds": 3.5,
+"text": "171d73837e"
+},
+"word3": {
+"seconds": 6.31,
+"text": "07595e826a"
+},
+"word30": {
+"seconds": 6.91,
+"text": "b9f50e615c"
+},
+"word31": {
+"seconds": 4.84,
+"text": "dff42e685c"
+},
+"word32": {
+"seconds": 4.99,
+"text": "9584dac029"
+},
+"word33": {
+"seconds": 5.59,
+"text": "3542a12c8e"
+},
+"word34": {
+"seconds": 5.08,
+"text": "57391dd1e5"
+},
+"word35": {
+"seconds": 3.41,
+"text": "1abe6911f8"
+},
+"word4": {
+"seconds": 5.33,
+"text": "67c97747fc"
+},
+"word5": {
+"seconds": 4.31,
+"text": "ea56742bef"
+},
+"word6": {
+"seconds": 3.75,
+"text": "38c14da277"
+},
+"word7": {
+"seconds": 5.18,
+"text": "bd2c8e29c4"
+},
+"word8": {
+"seconds": 5.29,
+"text": "caa1fb6927"
+},
+"word9": {
+"seconds": 6.29,
+"text": "305e7ed6d6"
 }
 }

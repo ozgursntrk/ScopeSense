@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass, field
 
+from . import scope
 from .circuits import CIRCUITS, solve
 from .evidence import check
 
@@ -24,6 +25,8 @@ class Context:
     question: str = ""
     level: str = "simple"
     turns: list = field(default_factory=list)
+    missing: str = ""  # the idea this student left out last time
+    scope: dict | None = None  # the settings of the practice scope while it is open
 
     @property
     def facts(self):
@@ -148,6 +151,57 @@ class ReadHandout(Tool):
         return Step(f"Read handout page {best[0][2]}", {"handout": best[0][3], "page": best[0][2]})
 
 
+class ScopeMeasure(Tool):
+    name = "scope_measure"
+    what = (
+        "Operate the practice oscilloscope: set it up and measure with cursors while the student watches. "
+        "query is setup, or one measurement: " + "; ".join(f"{k}: {', '.join(m[0] for m in v)}" for k, v in scope.MEASURES.items()) + "."
+    )
+    uses = ("query",)
+
+    def run(self, ctx, call):
+        which = str(call.get("query") or "setup")
+        plan = scope.measure(ctx.circuit, ctx.values, scope.state(ctx.scope), which)
+        ctx.scope = plan["end"]
+        label = "Set up the scope" if which == "setup" else f"Measured {next(m[1] for m in scope.MEASURES[ctx.circuit.key] if m[0] == which).lower()} with cursors"
+        return Step(label, {**plan["facts"], "scope_said": plan["say"]}, [{"scope": which}])
+
+
+class ScopeSet(Tool):
+    name = "scope_set"
+    what = (
+        "Turn one control of the practice oscilloscope. param is one of v1, v2 (volts per division), t (seconds per division), "
+        "p1, p2 (position), level (trigger volts), c1, c2 (coupling), cur (cursors). value is the number. "
+        "For coupling query is AC or DC, for cursors query is off, time or volts."
+    )
+    uses = ("param", "value", "query")
+
+    def run(self, ctx, call):
+        at = str(call.get("param"))
+        value = call.get("query") if at in scope.CHOICES else call.get("value")
+        if at not in scope.NAMES or value is None:
+            raise ValueError(f"Choose a control: {', '.join(scope.NAMES)}.")
+        return turned(ctx, at, {at: value})
+
+
+def turned(ctx, at, patch):
+    """One control of the scope, turned on request."""
+    ctx.scope = scope.state({**scope.state(ctx.scope), **patch})
+    now = ctx.scope[at]
+    return Step(f"Turned {scope.NAMES[at]}", {"scope_said": scope.told(at, now)}, [{"turn": {at: now}, "at": at}])
+
+
+class ScopeLook(Tool):
+    name = "scope_look"
+    what = "Look at the student's oscilloscope picture and say what is wrong with it, if anything."
+
+    def run(self, ctx, call):
+        w = scope.waves(ctx.circuit, ctx.values)
+        wrong = scope.look(ctx.circuit, w, scope.state(ctx.scope))
+        said = wrong[0]["say"] if wrong else "Nothing. You can measure with this picture."
+        return Step("Looked at your screen", {"scope_said": said}, [{"glow": wrong[0]["at"]}] if wrong else [{"glow": ""}])
+
+
 class Show(Tool):
     """Tools that only change what is on screen."""
 
@@ -182,6 +236,9 @@ TOOLS = {
         CheckReading(),
         ReadHandout(),
         OpenLab(),
+        ScopeMeasure(),
+        ScopeSet(),
+        ScopeLook(),
         Show("play_lesson", "Start the narrated lesson from the beginning.", "Started the lesson", {"lesson": True}),
         Show("resume_lesson", "Go on with the lesson where it stopped.", "Back to the lesson", {"lesson": "resume"}),
         Show("show_math", "Open the worked formulas.", "Opened the math", {"math": True}),
@@ -189,6 +246,9 @@ TOOLS = {
         Show("hear_it", "Play sound through the circuit.", "Opened the sound test", {"source": "voice"}),
         Show("quiz_me", "Start the spoken exam.", "Started the spoken exam", {"oral": True}),
         Show("draw_a_guess", "Let the student draw the output they expect, then compare.", "Handed you the pen", {"guess": True}),
+        Show("scope_open", "Open the practice oscilloscope.", "Opened the scope", {"scope": "open"}),
+        Show("scope_break", "Mess up the scope settings and let the student fix them.", "Changed some settings", {"scope": "break"}),
+        Show("start_viva", "Start the lab viva: a spoken exam for two lab partners.", "Opened the lab viva", {"viva": True}),
         Show("find_the_fault", "Start the fault hunt: one hidden fault, two measurements.", "Hid a fault", {"fault": True}),
         Show("beat_the_net", "Start the student versus neural network game.", "Opened the waveform game", {"net": True}),
         Show("reset", "Put every part back to the reviewed value.", "Reset the circuit", {"reset": True}),
@@ -199,6 +259,8 @@ TOOLS = {
 
 
 def run(ctx, call):
+    if call.get("tool") == "scope_turn":  # from the built-in rules only, already checked
+        return turned(ctx, call["at"], call["do"])
     tool = TOOLS.get(call.get("tool"))
     if tool is None:
         raise ValueError("Unknown tool.")

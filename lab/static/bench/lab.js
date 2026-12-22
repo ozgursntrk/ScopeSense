@@ -6,10 +6,12 @@ import { math } from './math.js';
 import { call, el, esc, nice, notify, wait } from './net.js';
 import { Paper } from './paper.js';
 import { Fault, Guess } from './play.js';
+import { Fix, Scope } from './scope.js';
 import { SoundBench } from './sound.js';
+import { Viva } from './viva.js';
 import { Recorder } from './voice.js';
 
-const MODES = [['learn', 'Learn'], ['try', 'Try'], ['play', 'Play'], ['check', 'Check']];
+const MODES = [['learn', 'Learn'], ['try', 'Try'], ['scope', 'Scope'], ['play', 'Play'], ['check', 'Check']];
 const HAND = { // what the tutor says when you become the signal, then when the camera finds you
   'rc-lowpass': ['You are the signal now. Move slowly, then shake it. Watch what gets through.', 'I can see your hand. Slow first, then fast.'],
   'diode-halfwave': ['You are the signal now. Try to pull the output below zero.', 'I can see your hand. Now pull it down, below zero.'],
@@ -68,7 +70,7 @@ export class LabView {
 
   leave() {
     clearInterval(this.meter);
-    this.stopLesson(); this.endGame(); this.quiet(); this.closeMath();
+    this.stopLesson(); this.endGame(); this.closeScope(); this.quiet(); this.closeMath();
     this.paper.destroy();
     this.tutor.scene = null;
     this.tutor.stop();
@@ -87,6 +89,7 @@ export class LabView {
     this.paper.show(sim, sim.settings, { keepOld });
     if (this.key === 'bjt-bias' && this.paper.mode !== 'generator') await this.needTransfer();
     this.sound?.rewire();
+    this.scope?.refresh().catch((e) => notify(e.message));
     this.syncSliders(); this.head();
     if (this.mathBox) this.fillMath();
   }
@@ -101,7 +104,7 @@ export class LabView {
       this.shown = this.shown === undefined ? h.value : this.shown + (h.value - this.shown) * 0.5;
       if (Math.abs(this.shown - h.value) < 0.004 * Math.max(1, Math.abs(h.value))) this.shown = h.value;
       value.textContent = `${(+this.shown).toFixed(2)} ${h.unit}`;
-    } else if (p.mode === 'guess') {
+    } else if (p.mode === 'guess' || p.mode === 'scope') {
       label.textContent = ''; value.textContent = '';
     } else if (p.mode === 'mystery') {
       label.textContent = p.probing ? p.probing.name : ''; value.textContent = p.probing ? p.probing.shows : '';
@@ -118,7 +121,7 @@ export class LabView {
       value.textContent = `${this.key === 'opamp-integrator' && s.out < -0.005 ? '−' : ''}${Math.abs(s.out).toFixed(2)} V`;
     }
     const slow = p.slowed;
-    this.stage.querySelector('.pace').textContent = p.mode === 'sound' ? 'Real speed' : p.mode === 'guess' || p.mode === 'mystery' ? '' : this.key === 'bjt-bias' && p.mode === 'generator' ? '' : `Slowed ${(+slow.toPrecision(2)).toLocaleString('en-US')} times`;
+    this.stage.querySelector('.pace').textContent = p.mode === 'sound' ? 'Real speed' : p.mode === 'guess' || p.mode === 'mystery' || p.mode === 'scope' ? '' : this.key === 'bjt-bias' && p.mode === 'generator' ? '' : `Slowed ${(+slow.toPrecision(2)).toLocaleString('en-US')} times`;
   }
 
   // ---- modes
@@ -126,7 +129,7 @@ export class LabView {
   go(mode, first = false) {
     if (mode === this.mode) return;
     const played = this.mode === 'play' && Object.entries(this.values).some(([id, v]) => v !== this.lab.params.find((p) => p.id === id).nominal);
-    this.stopLesson(); this.endGame(); this.quiet(); this.oral = null; this.closeCard();
+    this.stopLesson(); this.endGame(); this.closeScope(); this.quiet(); this.oral?.stop?.(); this.oral = null; this.closeCard();
     if (played) this.perform([{ reset: true }]);
     this.paper.point(null); this.paper.forget(); this.paper.release();
     this.mode = mode;
@@ -134,7 +137,7 @@ export class LabView {
     this.onMode?.(mode);
     const swap = () => {
       this.tray.innerHTML = '';
-      this.tray.append(mode === 'learn' ? this.learnTray() : mode === 'try' ? this.tryTray() : mode === 'play' ? this.playTray() : this.checkTray());
+      this.tray.append(mode === 'learn' ? this.learnTray() : mode === 'try' ? this.tryTray() : mode === 'scope' ? this.scopeTray() : mode === 'play' ? this.playTray() : this.checkTray());
     };
     if (document.startViewTransition && !first) { const t = document.startViewTransition(swap); t.ready.catch(() => {}); t.finished.catch(() => {}); } else swap();
     if (mode === 'learn') {
@@ -144,6 +147,7 @@ export class LabView {
         this.tutor.say(`Last time one idea was missing: ${past.missing.idea}. Want to try that question again?`, { quiet: true, chips: [{ label: 'Ask me again', run: () => this.startOral(past.missing.question) }, go] });
       } else this.tutor.say(this.lab.question, { quiet: true, chips: [go, ...this.chips().slice(0, 2)] });
     } else if (mode === 'try') this.tutor.say('Drag a slider, or tell me what to change.', { quiet: true, chips: this.chips() });
+    else if (mode === 'scope') this.openScope();
     else if (mode === 'play') this.tutor.say('Three ways to find out if you really get it.', { clip: 'play', quiet: this.told.has('play'), chips: [] }), this.told.add('play');
     else this.tutor.say("Type what your scope shows. I'll tell you what it proves.", { clip: `${this.told.has('check') ? '' : 'check'}`, quiet: this.told.has('check'), chips: this.chips() }), this.told.add('check');
   }
@@ -245,7 +249,7 @@ export class LabView {
     this.playIcon(false);
     this.log.push({ kind: 'lesson' });
     this.remember({ lesson: true });
-    this.tutor.offer([{ label: 'Be the signal', run: () => { this.go('try'); this.source('hand'); } }, { label: 'Quiz me', run: () => this.startOral() }]);
+    this.tutor.offer([{ label: 'Be the signal', run: () => { this.go('try'); this.source('hand'); } }, { label: 'Show me on a scope', run: () => this.go('scope') }, { label: 'Quiz me', run: () => this.startOral() }]);
   }
 
   pause() { this.stopLesson(); this.tutor.stop(); this.tutor.offer([{ label: 'Continue the lesson', run: () => this.play() }, ...this.chips().slice(0, 2)]); }
@@ -254,6 +258,7 @@ export class LabView {
 
   // The student cut in. The lesson waits exactly where it was.
   onAsk(sure = false) {
+    if (this.scope?.playing) { this.scope.playing = null; this.scope.reach(null); }
     if (!this.playing || (this.answerBy && !sure)) return; // the lesson is waiting for an answer
     this.cutIn = true;
     this.stopLesson(); this.tutor.stop(); this.paper.hold();
@@ -264,6 +269,8 @@ export class LabView {
   onAnswer(text) { return this.answerBy?.(text) || false; }
 
   onSpoken(text) { return this.oral ? this.oral.spoken(text) : false; }
+
+  get handsFree() { return !!this.oral?.handsFree; }
 
   onAnswered() {
     if (!this.cutIn || this.playing) return;
@@ -414,11 +421,84 @@ export class LabView {
     delete this.node.dataset.source;
   }
 
+  // ---- scope
+
+  scopeTray() {
+    const t = el(`<div class="bench"><p>Watch me measure</p><div class="measures"></div>
+      <button type="button" data-fix>Mess it up, I'll fix it</button>
+      <div class="wire"><button type="button" data-wire aria-pressed="false">Show the commands</button><code hidden></code></div></div>`);
+    t.querySelector('[data-fix]').onclick = () => this.startFix();
+    const code = t.querySelector('code'), b = t.querySelector('[data-wire]');
+    b.setAttribute('aria-pressed', !!this.showWire); code.hidden = !this.showWire;
+    b.onclick = () => { this.showWire = !this.showWire; b.setAttribute('aria-pressed', this.showWire); code.hidden = !this.showWire; };
+    code.title = 'The same move on a real Rigol DS1000Z';
+    code.textContent = this.lastWire || ':RUN';
+    this.onCommand = (line) => { this.lastWire = line; code.textContent = line; };
+    this.scope?.ready.then(() => this.fillMeasures(t));
+    return t;
+  }
+
+  fillMeasures(t) {
+    const host = t.querySelector('.measures');
+    host.replaceChildren(...(this.scope?.measures || []).map((m) => { const b = el(`<button type="button">${esc(m.label)}</button>`); b.onclick = () => this.scope.measure(m.id); return b; }));
+  }
+
+  async openScope({ silent = false } = {}) {
+    if (this.scope) return this.scope;
+    if (this.key === 'bjt-bias') await this.needTransfer();
+    this.paper.setMode('scope');
+    const s = (this.scope = new Scope(this));
+    s.ready = s.mount();
+    s.ready.then(() => { const t = this.tray.querySelector('.bench'); if (t) this.fillMeasures(t); }).catch((e) => notify(e.message));
+    if (this.quietScope || silent) { this.quietScope = false; return s; }
+    if (this.told.has('scope')) this.scopeChips();
+    else {
+      this.told.add('scope');
+      this.tutor.say('This is how a scope wakes up. Should I set it up, or will you?', { clip: 'scope-open', chips: [{ label: 'Set it up for me', run: () => s.measure('setup') }, { label: "What's wrong with it?", ask: "What's wrong with my picture?" }, 'What does the trigger do?'] });
+    }
+    return s;
+  }
+
+  scopeChips() {
+    const first = this.scope?.measures?.[1];
+    this.tutor.offer([...(first ? [{ label: `Measure ${first.label.toLowerCase()}`, run: () => this.scope.measure(first.id) }] : []), "What's wrong with my picture?", 'What does the trigger do?']);
+  }
+
+  scopeSaid(id, plan) { // the last sentence of a measurement, with the number from the cursors
+    if (this.scope?.fix) { this.scope.fix.next(); this.tutor.say(plan.say, { clip: plan.clips?.say, chips: [] }); return; }
+    this.tutor.say(plan.say, { clip: plan.clips?.say });
+    this.scopeChips();
+  }
+
+  scopeState() { return this.mode === 'scope' && this.scope?.s ? this.scope.s : undefined; }
+
+  async withScope(run) {
+    if (this.mode !== 'scope') { this.quietScope = true; this.told.add('scope'); this.go('scope', true); }
+    const s = this.scope || (await this.openScope({ silent: true }));
+    await s.ready;
+    if (this.scope === s) await run(s);
+  }
+
+  startFix() {
+    this.withScope(async (s) => {
+      this.tutor.stop(); s.playing = null;
+      const fix = new Fix(s, this.tray, (finished, total) => {
+        this.tray.replaceChildren(this.scopeTray());
+        this.tutor.say(finished ? (total === 3 ? 'Three out of three. You can drive a scope.' : 'Good practice. The next one will be easier.') : 'What next?', { quiet: !finished, clip: total === 3 ? 'scope-fix-all' : 'scope-fix-some' });
+        this.scopeChips();
+      });
+      await fix.start();
+    }).catch((e) => notify(e.message));
+  }
+
+  closeScope() { this.scope?.destroy(); this.scope = null; }
+
   // ---- check
 
   checkTray() {
     const t = el('<div class="check"></div>');
-    const more = el(`<div class="more"><button type="button" data-oral>Explain it out loud</button><button type="button" data-card>My lab card</button></div>`);
+    const more = el(`<div class="more"><button type="button" data-viva>Lab viva for two</button><button type="button" data-oral>Explain it alone</button><button type="button" data-card>My lab card</button></div>`);
+    more.querySelector('[data-viva]').onclick = () => this.startViva();
     more.querySelector('[data-oral]').onclick = () => this.startOral();
     more.querySelector('[data-card]').onclick = () => { labCard(this, this.name); this.tutor.say(debrief(this), { chips: this.chips() }); };
     t.append(readingPanel(this), more);
@@ -473,6 +553,13 @@ export class LabView {
     this.oral.start(typeof from === 'string' ? from : null).catch((e) => notify(e.message));
   }
 
+  startViva() {
+    if (this.mode !== 'check') { this.told.add('check'); this.go('check', true); }
+    this.tutor.stop();
+    this.oral = new Viva(this, this.tray, () => { this.oral = null; this.tray.replaceChildren(this.checkTray()); });
+    this.oral.open();
+  }
+
   startGame() { this.tutor.stop(); new Game(this).start().catch((e) => notify(e.message)); }
 
   // ---- things the tutor and the lessons can do
@@ -496,6 +583,12 @@ export class LabView {
       if (a.lesson) { if (a.lesson !== 'resume') this.lessonAt = 0; this.play(); handled = true; }
       if (a.source) { this.source(a.source); handled = true; }
       if (a.oral) { this.startOral(); handled = true; }
+      if (a.viva) { this.startViva(); handled = true; }
+      if (a.scope === 'break') { this.startFix(); handled = true; }
+      else if (a.scope === 'open') { this.go('scope'); handled = true; }
+      else if (a.scope) { this.withScope((s) => s.measure(a.scope)).catch((e) => notify(e.message)); handled = true; }
+      if (a.turn) await this.withScope(async (s) => { const me = (s.playing = {}); await s.reach(a.at); await s.turnTo(a.turn); if (s.playing === me) s.playing = null; s.changed(a.at); }).catch((e) => notify(e.message));
+      if (a.glow) await this.withScope((s) => s.reach(a.glow)).catch((e) => notify(e.message));
       if (a.guess) { this.startGuess(); handled = true; }
       if (a.fault) { this.startFault(); handled = true; }
       if (a.net) { if (this.hasGame) this.startGame(); else notify('The waveform game needs PyTorch on this computer.'); handled = true; }

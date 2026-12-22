@@ -38,10 +38,10 @@ button.icon svg { width: 24px; height: 24px; }
 #bar h1 { font-size: 21px; }
 #bar .right { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: 1; justify-content: flex-end; }
 #bar.in-lab h1 { flex: 1; }
-.modes { position: relative; display: grid; grid-template-columns: repeat(4, 96px); background: rgb(22 36 43 / .09); border-radius: 10px; padding: 4px; --at: 0; }
+.modes { position: relative; display: grid; grid-template-columns: repeat(5, 88px); background: rgb(22 36 43 / .09); border-radius: 10px; padding: 4px; --at: 0; }
 .modes a { display: grid; place-items: center; height: 40px; text-decoration: none; font-weight: 560; z-index: 1; border-radius: 7px; transition: color .25s; }
 .modes a[aria-current] { color: var(--sheet); }
-.modes i { position: absolute; inset: 4px auto 4px 4px; width: 96px; background: var(--ink); border-radius: 7px; transform: translateX(calc(var(--at) * 96px)); transition: transform .42s var(--ease); }
+.modes i { position: absolute; inset: 4px auto 4px 4px; width: 88px; background: var(--ink); border-radius: 7px; transform: translateX(calc(var(--at) * 88px)); transition: transform .42s var(--ease); }
 .menu { position: relative; }
 .menu summary { list-style: none; display: grid; place-items: center; width: 40px; height: 40px; margin: 2px; border-radius: 50%; background: var(--ink); color: var(--sheet); font-weight: 640; cursor: pointer; }
 .menu summary::-webkit-details-marker { display: none; }
@@ -176,7 +176,7 @@ button.icon svg { width: 24px; height: 24px; }
 .play span { color: var(--soft); font-weight: 400; font-size: 15px; }
 .play button:hover { background: var(--pen); } .play button:hover span { color: var(--ink); }
 .round { display: flex; align-items: center; gap: 14px 20px; flex-wrap: wrap; min-height: 56px; }
-.round p { flex: 1; min-width: 200px; }
+.round p { flex: 1; min-width: 200px; } .round .count { flex: none; min-width: 0; }
 .hunt { display: grid; grid-template-columns: auto 1fr; gap: 8px 34px; }
 .hunt p { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; } .hunt b { font-weight: 640; }
 .hunt div div { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -277,8 +277,8 @@ dialog::backdrop { background: rgb(22 36 43 / .45); }
   body { display: block; height: auto; }
   #bar { padding: 8px 14px; gap: 8px; flex-wrap: wrap; }
   #bar h1 { font-size: 18px; }
-  .modes { order: 5; width: 100%; grid-template-columns: repeat(4, 1fr); }
-  .modes i { width: calc((100% - 8px) / 4); transform: translateX(calc(var(--at) * 100%)); }
+  .modes { order: 5; width: 100%; grid-template-columns: repeat(5, 1fr); }
+  .modes i { width: calc((100% - 8px) / 5); transform: translateX(calc(var(--at) * 100%)); }
   .signin canvas { inset: 0; width: 100%; opacity: .5; }
   .signin form { width: 100%; padding: 28px 20px; background: none; border: 0; }
   .home .top { padding: 0 16px 10px; gap: 4px; }
@@ -322,3 +322,84 @@ select { height: 46px; padding: 0 10px; border: 1.5px solid var(--ink); border-r
 .found { min-height: 60px; margin-top: 14px; display: flex; align-items: center; gap: 8px 22px; flex-wrap: wrap; }
 .found b { font-size: 21px; }
 .found div { margin-left: auto; display: flex; gap: 10px; }
+
+/* ---- the practice oscilloscope: the one dark thing on the page, because the real one is */
+[data-mode="scope"] .head, [data-mode="scope"] .pace, [data-mode="scope"] .run { display: none; }
+.scope { position: absolute; z-index: 2; left: calc(var(--x0) + 40px); right: 22px; top: 12px; bottom: 12px; display: grid; grid-template-columns: minmax(0, 1fr) 246px; gap: 14px; padding: 12px; background: #dfe7dc; border: 1.5px solid var(--ink); border-radius: 16px; animation: pop .3s var(--ease); }
+.tube { width: 100%; height: 100%; min-width: 0; min-height: 0; border-radius: 9px; border: 1.5px solid var(--ink); touch-action: none; background: #0c1619; }
+.panel { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1.32fr 1fr auto; gap: 8px; min-height: 0; }
+.unit { display: grid; grid-template-columns: 1fr 1fr; align-content: space-between; justify-items: center; gap: 2px 4px; padding: 7px 6px; border: 1.5px solid rgb(22 36 43 / .28); border-radius: 10px; min-width: 0; }
+.unit > b, .unit > .ch { grid-column: 1 / -1; font-size: 14.5px; font-weight: 640; }
+.panel button { min-height: 28px; padding: 0 6px; font-size: 13.5px; line-height: 1; border-radius: 7px; background: #f6f9f3; white-space: nowrap; }
+.panel button:hover { background: #fff; }
+.panel button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
+.panel .ch { width: 100%; }
+.panel .ch1 .ch[aria-pressed="true"] { background: #ffd84a; color: var(--ink); } .panel .ch2 .ch[aria-pressed="true"] { background: #5fd0ff; color: var(--ink); }
+.unit .pair { grid-column: 1 / -1; width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.unit > .dial:only-of-type { grid-column: 1 / -1; }
+.panel .row { grid-column: 1 / -1; display: grid; grid-template-columns: 1.35fr 1fr .8fr; gap: 6px; }
+.panel .row button { min-height: 34px; }
+.dial { display: grid; justify-items: center; align-content: start; font-size: 12.5px; line-height: 1.15; cursor: default; }
+.dial small { color: var(--soft); font-size: 12px; margin-top: 3px; }
+.dial output { font-weight: 620; font-size: 13.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.knob { position: relative; width: 52px; height: 52px; border-radius: 50%; border: 1.5px solid var(--ink); background: radial-gradient(circle at 50% 42%, #40545e 0 52%, #22343d 54% 100%); cursor: grab; touch-action: none; transform: rotate(var(--turn, 0deg)); transition: transform .13s ease-out; }
+.small .knob { width: 38px; height: 38px; margin: 7px 0; }
+.knob:active { cursor: grabbing; }
+.knob i { position: absolute; left: 50%; top: 3px; width: 3.5px; height: 32%; margin-left: -1.75px; border-radius: 2px; background: #f6f9f3; }
+.ch1 .knob i { background: #ffd84a; } .ch2 .knob i { background: #5fd0ff; }
+.knob:focus-visible { outline-offset: 3px; }
+.hand { position: absolute; z-index: 3; border: 5px solid var(--pen); box-shadow: 0 0 0 1.5px var(--ink), inset 0 0 0 1.5px var(--ink); pointer-events: none; transition: left .38s var(--ease), top .38s var(--ease), width .3s var(--ease), height .3s var(--ease), border-radius .3s; }
+.scope.single .ch1 { opacity: .5; }
+.bench { display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; min-height: 56px; }
+.bench p { font-weight: 560; }
+.measures { display: flex; } .measures button { border-radius: 0; margin-left: -1.5px; }
+.measures button:first-child { border-radius: 8px 0 0 8px; margin: 0; } .measures button:last-child { border-radius: 0 8px 8px 0; }
+.bench .wire { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+.wire code { font: 500 15px ui-monospace, Consolas, monospace; }
+
+/* ---- the lab viva */
+.names { display: flex; align-items: end; gap: 14px; flex-wrap: wrap; min-height: 56px; }
+.names label { display: grid; gap: 3px; font-weight: 540; font-size: 14.5px; }
+.names input { height: 45px; width: 210px; padding: 0 12px; border: 1.5px solid var(--ink); border-radius: 8px; background: #fff; }
+.viva { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 1.15fr) minmax(0, 1fr); gap: 28px; min-height: 146px; }
+.viva.alone { grid-template-columns: minmax(0, 1fr) minmax(340px, 1.4fr); }
+.seat li:nth-child(n+3) { display: none; }
+.vivacard header { display: grid; gap: 4px; justify-content: start; }
+.seat { position: relative; min-width: 0; opacity: .74; transition: opacity .3s; }
+.seat.on { opacity: 1; }
+.seat h3 { position: relative; display: inline-block; font: 700 27px/1.2 Shantell, cursive; letter-spacing: 0; padding: 0 8px 0 4px; margin-left: -4px; background: linear-gradient(var(--pen), var(--pen)) 0 88% / 0% 52% no-repeat; transition: background-size .45s var(--ease); }
+.seat.on h3 { background-size: 100% 52%; }
+.seat ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 7px; max-height: 104px; overflow: hidden; }
+.seat li, .both li { position: relative; padding-left: 24px; line-height: 1.22; animation: pop .35s var(--ease); }
+.seat li::before, .both li::before { content: ''; position: absolute; left: 2px; top: 4px; width: 13px; height: 6px; border-left: 3px solid var(--good); border-bottom: 3px solid var(--good); transform: rotate(-45deg); }
+.seat li b, .both li b { display: block; font-weight: 580; font-size: 15px; }
+.seat q, .both q { font: 500 15px/1.25 Shantell, cursive; color: var(--soft); overflow-wrap: anywhere; }
+.floor { display: grid; align-content: center; gap: 12px; }
+.floor form { display: flex; gap: 10px; align-items: stretch; }
+.floor textarea { flex: 1; min-width: 0; height: 74px; resize: none; padding: 9px 12px; border: 1.5px solid var(--ink); border-radius: 8px; background: #fff; }
+.floor .main { position: relative; overflow: hidden; } .floor .main span { position: relative; }
+.floor .soon::before { content: ''; position: absolute; inset: 0; background: #4d6470; transform-origin: left; animation: fillup 3.2s linear; }
+@keyframes fillup { from { transform: scaleX(0); } }
+.floor .count { justify-content: center; }
+.after { display: grid; place-items: center; }
+.both { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; } .both.alone { grid-template-columns: 1fr; }
+.both ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.card .both h3 { font: 700 25px/1.2 Shantell, cursive; }
+.open { margin: 0; padding-left: 20px; }
+
+@media (max-width: 1100px) {
+  .scope { grid-template-columns: minmax(0, 1fr) 226px; left: calc(var(--x0) + 30px); right: 12px; }
+}
+@media (max-width: 900px) {
+  [data-mode="scope"] .stage { height: 780px; }
+  .scope { left: 8px; right: 8px; top: 8px; bottom: 8px; grid-template-columns: 1fr; grid-template-rows: 300px 1fr; }
+  .bench .wire { margin: 0; }
+  .viva, .viva.alone { grid-template-columns: 1fr 1fr; gap: 12px; } .floor { grid-column: 1 / -1; order: 3; }
+  .floor form { flex-direction: column; }
+}
+@media (max-width: 900px) { [data-mode="scope"] .paper { visibility: hidden; } }
+@media (min-width: 1500px) and (min-height: 850px) { /* a big room screen: a bigger instrument, not more air */
+  .scope { grid-template-columns: minmax(0, 1fr) 300px; max-height: 640px; margin-block: auto; padding: 14px; gap: 16px; }
+  .knob { width: 66px; height: 66px; } .small .knob { width: 48px; height: 48px; margin: 9px 0; } .knob i { width: 4px; margin-left: -2px; top: 4px; }
+  .dial small { font-size: 13.5px; } .dial output { font-size: 15.5px; } .panel button { min-height: 34px; font-size: 15px; } .unit > b { font-size: 17px; }
+}

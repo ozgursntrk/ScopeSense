@@ -329,6 +329,12 @@ EXTRA = {
     "play": "Three ways to find out if you really get it.",
     "fault": "One part of this circuit may be lying. You get two measurements. Choose well.",
     "check": "Type what your scope shows. I'll tell you what it proves.",
+    "scope-open": "This is how a scope wakes up. Should I set it up, or will you?",
+    "scope-fix-one": "I turned one thing it should not be. Get the picture back.",
+    "scope-fix-two": "Now two things at once. Get the picture back.",
+    "scope-fix-all": "Three out of three. You can drive a scope.",
+    "scope-fix-some": "Good practice. The next one will be easier.",
+    "viva-empty": "You haven't measured anything yet. I'll ask about the circuit on the screen.",
     "oral": "Say it in your own words. I'm listening for ideas, not perfect English.",
     "game": "You against the neural network. Which fault do you see?",
 }
@@ -370,6 +376,29 @@ def spoken_lines():
     for key, questions in ORAL.items():
         for q in questions:
             lines[f"{key}-oral-{q['id']}"] = q["q"]
+    from . import scope, viva, words
+
+    return {**lines, **scope.spoken_lines(), **viva.spoken_lines(), **words.spoken_lines()}
+
+
+def starting_lines():
+    """Answers with numbers in them, as they sound for the reviewed starting values. Recorded too, but
+    a different ngspice may round the last digit differently, and then a live voice reads them."""
+    from . import rules, scope, viva
+    from .circuits import CIRCUITS
+
+    lines = {}
+    for key, circuit in CIRCUITS.items():
+        start, facts = circuit.settings(), circuit.run()["facts"]
+        values = {**facts, "lag": -facts.get("phase_deg", 0), "ratio": start.get("rc", 0) / 1000}
+        for n, (_, _, short, _) in enumerate(rules.TOPICS[key]):
+            lines[f"{key}-topic{n}"] = short.format(**values)
+        for which, *_ in scope.MEASURES[key]:
+            lines[f"{key}-scope-{which}"] = scope.measure(circuit, start, scope.state(), which)["say"]
+        for q in viva.questions(circuit, viva.evidence_of(circuit, [], start)):
+            if q["reveal"]:
+                after = circuit.run({**q["values"], **q["reveal"]["set"]})["facts"]
+                lines[f"{key}-viva-{q['id']}-shown"] = q["reveal"]["say"].format(**after)
     return lines
 
 

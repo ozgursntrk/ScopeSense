@@ -3,9 +3,9 @@
 import json
 import re
 
-from . import brains, rules
+from . import brains, rules, scope
 from .circuits import CIRCUITS
-from .tools import TOOLS, nice, run
+from .tools import TOOLS, Step, nice, run
 
 MAX_STEPS = 4
 SOURCE_RULES = "Built in"
@@ -115,11 +115,14 @@ def _brief(ctx, steps, note=""):
             "parts": {k: v["name"] + ". " + v["is"] for k, v in c.parts.items()},
             "numbers_now": ctx.facts,
         }  # fmt: skip
+        if ctx.scope is not None:
+            state["oscilloscope"] = {scope.NAMES[k]: v for k, v in ctx.scope.items() if k in scope.NAMES}
     return json.dumps(
         {
             "state": state,
             "explain_for": "a beginner" if ctx.level == "simple" else "an engineering student",
             "earlier": ctx.turns[-4:],
+            **({"idea_missing_last_time": ctx.missing} if ctx.missing else {}),
             "student": ctx.question,
             "tools_used": [{"did": s.label, "result": s.facts} for s in steps],
             **({"note": note} if note else {}),
@@ -129,11 +132,11 @@ def _brief(ctx, steps, note=""):
 
 
 def _pack(ctx, steps, say, more, source):
-    actions = [a for s in steps for a in s.actions]
+    actions = [a for s in steps for a in s.actions if a]
     return {
         "say": say.strip(),
         "more": more.strip(),
-        "steps": [s.label for s in steps],
+        "steps": [s.label for s in steps if s.label],
         "actions": actions,
         "source": source,
         "settings": ctx.values,
@@ -144,7 +147,8 @@ def _rules_answer(ctx):
     found = rules.topic(ctx)
     if found:
         part, short, more = found
-        return _pack(ctx, [run(ctx, {"tool": "point_at", "part": part})], short, more, SOURCE_RULES)
+        step = Step("", {}, [part]) if isinstance(part, dict) else run(ctx, {"tool": "point_at", "part": part})
+        return _pack(ctx, [step], short, more, SOURCE_RULES)
     if ctx.circuit is None:
         say = "Open a lab first. Pick one on the left, or say its name."
     else:

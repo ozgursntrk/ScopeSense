@@ -2,6 +2,8 @@
 
 import re
 
+from . import scope
+from . import words as plain
 from .tools import nice
 
 NUMBER = r"(\d+(?:[.,]\d+)?)\s*(k|m|kilo|mega|milli|micro|u)?\s*-?\s*(ohms?|farads?|f\b|Ω|hertz|hz|volts?|v|percent|%)?(?![a-z0-9])"
@@ -11,8 +13,8 @@ WORDS = {
     "eight": 8, "nine": 9, "ten": 10, "twenty": 20, "fifty": 50, "hundred": 100,
 }  # fmt: skip
 PARAMS = {
-    "rc-lowpass": {"r": r"resist|\br ?1\b|\br one\b|pipe", "f": r"frequen|hertz|\bhz\b|signal|input|\bit\b"},
-    "diode-halfwave": {"r": r"resist|\br ?1\b|load", "a": r"input|amplitude|peak|signal|volt|\bit\b"},
+    "rc-lowpass": {"r": r"resist|\br ?1?\b|\br one\b|pipe", "f": r"frequen|hertz|\bhz\b|signal|input|\bit\b"},
+    "diode-halfwave": {"r": r"resist|\br ?1?\b|load", "a": r"input|amplitude|peak|signal|volt|\bit\b"},
     "bridge-reservoir": {
         "c": r"capacit|\bc ?1\b|reservoir|tank|farad",
         "rl": r"\br ?l\b|load|resist|\bit\b",
@@ -39,6 +41,7 @@ TOPICS = {
     "rc-lowpass": [
         (r"prov|both|same|which (one|wire)|ambig", "in", "At low frequency the input and the output look the same, so one number can't tell you which wire you touched.",
          "Raise the frequency until the two separate, then measure again."),
+        (r"block|\bdc\b|steady|constant", "C1", "A steady voltage fills the capacitor once, and then no more current flows. So it arrives at the output in full.", ""),
         (r"(remove|without|unplug|take out).*(capacit|c1)", "C1", "Without the capacitor nothing slows the signal down. The output would copy the input.", ""),
         (r"(how much|what is|how many).*(phase|late|delay|lag)", "C1", "It arrives about {delay_us:.0f} microseconds late. That is {lag:.0f} degrees.", ""),
         (r"cut.?off|corner|3 ?db", "R1", "The cutoff is {cutoff_hz:.0f} Hz. Below it signals pass, above it they shrink.",
@@ -171,6 +174,12 @@ def command(ctx):
                     plan.append(call("play_lesson"))
                 return plan
         return None
+    if re.search(r"\bviva\b|both of us|(question|examine|ask|test) (us|me and|both)|oral exam", t):
+        return [call("start_viva")]
+    turn = scope.order(ctx.circuit, t, ctx.scope)
+    if turn:
+        tool, details = turn
+        return [call("scope_turn", **details) if tool == "scope_set" else call(tool, **details)]
     got = quantity(t)
     if got and re.search(r"\b(measured?|read|reading|got|get|see|scope (says|shows))\b", t) and re.search(r"\bi\b|scope|my", t):
         return [call("check_reading", value=got[0])]
@@ -223,6 +232,12 @@ def command(ctx):
     return None
 
 
+SCOPE_SAYS = {
+    "open": "Here is a scope, wired to this circuit.",
+    "break": "I turned something it shouldn't be. Find it.",
+}
+
+
 def after(ctx, steps):
     """One spoken sentence for a finished plan, built from its numbers."""
     f = {}
@@ -230,6 +245,10 @@ def after(ctx, steps):
         f.update(s.facts)
     if not f:
         last = steps[-1].actions[0] if steps and steps[-1].actions else {}
+        if "scope" in last:
+            return SCOPE_SAYS[last["scope"]]
+        if "viva" in last:
+            return "Both of you, then. I'll ask about your own numbers."
         if last.get("lesson") == "resume":
             return "Where were we."
         if "lab" in last:
@@ -250,6 +269,8 @@ def after(ctx, steps):
         }.get(last.get("source"), "Done.")
     if "verdict" in f:
         return f["meaning"]
+    if "scope_said" in f:
+        return f["scope_said"]
     if "reachable_low" in f:
         return f"I can't get there with that part alone. It reaches from {f['reachable_low']:.3g} to {f['reachable_high']:.3g}."
     if "handout" in f:
@@ -278,17 +299,45 @@ def after(ctx, steps):
 def topic(ctx):
     """An answer to a question, or None."""
     if ctx.circuit is None:
-        return None
+        say = plain.meaning(digits(ctx.question))
+        return say and ({}, say, "")
     t, facts = digits(ctx.question), ctx.facts
+    key = ctx.circuit.key
+    if ctx.scope is not None or re.search(scope.OPEN, t):
+        found = scope.topic(t)
+        if found:
+            return {"glow": found[0]}, found[1], ""
+    if re.search(r"last time|i (get|got|miss|missed|do|did) wrong|my (mistake|weak)|did i miss", t):
+        if ctx.missing:
+            return {}, f"Last time one idea was missing: {ctx.missing}. Say quiz me, and we try it again.", ""
+        return {}, "I have nothing on record yet. Say quiz me, and I'll remember what was missing.", ""
+    if re.search(r"(lab|hand|work).?(sheet|out|book)|manual|same as in (class|the lab|my lab)|course lab", t):
+        return {}, plain.START, ""
+    say = plain.compared(key, LABS, t) or plain.another_way(key, ctx.turns, t)
+    if say:
+        return {}, say, ""
     values = {**facts, "lag": -facts.get("phase_deg", 0), "ratio": ctx.values.get("rc", 0) / 1000}
     asked = re.match(r"what (does|do|is) (the )?(.+?)( do here| do| for)?[?.!]*$", ctx.question.strip().lower())
     if asked:  # a click on "Ask about it" names the part exactly
         for part, info in ctx.circuit.parts.items():
             if info["name"].lower() == asked[3]:
                 return part, info["is"], ""
-    for words, part, short, more in TOPICS[ctx.circuit.key]:
-        if re.search(words, t):
-            return part, short.format(**values), more.format(**values)
+    if re.match(
+        r"(how (much|big|high|large|tall)|what('s| is)) (is )?(the |my )?(output|ripple|collector|voltage)"
+        r"( voltage| peak| now| right now| at the moment)*[?.! ]*$", t,
+    ) and not t.startswith(("what is the output", "what is the collector")):  # fmt: skip
+        h = ctx.circuit.run(ctx.values)["headline"]
+        return "out", f"The {h['label'].lower()} is {h['value']:g} volts{', peak to peak' if h['unit'] == 'Vpp' else ''}.", ""
+    own = next((q for q in TOPICS[key] if re.search(q[0], t)), None)
+    if re.search(r"real (life|world)|used for|useful|application|why (do|would) (we|i|you|anyone|people) (need|use|want)", t):
+        own = next((q for q in TOPICS[key] if "real" in q[0]), own)
+    vague = own is not None and re.match(r"why|r?\(?why", own[0])
+    say = plain.meaning(t) if own is None or vague or re.match(r"what('s| is| are) (an? |the )?\w+[?.! ]*$", t) else None
+    if say:
+        return {}, say, ""
+    if own:
+        _, part, short, more = own
+        return part, short.format(**values), more.format(**values)
     return None
 
 
