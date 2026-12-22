@@ -192,8 +192,8 @@ SCHEMA = {
     "required": ["circuits", "title", "attempts", "hints", "why"],
 }
 KINDS = (
-    ("rectifier", r"rectif|power supply|bridge"), ("diode", r"diode|zener|clip|limit"), ("zener", r"zener|regulator"), ("bias", r"\bbias|operating point|\bdc\b"),
-    ("transistor", r"transistor|bjt|emitter|collector"), ("amplifier", r"amplif|gain|small.?signal"), ("mosfet", r"mosfet|nmos|\bmos\b"),
+    ("rectifier", r"rectif|power supply|bridge"), ("diode", r"diodes?\b|clip|limiter"), ("zener", r"zener|regulator"), ("bias", r"\bbias|operating point|\bdc\b"),
+    ("transistor", r"transistor|bjt|emitter|collector"), ("amplifier", r"amplif|gain|small.?signal"), ("MOSFET", r"mosfet|nmos|\bmos\b|drain"),
     ("op-amp", r"op.?amp|integrat|differentiat|comparator|operational"), ("filter", r"filter|low.?pass|frequency|\brc\b"), ("mirror", r"mirror|differential"),
 )  # fmt: skip
 
@@ -211,6 +211,7 @@ def propose(teacher, text):
     if chosen:
         return {"circuits": chosen, "title": str(got.get("title") or "Lab exam")[:60], "attempts": _between(got.get("attempts"), 1, 20, 3), "hints": _between(got.get("hints"), 0, 2, 1), "why": str(got.get("why") or "")[:240], "source": source}
     titles, named = {e.pk: title for _, e, title in rows}, [n for n, words in KINDS if re.search(words, text, re.I)][:2]
+    named[:1] = [named[0][0].upper() + named[0][1:]] if named else ["Lab"]
     want = [words for _, words in KINDS if re.search(words, text, re.I)]
     number = re.search(r"\b(\d|two|three|four|five|six)\b", text.lower())
     many = _between({"two": 2, "three": 3, "four": 4, "five": 5, "six": 6}.get(number[1], number[1]) if number else 4, 1, MOST, 4)
@@ -223,7 +224,7 @@ def propose(teacher, text):
                 found.append(pick)
     if not found:
         raise ValueError("I found no circuit for that. Pick them from the list.")
-    return {"circuits": found, "title": f"{' and '.join(named)} exam".strip().capitalize(), "attempts": 3, "hints": 1, "why": "Chosen by the words in your description.", "source": "Built in"}
+    return {"circuits": found, "title": f"{' and '.join(named)} exam".strip(), "attempts": 3, "hints": 1, "why": "Chosen by the words in your description.", "source": "Built in"}
 
 
 def _json(value):

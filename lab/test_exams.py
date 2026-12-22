@@ -133,6 +133,10 @@ class ExamBuilderTests(APITestCase):
         titles = {c["id"]: c["title"] for lab in exams.menu(self.teacher) for c in lab["circuits"]}
         self.assertEqual(len(r["circuits"]), 2)
         self.assertIn("Zener regulator", [titles[i] for i in r["circuits"]])
+        mixed = self.post("propose", text="two circuits, a zener regulator and a mosfet").json()
+        self.assertEqual([titles[i] for i in mixed["circuits"]][0], "Zener regulator")
+        self.assertRegex(titles[mixed["circuits"][1]], "NMOS|MOSFET")
+        self.assertEqual(mixed["title"], "Zener and MOSFET exam")
         self.assertEqual(self.post("propose", text="").status_code, 400)
 
     def test_a_model_can_only_choose_from_the_list(self):
