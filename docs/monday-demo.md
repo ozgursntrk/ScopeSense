@@ -32,6 +32,7 @@ Open **Half-wave rectifier**. Say "set the input to 1 volt". In **Check**, **Use
 | Microphone or noisy room | Type. The same orders work. |
 | No internet | Everything in this script still works. |
 | Wrong answer from the tutor | Use the buttons under the sentence. |
+| The app does not open at all | Play the backup video (93 seconds, with the tutor's voice). It is kept outside Git, in `tmp/monday`. |
 | The app stops | Double-click **Start Bench.cmd** again. It takes a few seconds. |
 
 ## Likely questions
