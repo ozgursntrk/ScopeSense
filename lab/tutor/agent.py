@@ -175,7 +175,7 @@ def answer(ctx):
         return _pack(ctx, steps, rules.after(ctx, steps), "", SOURCE_RULES)
 
     system = SYSTEM.replace("{tools}", _tool_lines(ctx))
-    steps, note, source = [], "", ""
+    steps, made, note, source = [], [], "", ""
     for _ in range(MAX_STEPS + 2):
         call, name = brains.first(system, _brief(ctx, steps, note), SCHEMA)
         if call is None:
@@ -183,7 +183,12 @@ def answer(ctx):
         source, note = name, ""
         if call.get("tool") != "answer" and len(steps) < MAX_STEPS:
             try:
-                steps.append(run(ctx, call))
+                move = tuple(str(call.get(k)) for k in ("tool", "param", "part", "query", "value"))
+                if move in made:
+                    note = 'You already did that. Finish now with tool "answer" and a short "say".'
+                else:
+                    steps.append(run(ctx, call))
+                    made.append(move)
             except (ValueError, TypeError, KeyError) as ex:
                 note = f"That tool call failed: {ex}"
             continue

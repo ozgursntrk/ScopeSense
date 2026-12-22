@@ -302,6 +302,12 @@ class AgentTests(SimpleTestCase):
             self.assertEqual(agent.answer(ctx(RC, "hmm"))["say"], "Hello.")
         self.assertFalse(broken.available)
 
+    def test_a_model_that_repeats_itself_is_asked_to_finish(self):
+        again = {"tool": "change_part", "param": "r", "value": 2200}
+        r, brain = self.ask("which part here is the warm one, roughly", again, again, {"tool": "answer", "say": "The resistor."})
+        self.assertEqual((len(r["steps"]), r["say"]), (1, "The resistor."))
+        self.assertIn("already did that", brain.seen[2]["note"])
+
     def test_a_second_gemini_model_takes_over_when_the_first_is_out_of_quota(self):
         import requests
 
