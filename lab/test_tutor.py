@@ -628,10 +628,15 @@ class ApiTests(Silent, APITestCase):
     def lab(self, key):
         return next(x for x in Experiment.objects.all() if showcase.key_for(x, showcase.BENCH_KEYS) == key)
 
-    def test_home_lists_five_running_labs(self):
-        r = self.client.get("/api/tutor/").json()
-        self.assertEqual([x["key"] for x in r["labs"]], list(CIRCUITS))
-        self.assertTrue(all(len(x["sim"]["out"]) == 256 for x in r["labs"]))
+    def cards(self):
+        """The five taught circuits on the first screen, opened."""
+        found = [c for x in self.client.get("/api/tutor/").json()["labs"] for c in x["circuits"] if c["taught"]]
+        return [self.post(f"{c['key']}/open").json() for c in found]
+
+    def test_the_five_taught_circuits_run(self):
+        cards = self.cards()
+        self.assertEqual({x["key"] for x in cards}, set(CIRCUITS))
+        self.assertTrue(all(len(x["sim"]["out"]) == 256 for x in cards))
 
     def test_exploring_never_writes(self):
         self.post("rc-lowpass/simulate", settings={"r": 2200})
@@ -697,7 +702,7 @@ class ApiTests(Silent, APITestCase):
 
     def test_new_labs_save_to_the_right_reading(self):
         for key, value in (("bridge-reservoir", 1.86), ("opamp-integrator", 18.4)):
-            card = next(x for x in self.client.get("/api/tutor/").json()["labs"] if x["key"] == key)
+            card = next(x for x in self.cards() if x["key"] == key)
             self.assertTrue(self.post(f"{key}/check", reading=value).json()["saveable"])
             r = self.client.post(f"/api/labs/{card['id']}/measure/", {"idx": card["reading"], "value": str(value)}, format="json")
             self.assertEqual(r.status_code, 200, r.data)
@@ -722,7 +727,7 @@ class ApiTests(Silent, APITestCase):
                 r = self.post(f"{key}/{action}", text="why", reading=1)
                 self.assertEqual(r.status_code, 403, (key, action))
         self.assertEqual(self.post("ask", text="open the diode lab").status_code, 403)
-        self.assertEqual([x["key"] for x in self.client.get("/api/tutor/").json()["labs"]], ["bridge-reservoir", "bjt-bias", "opamp-integrator"])
+        self.assertEqual({x["key"] for x in self.cards()}, {"bridge-reservoir", "bjt-bias", "opamp-integrator"})
 
     def test_recordings_are_checked(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
@@ -763,7 +768,7 @@ class ApiTests(Silent, APITestCase):
         r = send(volts="0.5", seconds="0.0005", settings='{"f": 200}').json()
         self.assertIn("200 Hz", r["notes"][0])
         self.assertEqual(send(volts="x", seconds="0.0005").status_code, 400)
-        self.assertEqual(send(key="bjt-bias").status_code, 400)
+        self.assertEqual(self.client.post("/api/tutor/bjt-bias/photo/", {}).status_code, 400)
 
     def test_game_hides_the_answer_until_you_guess(self):
         from .tutor import game

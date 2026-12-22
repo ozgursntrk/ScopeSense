@@ -31,7 +31,7 @@ async function check(name, run) {
 }
 
 (async () => {
-  for (const args of [['migrate', '--noinput'], ['demo']]) {
+  for (const args of [['migrate', '--noinput'], ['demo'], ['manuals']]) {
     const r = spawnSync(python, ['manage.py', ...args], { cwd: ROOT, env, encoding: 'utf8' });
     if (r.status) { console.error(r.stderr || r.error); process.exit(2); }
   }
@@ -49,28 +49,105 @@ async function check(name, run) {
   caption = said;
   const until = (re, ms = 9000) => page.waitForFunction((s) => new RegExp(s, 'i').test(document.querySelector('#tutor .say').innerText), re.source, { timeout: ms });
   const ask = async (t) => { await page.fill('.reply input', t); await page.keyboard.press('Enter'); };
-  const go = async (h) => { await page.goto(`${url}#/${h}`); await page.waitForSelector('.lab .stage'); await page.waitForTimeout(500); };
+  const go = async (h) => { // lab/number/page, or the short name of a taught circuit
+    const [lab, second, third] = h.split('/'), taught = KEYS.includes(lab), mode = taught ? second : third;
+    await page.goto(`${url}#/${h}`);
+    await page.waitForFunction(([key, m, at]) => { const l = document.querySelector('.lab'); return l && (!m || l.dataset.mode === m) && (key ? l.dataset.key === key : location.hash.startsWith(at)) && !document.querySelector('.desk[aria-busy]'); }, [taught ? lab : '', mode, `#/${lab}/${second || 1}`]);
+    await page.waitForTimeout(500);
+  };
+  const read = async (i, v) => { await page.fill(`#read${i}`, v); await page.locator('.rows li').nth(i).locator('button').click(); };
+  const signIn = async (name) => { await page.waitForSelector('.signin form'); await page.fill('[name=username]', name); await page.fill('[name=password]', 'Scope471!'); await page.click('button[type=submit]'); };
+  const signOut = async () => { await page.click('.menu summary'); await page.locator('.menu button', { hasText: 'Sign out' }).click(); await page.waitForSelector('.signin form'); };
   const snap = async (n) => { if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, `${n}.png`) }); } };
   const count = async () => { const r = spawnSync(python, ['manage.py', 'shell', '-c', 'from lab.models import Measurement; print("n", Measurement.objects.count())'], { cwd: ROOT, env, encoding: 'utf8' }); return Number(/n (\d+)/.exec(r.stdout)[1]); };
 
-  await check('a wrong password is explained, the right one opens five labs', async () => {
+  await check('a wrong password is explained, the right one opens every lab', async () => {
     await page.goto(url);
     await page.fill('[name=password]', 'nope');
     await page.click('button[type=submit]');
     await page.waitForFunction(() => document.querySelector('.wrong').textContent);
     await page.fill('[name=password]', 'Scope471!');
     await page.click('button[type=submit]');
-    await page.waitForSelector('.strip');
-    ok(await page.locator('.strip').count() === 5, 'expected five strips');
+    await page.waitForSelector('.shelf');
+    ok(await page.locator('.home h2').allInnerTexts().then((t) => /^Exam/.test(t[0]) && /^Practice/.test(t[1])), 'Exam and Practice are not both on the first screen');
+    ok(await page.locator('.shelf').count() === 11 && await page.locator('.runs a').count() === 35, 'expected 11 labs with 35 circuits');
     trouble.length = 0; // the refused sign-in logs one 401 or 400
     await page.click('[aria-label="Turn the voice off"]');
     await snap('home');
   });
 
-  await check('the tutor opens a lab from the home screen and starts teaching', async () => {
+  await check('every circuit of every lab opens on its first page', async () => {
+    const links = await page.locator('.runs a').evaluateAll((a) => a.map((n) => n.getAttribute('href').slice(2)));
+    for (const link of links) { await go(link); ok(await page.locator('.parts .part').count() > 2, `${link} has no drawing`); }
+    await page.goto(`${url}#/`);
+    await page.waitForSelector('.shelf');
+  });
+
+  await check('a circuit without a lesson: sliders, questions, scope, and the number goes into the readings', async () => {
+    await go('a2/4/try');
+    await ask('double RL');
+    await until(/RL at 2\.4 k.*4\.7/);
+    await ask('why?');
+    await until(/zener takes/);
+    await go('a2/1/scope');
+    await ask('measure the output');
+    await until(/swings 7\.7\d volts/, 40000);
+    await page.locator('.chips button', { hasText: 'Write 7.7' }).click();
+    await page.waitForSelector('.lab[data-mode=measure]');
+    await page.waitForFunction(() => /^7\.7/.test(document.querySelector('#read0')?.value));
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.rows li[data-state=right]');
+  });
+
+  await check('type readings, get them checked, with the usual mix-ups named', async () => {
+    const before = await count();
+    await go('a2/4/measure');
+    await read(0, '4.65');
+    await page.waitForSelector('.rows li:nth-child(1)[data-state=right]');
+    await read(1, '0.19');
+    await until(/half of the swing/);
+    await read(2, '36');
+    await until(/ten times off/);
+    ok(await page.locator('.score').innerText() === '1 of 6 right', await page.locator('.score').innerText());
+    await page.click('[data-do=expected]');
+    ok(await page.locator('.rows li[data-expected]').count() === 6, 'the expected values are missing');
+    await snap('measure');
+    ok(await count() === before + 3, 'the readings were not saved');
+    await go('a2/4/try'); await go('a2/4/measure');
+    ok(await page.inputValue('#read0') === '4.65', 'the reading is gone after a visit elsewhere');
+  });
+
+  await check('prelab: a wrong answer, two hints, the right answer', async () => {
+    await go('a2/4/prelab');
+    ok(!(await page.locator('[data-hint]').isVisible()), 'a hint before the first try');
+    await page.fill('#q0', '0.036'); await page.keyboard.press('Enter');
+    await page.locator('[data-hint]', { hasText: /^Hint$/ }).click();
+    await page.locator('[data-hint]', { hasText: 'Another hint' }).click();
+    await page.locator('[data-hint]', { hasText: 'Show the solution' }).waitFor();
+    await page.fill('#q0', '15m'); await page.keyboard.press('Enter');
+    await page.waitForSelector('.questions li[data-state=right]');
+    await snap('prelab');
+  });
+
+  await check('one report for the whole lab', async () => {
+    await go('a2/4/report');
+    await page.fill('#notes', 'At 330 ohms the load takes all the current, so the zener stops.');
+    const [file] = await Promise.all([page.waitForEvent('download'), page.click('[data-do=pdf]')]);
+    ok(/Rectifiers and regulators\.pdf/.test(file.suggestedFilename()), file.suggestedFilename());
+    ok(fs.statSync(await file.path()).size > 20000, 'the report is empty');
+    await snap('report');
+  });
+
+  await check('the tutor opens a lab from the home screen, or from another circuit, and starts teaching', async () => {
+    await page.goto(`${url}#/`); await page.waitForSelector('.shelf');
     await ask('teach me how a diode works');
-    await page.waitForFunction(() => location.hash.startsWith('#/diode-halfwave'));
+    await page.waitForSelector('.lab[data-key="diode-halfwave"]');
     await until(/a diode, a resistor/);
+    await go('a2/4/try');
+    await ask('teach me the RC filter');
+    await page.waitForSelector('.lab[data-key="rc-lowpass"]');
+    await until(/resistor/);
+    await page.goto(`${url}#/`); await page.waitForSelector('.shelf'); // leaves the lesson
   });
 
   for (const key of KEYS) {
@@ -296,9 +373,12 @@ async function check(name, run) {
   });
 
   await check('the viva asks two partners about their own numbers', async () => {
-    await go('rc-lowpass/check');
-    for (const v of ['2', '1.69']) { await page.fill('#reading', v); await page.click('.reading .main'); await page.waitForTimeout(500); }
-    await page.click('[data-viva]');
+    await go('rc-lowpass/measure');
+    await read(0, '2'); await until(/looks like the input/);
+    await read(1, '0.6'); await page.waitForSelector('.rows li:nth-child(2)[data-state=right]');
+    await read(0, '1.69'); await until(/that is the output/);
+    await page.click('[data-mode=report]');
+    await page.click('[data-do=viva]');
     await page.fill('[name=a]', 'Ada'); await page.fill('[name=b]', 'Bob');
     await page.click('.names .main');
     await until(/your output is 1\.69/);
@@ -339,33 +419,21 @@ async function check(name, run) {
     }
   });
 
-  await check('a right number that proves nothing, then a better measurement, then one save', async () => {
-    await go('rc-lowpass/check');
-    const before = await count();
-    await page.fill('#reading', '2');
-    await ask('set the frequency to 100 Hz');
-    await until(/2\.00 Vpp|1\.99|2 Vpp/);
-    await page.fill('#reading', '2');
-    await page.click('.reading .main');
+  await check('a right number that proves nothing, then a circuit that tells the two apart', async () => {
+    await go('bjt-bias/measure');
+    await read(0, '3.85');
+    await until(/across the transistor/);
+    await read(0, '4.93');
     await until(/proves nothing yet/);
     await snap('undecided');
-    await page.locator('.chips button', { hasText: 'Try 1 kHz' }).click();
-    await page.waitForFunction(() => /1\.69/.test(document.querySelector('.head').innerText));
-    await page.fill('#reading', '2');
-    await page.click('.reading .main');
-    await until(/looks like the input/);
-    await page.fill('#reading', '1.69');
-    await page.click('.reading .main');
-    await until(/that is the output/);
-    ok(await count() === before, 'exploring wrote to the database');
-    await page.locator('.chips button', { hasText: 'Save to my lab record' }).click();
-    await until(/saved/);
-    ok(await count() === before + 1, 'expected exactly one saved reading');
+    await page.locator('.chips button', { hasText: 'Change RC' }).click();
+    await until(/easy to tell apart/);
+    ok(!/4\.93/.test(await head()), await head());
   });
 
   await check('a photo of a scope becomes a reading', async () => {
-    await go('rc-lowpass/check');
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-photo]')]);
+    await go('rc-lowpass/measure');
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-do=photo]')]);
     await chooser.setFiles(path.join(ROOT, 'examples/scope.png'));
     await page.waitForSelector('.photo', { timeout: 20000 });
     await page.selectOption('[name=volts]', '0.5');
@@ -374,11 +442,14 @@ async function check(name, run) {
     await page.waitForSelector('[data-use]', { timeout: 20000 });
     await snap('photo');
     await page.click('[data-use]');
+    await until(/filled in 2 rows/);
+    await page.locator('.rows li').nth(0).locator('button').click();
     await until(/that is the output/);
   });
 
   await check('the spoken exam listens for ideas and remembers what was missing', async () => {
-    await page.click('[data-oral]');
+    await page.click('[data-mode=report]');
+    await page.click('[data-do=oral]');
     await until(/why does the output get smaller/);
     await page.fill('.oral textarea', 'The capacitor voltage is the output');
     await page.click('.oral .main');
@@ -386,9 +457,9 @@ async function check(name, run) {
     await page.locator('.chips button', { hasText: 'Next question' }).click();
     await until(/prove your probe/);
     await page.locator('.chips button', { hasText: 'Leave the exam' }).click();
-    await page.click('[data-card]');
+    await page.click('[data-do=card]');
     await until(/really proves the output.*still missing/);
-    ok(/Proves nothing yet/.test(await page.locator('dialog').innerText()), 'readings missing from the lab card');
+    ok(/Proves the output/.test(await page.locator('dialog').innerText()), 'readings missing from the lab card');
     await snap('card');
     await page.click('[data-close]');
     await go('diode-halfwave/learn');
@@ -436,23 +507,64 @@ async function check(name, run) {
   await check('nothing scrolls or spills at 1280, 1366, 1536 and 1920', async () => {
     for (const [width, height] of [[1280, 720], [1366, 768], [1536, 864], [1920, 1080]]) {
       await page.setViewportSize({ width, height });
-      for (const h of ['', 'rc-lowpass/learn', 'bjt-bias/try', 'bridge-reservoir/play', 'opamp-integrator/scope', 'diode-halfwave/check']) {
-        if (h) await go(h); else { await page.goto(`${url}#/`); await page.waitForSelector('.strip'); }
+      for (const h of ['', 'rc-lowpass/learn', 'bjt-bias/try', 'bridge-reservoir/play', 'opamp-integrator/scope', 'diode-halfwave/measure', 'a7/2/try', 'a2/4/measure', 'a4/2/scope', 'a9/1/prelab']) {
+        if (h) await go(h); else { await page.goto(`${url}#/`); await page.waitForSelector('.shelf'); }
         const r = await page.evaluate(() => ({ x: document.documentElement.scrollWidth - innerWidth, y: document.documentElement.scrollHeight - innerHeight, stage: document.querySelector('.stage')?.clientHeight ?? 999 }));
         ok(r.x <= 0 && r.y <= 0 && r.stage >= 300, `${width} ${h} ${JSON.stringify(r)}`);
-        await snap(`${width}-${h.replace('/', '-') || 'home'}`);
+        await snap(`${width}-${h.replaceAll('/', '-') || 'home'}`);
       }
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const h of ['rc-lowpass/learn', 'bjt-bias/try', 'opamp-integrator/play', 'rc-lowpass/scope', 'diode-halfwave/check']) { await go(h); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `390 ${h}`); await snap(`390-${h.replace('/', '-')}`); }
+    for (const h of ['rc-lowpass/learn', 'bjt-bias/try', 'opamp-integrator/play', 'rc-lowpass/scope', 'diode-halfwave/measure', 'a2/4/prelab', 'a7/2/try']) { await go(h); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.stage').clientWidth <= innerWidth && [...document.querySelectorAll('.modes a')].every((a) => a.scrollWidth <= a.clientWidth + 1)), `390 ${h}`); await snap(`390-${h.replaceAll('/', '-')}`); }
     await page.setViewportSize({ width: 1366, height: 768 });
+  });
+
+  await check('an exam: attempts run out, nothing is given away, and handing in is final', async () => {
+    await page.goto(`${url}#/`);
+    await page.click('.shelf.exam .runs a >> nth=0');
+    await page.waitForSelector('.questions');
+    await page.click('[data-mode=measure]');
+    await page.waitForSelector('#read0');
+    ok(await page.locator('.modes a').count() === 3, 'an exam offers more than questions, readings and handing in');
+    for (const v of ['1', '2', '2.8']) { await read(0, v); await page.waitForFunction((n) => new RegExp(`Attempt ${n} of 3`).test(document.querySelector('.rows .result').textContent), ['1', '2', '2.8'].indexOf(v) + 1); }
+    ok(!/right|expected|wrong/i.test(await page.locator('.desk').innerText()), 'the exam talks about the result');
+    await snap('exam');
+    await ask('what should the output be?');
+    await page.waitForFunction(() => /one hint/.test(document.querySelector('.did').innerText));
+    ok(!/2\.79|2\.8/.test(await said()), await said());
+    await page.click('[data-mode=report]');
+    await page.click('[data-do=submit]');
+    await page.click('[data-yes]');
+    await until(/handed in/);
+    await page.click('[data-mode=measure]');
+    await page.waitForSelector('#read0:disabled');
+  });
+
+  await check('the instructor releases the exam and gives another lab as one', async () => {
+    await signOut(); await signIn('instructor');
+    await page.waitForSelector('.teach li');
+    const lab = (t) => page.locator('.teach li', { hasText: t });
+    await lab('Mock exam').locator('button', { hasText: 'See the class' }).click();
+    ok(/student\s+1 of 5\s+1/.test(await page.locator('dialog').innerText()), await page.locator('dialog').innerText());
+    await page.click('[data-close]');
+    await snap('teach');
+    await lab('Mock exam').locator('button', { hasText: 'Release the results' }).click();
+    await lab('Mock exam').locator('button', { hasText: 'Hide the results' }).waitFor();
+    await lab('Experiment 3').locator('button', { hasText: 'Give as exam' }).click();
+    await page.click('dialog .main');
+    await page.locator('[data-list=exam] li', { hasText: 'Experiment 3' }).waitFor();
+    await signOut(); await signIn('student');
+    await page.waitForSelector('.shelf');
+    ok(await page.locator('.shelf.exam').count() === 1 && /Experiment 3/.test(await page.locator('.shelf.exam').innerText()), 'Experiment 3 is not an exam for the student');
+    await page.locator('.shelf', { hasText: 'Mock exam' }).locator('.runs a').first().click();
+    await page.click('[data-mode=measure]');
+    await page.waitForSelector('.rows li[data-state=right]');
+    ok(/Expected 2\.79/.test(await page.locator('.desk').innerText()), 'the results are not shown');
   });
 
   await check('signing out closes everything', async () => {
     await go('rc-lowpass/try');
-    await page.click('.menu summary');
-    await page.locator('.menu button', { hasText: 'Sign out' }).click();
-    await page.waitForSelector('.signin form');
+    await signOut();
     ok(!(await page.evaluate(() => sessionStorage.account)), 'the account is still stored');
   });
 
