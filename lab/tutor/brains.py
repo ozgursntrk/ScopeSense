@@ -96,7 +96,7 @@ class Gemini(Brain):
             if time.monotonic() < self.cool.get(name, 0):
                 continue
             try:
-                return self._send(name, parts, config, system)
+                return self._send(name, parts, config, system, 35 if deep and name + "," == chosen else 20)
             except requests.Timeout:
                 self.cool[name] = time.monotonic() + 60
                 log.warning("%s took too long", name)
@@ -109,7 +109,7 @@ class Gemini(Brain):
         error.rest = max(1, min((self.cool.get(n, 0) for n in names), default=60) - time.monotonic())
         raise error
 
-    def _send(self, name, parts, config, system):
+    def _send(self, name, parts, config, system, patience=20):
         self._usage(1)
         body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": config}
         if system:
@@ -118,7 +118,7 @@ class Gemini(Brain):
             self.url.format(name),
             headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
             json=body,
-            timeout=(4, 20),
+            timeout=(4, patience),
             allow_redirects=False,
         )
         r.raise_for_status()

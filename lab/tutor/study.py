@@ -244,9 +244,9 @@ def _loose(circuit, change, text, *more):
     return unbacked(text, allowed)
 
 
-def _clean(text, most):
+def _clean(text, most, least=3):
     text = " ".join(re.sub(r"[*_#`]+", "", str(text or "")).split())
-    return text if 3 <= len(text.split()) <= most else ""
+    return text if least <= len(text.split()) <= most else ""
 
 
 def _visible(circuit, change):
@@ -270,8 +270,8 @@ def _explain(circuit, menu, d):
     ideas = []
     for n, i in enumerate(d["ideas"][:3]):
         words = [str(w).lower().strip() for w in (i.get("words") or []) if len(str(w).strip()) > 2] if isinstance(i, dict) else []
-        if words and _clean(i.get("label"), 14):
-            ideas.append({"id": f"i{n}", "label": _clean(i["label"], 14), "words": words[:8]})
+        if words and _clean(i.get("label"), 14, 1):
+            ideas.append({"id": f"i{n}", "label": _clean(i["label"], 14, 1), "words": words[:8]})
     q, model = _clean(d.get("q"), 35), _clean(d.get("model"), 60)
     if len(ideas) < 2 or not q.endswith("?") or not model or _loose(circuit, {}, f"{q} {model}"):
         return None

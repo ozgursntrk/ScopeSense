@@ -243,6 +243,10 @@ class PlannedSessionTests(StudyCase):
         r = self.deep(self.plan(alone={"run": "r1", "fact": "current_in_rl_ma", "ask": f"RL is 300 ohms and takes {truth} milliamps. What is the current in milliamps?", "how": f"It is {truth} milliamps."}))
         self.assertNotIn(str(truth), next(s["ask"] for s in r["steps"] if s["id"] == "alone"))
 
+    def test_the_usual_spelling_of_kilohms_counts(self):
+        self.assertEqual(list(agent._spoken("RD is 2.04 kilohms and RG is 1 megohm")), [(2040.0, True), (1e6, True)])
+        self.assertEqual(list(agent._spoken("4.7 kiloohms, 330 ohms")), [(4700.0, True), (330.0, True)])
+
     def test_an_invented_number_in_the_reason_is_not_said(self):
         self.assertEqual(self.deep(self.plan(why="You typed 88 volts yesterday, so we practice that again."))["why"], "")
 
