@@ -270,8 +270,10 @@ async function check(name, run) {
       await page.waitForTimeout(1600);
       if (!round) await snap('scope-puzzle');
       for (let step = 0; step < 4 && !(await page.locator('.round .main').count()); step++) {
-        for (let k = 0; k < 4 && !(await page.locator('.hand:visible').count()); k++) { await page.click('[data-hint]'); await page.waitForTimeout(300); }
-        const at = await page.getAttribute('.hand', 'data-at');
+        const done = () => page.locator('.round .main').count();
+        for (let k = 0; k < 6 && !(await page.locator('.hand:visible').count()) && !(await done()); k++) { await page.click('[data-hint]', { timeout: 1500 }).catch(() => {}); await page.waitForTimeout(300); }
+        if (await done()) break; // the last fix was accepted while we were asking
+        const at = await page.getAttribute('.hand', 'data-at'), before = await page.locator('.round b').innerText();
         if (/^(c|x|on)\d/.test(at)) await page.click(`[data-toggle=${at}]`);
         else {
           const wrong = await said();
@@ -285,7 +287,7 @@ async function check(name, run) {
             }
           }
         }
-        await page.waitForTimeout(500);
+        for (let k = 0; k < 8 && !(await done()) && await page.locator('.round b').innerText() === before; k++) await page.waitForTimeout(250);
       }
       ok(/Fixed with/.test(await page.locator('.round b').innerText()), `round ${round + 1} is not solved`);
       await page.click('.round .main');
