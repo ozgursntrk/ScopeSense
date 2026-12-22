@@ -1,7 +1,7 @@
 from django.urls import include, path
 from django.views.generic import TemplateView
 
-from lab import rc_preview, views
+from lab import rc_preview, teach, views
 from lab.tutor import api as tutor
 
 urlpatterns = [
@@ -12,8 +12,11 @@ urlpatterns = [
     path("api/tutor/hear/", tutor.hear),
     path("api/tutor/say/", tutor.say),
     path("api/tutor/game/", tutor.play),
+    path("api/tutor/drawing/<int:pk>/", tutor.drawing),
     path("api/tutor/<slug:key>/ask/", tutor.ask),
     path("api/tutor/<slug:key>/<slug:action>/", tutor.lab),
+    path("api/teach/", teach.home),
+    path("api/teach/<int:pk>/<slug:action>/", teach.change),
     path("api/login/", views.Login.as_view()),
     path("api/validation/",views.validation),
     path("api/labs/", views.labs),

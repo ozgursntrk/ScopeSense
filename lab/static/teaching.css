@@ -1,0 +1,32 @@
+/* The instructor's workshop in the clothes of the rest of the app. Loaded last, for staff only. */
+@font-face { font-family: Bricolage; src: url(bench/fonts/bricolage.woff2) format('woff2'); font-weight: 200 800; font-display: swap; }
+body.teaching { --green: #16242b; --ink: #16242b; --muted: #52655f; --line: #bccdb8; --blue: #16242b; background: #e6eee2; font-family: Bricolage, system-ui, sans-serif; font-size: 16px; }
+.teaching .top { background: #e6eee2; border-bottom: 1.5px solid var(--ink); }
+.teaching .top > div { max-width: none; height: 64px; padding: 0 28px; }
+.teaching main { max-width: 1320px; padding: 26px 28px 60px; }
+.teaching .brand { background: none; border: 0; color: var(--ink); padding: 0; font-size: 19px; font-weight: 680; letter-spacing: -.02em; }
+.teaching .brand:hover { background: none; } .teaching .brand svg { display: none; }
+.teaching .brand::before { content: ''; width: 30px; height: 30px; background: url(bench/mark.svg) center / contain no-repeat; }
+.teaching :is(h1, h2, h3) { font-weight: 640; letter-spacing: -.015em; line-height: 1.12; }
+.teaching .tag { text-transform: none; letter-spacing: 0; font-size: 14.5px; font-weight: 500; color: var(--muted); }
+.teaching :is(button, .btn) { background: var(--ink); color: #f6f9f3; border: 1.5px solid var(--ink); border-radius: 8px; min-height: 44px; font-weight: 540; }
+.teaching :is(button, .btn):hover { background: #2a3d46; }
+.teaching :is(button.alt, .alt.btn) { background: none; color: var(--ink); } .teaching button.alt:hover { background: rgb(22 36 43 / .08); }
+.teaching button.text { background: none; border: 0; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+.teaching button.small { min-height: 38px; font-size: 14.5px; }
+.teaching .tabs button { background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: var(--muted); }
+.teaching .tabs button.active { color: var(--ink); border-color: var(--ink); }
+.teaching .switch button { border: 0; color: var(--muted); background: none; } .teaching .switch button.active { color: var(--ink); background: #fff; }
+.teaching :is(input, select, textarea) { border: 1.5px solid var(--ink); border-radius: 8px; background: #fff; }
+.teaching label { font-size: 15px; font-weight: 540; } .teaching :is(small, .sub) { font-size: 14.5px; }
+.teaching .card { border: 1.5px solid var(--ink); border-radius: 10px; box-shadow: none; background: #f6f9f3; }
+.teaching :is(.screen, .miniwrap) { background: #0c1619; border-color: #0c1619; border-radius: 9px; box-shadow: none; }
+.teaching .pill { background: none; border: 1.5px solid var(--ink); color: var(--ink); font-size: 14px; padding: 2px 11px; }
+.teaching .inside { background: #14724a; color: #fff; border: 1.5px solid #14724a; } .teaching .borderline { background: #ffd23f; color: var(--ink); border: 1.5px solid var(--ink); }
+.teaching .outside { background: #c9331a; color: #fff; border: 1.5px solid #c9331a; }
+.teaching .note { background: #e6eee2; color: var(--ink); border-radius: 8px; } .teaching .note.warn { background: #ffe68f; color: var(--ink); }
+.teaching .tile { background: #e6eee2; border-radius: 8px; } .teaching .stripe { background: var(--line); } .teaching .stripe div { background: var(--ink); }
+.teaching pre { background: #e6eee2; } .teaching summary { color: var(--ink); }
+.teaching :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.teaching #toast { background: var(--ink); color: #f6f9f3; }
+.home-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 540; color: var(--ink); text-underline-offset: 4px; }
