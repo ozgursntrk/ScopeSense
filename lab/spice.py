@@ -23,6 +23,8 @@ MODELS = {
     "QPNP": "PNP(Is=1e-14 Bf=120 Vaf=60)",
     "MN": "NMOS(Level=1 Vto=1.4 Kp=0.01)",
     "MP": "PMOS(Level=1 Vto=-1.4 Kp=0.01)",
+    # A 4.7 V zener for the regulator lab. Soft knee, 8 ohms once it conducts.
+    "DZ4V7": "D(Is=1e-14 N=1 Rs=8 Bv=4.66 Ibv=5m Nbv=4)",
 }
 # Equivalent standard JEDEC/industry parts mapped transparently to calibrated built-in models.
 # Specialty diodes (Zener, Schottky, LED) are deliberately NOT aliased to plain silicon diodes.
@@ -329,7 +331,7 @@ def circuit(net, cfg, *, clamp_opamp=True):
     return "\n".join(lines), out, f, a
 
 
-def deck(net, cfg, lt=False, *, cycles=12, relaxed=False):
+def deck(net, cfg, lt=False, *, cycles=12, relaxed=False, every=False):
     lines, out, f, a = circuit(net, cfg, clamp_opamp=not lt)
     if lt:
         lines = re.sub(r"DC \S+ AC 1 SIN\(([^)]+)\)", r"SINE(\1) AC 1", lines)
@@ -338,6 +340,7 @@ def deck(net, cfg, lt=False, *, cycles=12, relaxed=False):
         return f"ScopeSense\n{lines}\n.tran 0 {cycles / f:.12g} 0 {1 / (f * 256):.12g}\n.end\n"
     nodes, drive = probes(net, cfg)
     start = max(0, cycles - 4)
+    more = "".join(f" v({n})" for n in nodes) if every else ""
     opts = (
         "\n.options gmin=1e-10 rshunt=1e12 reltol=3e-3 method=gear gminsteps=20 srcsteps=20"
         if relaxed
@@ -352,7 +355,7 @@ wrdata op.tsv {" ".join("v(" + n + ")" for n in nodes)}
 ac dec 30 {f / 1000:.12g} {1000 * f:.12g}
 wrdata ac.tsv real(v({out})) imag(v({out}))
 tran {1 / (f * 256):.12g} {cycles / f:.12g} {start / f:.12g}
-wrdata tran.tsv v({out}) {drive}
+wrdata tran.tsv v({out}) {drive}{more}
 quit
 .endc
 .end
@@ -541,7 +544,10 @@ def _ngspice_hint(log_path):
 
 
 class SpiceRunner:
-    def __init__(self):
+    """`every` also returns the wave of each node, for a drawing that shows the whole circuit alive."""
+
+    def __init__(self, every=False):
+        self.every, self.everywhere = every, None
         self.exe = os.getenv("NGSPICE") or shutil.which("ngspice") or str(HOME / "ngspice_fftw.exe")
 
     def _run_once(self, net, cfg, cycles, *, relaxed=False):
@@ -549,7 +555,7 @@ class SpiceRunner:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root / "lab.cir").write_text(
-                deck(net, cfg, cycles=cycles, relaxed=relaxed), encoding="ascii"
+                deck(net, cfg, cycles=cycles, relaxed=relaxed, every=self.every), encoding="ascii"
             )
             log_path = root / "batch.log"
             try:
@@ -566,7 +572,8 @@ class SpiceRunner:
                 nodevals = np.loadtxt(root / "op.tsv", ndmin=2)[0, 1:]
                 bias = dict(zip(nodes, map(float, nodevals), strict=True))
                 freq, re_, im = np.loadtxt(root / "ac.tsv", ndmin=2).T
-                t, y, vin = np.loadtxt(root / "tran.tsv", ndmin=2).T
+                t, y, vin, *rest = np.loadtxt(root / "tran.tsv", ndmin=2).T
+                self.everywhere = (t, dict(zip(nodes, rest, strict=False)))
                 if (
                     len(t) < 128
                     or np.max(np.abs(y)) > 1e12
@@ -666,6 +673,9 @@ class SpiceRunner:
             "ac": np.column_stack([freq, gain, phase]).round(9).tolist(),
         }
         result["ee"] = ee_checks(rows, bias, result)
+        if self.every:
+            t, waves = self.everywhere
+            result["everywhere"] = {n: np.interp(start + x, t, v) for n, v in waves.items()}
         return result
 
 

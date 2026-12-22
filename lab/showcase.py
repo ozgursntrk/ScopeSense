@@ -152,3 +152,14 @@ def key_for(lab, keys=SHOWCASE_KEYS):
                 return None
         return key
     return None
+
+
+def bench_key(lab):
+    """The taught circuit this approved lab contains, alone or as part of a larger lab, or None.
+
+    It only names the content. Whether a student may explore it is up to the policy of the lab.
+    """
+    config = getattr(lab, "config", None)
+    if not lab.published or not lab.author.is_staff or not isinstance(config, dict) or config.get("archived"):
+        return None
+    return next((key for key in BENCH_KEYS if matches_identity(lab, _SPECS[key])), None)

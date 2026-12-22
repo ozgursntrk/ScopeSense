@@ -7,4 +7,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 RUN useradd --create-home scope && mkdir -p /state && chown scope:scope /state
 USER scope
-CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py demo && waitress-serve --port=8471 scope.wsgi:application"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py demo && python manage.py manuals && waitress-serve --port=8471 scope.wsgi:application"]
