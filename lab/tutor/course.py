@@ -114,12 +114,15 @@ class LabCircuit(Circuit):
 
     def _parts(self):
         parts = {}
-        for name, pins, _ in self.rows:
+        for name, pins, model in self.rows:
             if name in HIDDEN:
                 continue
             a, b, c = ([_place(p) for p in pins] + ["", ""])[:3]
             if name == self.source and self.moving:
                 parts[name] = {"name": f"Signal source {name}", "is": "The signal you feed in."}
+                continue
+            if model.upper().startswith("DZ"):
+                parts[name] = {"name": f"Zener diode {name}", "is": f"It holds a steady voltage between {b} and {a}, as long as some current is left for it."}
                 continue
             parts[name] = {"name": f"{KINDS[name[0]]} {name}", "is": WHAT[name[0]].format(a=a, b=b, c=c)}
         parts["out"] = {"name": "Output", "is": "The point the lab asks you to measure, against ground."}
@@ -139,6 +142,19 @@ class LabCircuit(Circuit):
         s = self.settings(values)
         return _solve(self.net, json.dumps(self.cfg, sort_keys=True), tuple(sorted(s.items())), self.first)
 
+    @property
+    def handy(self):
+        """Can a hand be the signal? Only where the output depends on the input of this moment, not on the past."""
+        return self.moving and not any(n[0] in "CL" for n, _, _ in self.rows if n not in HIDDEN)
+
+    def sweep(self, values):
+        """Every node for every input voltage, from one very slow ngspice ramp."""
+        s = self.settings(values)
+        far = next((min(p.high, 3 * p.nominal) for p in self.params if p.id == "amplitude"), self.cfg.get("amplitude", 1))
+        cfg = {**self.cfg, "amplitude": max(far, s.get("amplitude", 0)), "frequency": 1, "waveform": "triangle"}
+        items = tuple(sorted((k, v) for k, v in s.items() if k not in ("amplitude", "frequency")))
+        return _sweep(self.net, json.dumps(cfg, sort_keys=True), items)
+
     def chips(self):
         """Three things worth asking here, built from the parts."""
         turn = self.params[0] if self.params else None
@@ -150,6 +166,7 @@ class LabCircuit(Circuit):
         return {
             **super().describe(),
             "chips": self.chips(),
+            "handy": self.handy,
             "generic": True,
             "moving": self.moving,
             "source": self.source,
@@ -159,15 +176,26 @@ class LabCircuit(Circuit):
         }
 
 
+def _with(net, change):
+    return "\n".join(" ".join([n, *pins, repr(change[n.lower()]) if n.lower() in change else v]) for n, pins, v in parse(net))
+
+
+@lru_cache(maxsize=128)
+def _sweep(net, config, items):
+    sim = SpiceRunner(every=True).run(_with(net, dict(items)), json.loads(config))
+    drive, out = np.asarray(sim["drive"])[:, 1], np.asarray(sim["wave"])[:, 1]
+    order, grid = np.argsort(drive, kind="stable"), np.linspace(drive.min(), drive.max(), 81)
+    read = lambda w: np.interp(grid, drive[order], np.asarray(w)[order]).round(4).tolist()  # noqa: E731
+    return {"from": float(grid[0]), "to": float(grid[-1]), "out": read(out), "nodes": {n: read(w) for n, w in sim["everywhere"].items()}}
+
+
 @lru_cache(maxsize=512)
 def _solve(net, config, items, first):
     cfg, change = json.loads(config), dict(items)
     for name in ("amplitude", "frequency"):
         if name in change:
             cfg[name] = change.pop(name)
-    changed = "\n".join(
-        " ".join([n, *pins, repr(change[n.lower()]) if n.lower() in change else v]) for n, pins, v in parse(net)
-    )
+    changed = _with(net, change)
     sim = SpiceRunner(every=True).run(changed, cfg)
     vin, out = _period(sim["drive"]), _period(sim["wave"])
     a = float(cfg.get("amplitude", 1))
@@ -184,6 +212,12 @@ def _solve(net, config, items, first):
             facts |= {"gain_db": _r(sim["gain"], 3), "gain_times": _r(10 ** (sim["gain"] / 20), 3), "phase_deg": _r(sim["phase"], 3)}
     facts |= {f"rest_{n}_v": _r(v) for n, v in sim["nodes"].items() if n != cfg.get("output") and abs(v) > 1e-3}
     facts |= {f"{d['name'].lower()}_region": d["region"] for d in sim["ee"]["devices"]}
+    level = {n: float(np.mean(w)) for n, w in sim["everywhere"].items()} | {"0": 0.0}
+    for n, pins, v in parse(changed):  # the average current in every resistor, by Ohm's law on ngspice's voltages
+        if n[0] == "R" and n not in HIDDEN and pins[0] in level and pins[1] in level and scalar(v) > 0:
+            facts[f"current_in_{n.lower()}_ma"] = _r(abs(level[pins[0]] - level[pins[1]]) / scalar(v) * 1000, 3)
+    band = sim.get("band") or {}
+    facts |= {f"half_power_{k}_hz": _r(band[k], 3) for k in ("low", "high") if isinstance(band.get(k), int | float)}
     metric, label = first
     unit = {"vpp": "Vpp", "gain": "dB", "phase": "°", "frequency": "Hz"}.get(metric, "V")
     return {

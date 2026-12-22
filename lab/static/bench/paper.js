@@ -120,6 +120,26 @@ export class Paper {
     this.host.parentElement.style.setProperty('--x0', `${this.x0}px`);
   }
 
+  // Your hand gets a scale of its own if its volts are small on this paper, like a second scope channel.
+  get handScale() {
+    const [lo, hi] = this.limits, [a, b] = this.handRange;
+    return (b - a) / (hi - lo) > 0.6 ? null : [a, b];
+  }
+
+  get handRange() {
+    if (this.lab.key === 'bjt-bias') return [0, 3.4];
+    if (this.draw.general) return this.transfer ? [this.transfer.from, this.transfer.to] : [-1, 1];
+    const most = this.draw.hand(this.values);
+    return [-most, most];
+  }
+
+  Yin(v) {
+    const own = this.mode === 'hand' && this.handScale;
+    if (!own) return this.Y(v);
+    const room = (this.bottom - this.top) * 0.88;
+    return (this.top + this.bottom) / 2 + room / 2 - ((v - own[0]) / (own[1] - own[0])) * room;
+  }
+
   Y(v) {
     const [lo, hi] = this.limits;
     return this.bottom - ((v - lo) / (hi - lo)) * (this.bottom - this.top);
@@ -152,7 +172,7 @@ export class Paper {
   live(vin, dt) { // your hand is the input: solve the same circuit in real time
     const v = this.values;
     if (this.lab.key === 'rc-lowpass') {
-      const tau = v.r * 1e-7 * 1000;
+      const tau = v.r * 1e-7 * this.draw.slow;
       this.y += (vin - this.y) * (1 - Math.exp(-dt / tau));
       return { in: vin, out: this.y, i: ((vin - this.y) / v.r) * 1000, e: 0 };
     }
@@ -172,9 +192,10 @@ export class Paper {
       return { in: vin, out: this.y, i: vin, e: 0 };
     }
     const t = this.transfer;
-    if (!t) return { in: vin, out: 10, i: 0, e: 0 };
+    if (!t) return { in: vin, out: this.draw.general ? 0 : 10, i: 0, e: 0 };
     const x = clamp(((vin - t.from) / (t.to - t.from)) * (t.out.length - 1), 0, t.out.length - 1.001);
     const k = Math.floor(x), f = x - k, m = (a) => a[k] + (a[k + 1] - a[k]) * f, out = m(t.out);
+    if (t.nodes) return { in: vin, out, i: 0, e: 0, n: Object.fromEntries(Object.entries(t.nodes).map(([n, a]) => [n, m(a)])) };
     return { in: vin, out, i: ((10 - out) / v.rc) * 1000, e: m(t.e) };
   }
 
@@ -192,7 +213,7 @@ export class Paper {
       }
       if (this.old) s.old = this.sample(this.old, this.phase).out;
     } else if (this.mode === 'hand') {
-      this.hand += (this.want - this.hand) * (1 - Math.exp(-dt / 0.035));
+      this.hand += (this.want - this.hand) * (1 - Math.exp(-dt / 0.05));
       s = this.live(this.hand, dt);
     } else if (this.mode === 'wiggle' || this.mode === 'scope') {
       this.hand = this.sim.in[0] + (this.mode === 'scope' ? 0.2 : 0.3) * Math.sin((2 * Math.PI * this.t) / 1.9);
@@ -295,14 +316,15 @@ export class Paper {
     this.mode = mode; this.old = null; this.release();
     if ([was, mode].some((m) => m === 'scope' || m === 'desk')) this.size();
     if (mode === 'hand') {
-      this.want = this.hand = this.lab.key === 'bjt-bias' ? this.sim.in[0] : 0;
-      this.y = 0; this.recurve();
+      const [a, b] = this.handRange;
+      this.want = this.hand = this.lab.key === 'bjt-bias' ? this.sim.in[0] : (a + b) / 2;
+      this.y = 0; this.recurve(); this.history = [];
     }
   }
 
   setHand(f) { // -1 (bottom) to 1 (top)
-    if (this.lab.key === 'bjt-bias') this.want = clamp((f + 1) / 2, 0, 1) * 3.4;
-    else this.want = clamp(f, -1, 1) * this.draw.hand(this.values);
+    const [a, b] = this.handRange;
+    this.want = a + ((clamp(f, -1, 1) + 1) / 2) * (b - a);
   }
 
   hold(at = 'here') {
@@ -397,13 +419,13 @@ export class Paper {
 
   tick(now) {
     if (this.dead) return;
-    const dt = Math.min(0.05, (now - this.last) / 1000);
+    const dt = Math.min(this.mode === 'hand' ? 0.2 : 0.05, (now - this.last) / 1000);
     this.last = now;
     if (this.built < 1) {
       this.built = clamp((now - this.buildAt) / this.buildFor, 0, 1);
       if (this.built === 1) this.front.classList.remove('building');
     } else if (!this.held && !document.hidden) {
-      const n = this.mode === 'generator' ? 3 : 1;
+      const n = this.mode === 'generator' ? 3 : Math.ceil(dt / 0.02) || 1;
       for (let k = 0; k < n && !this.held; k++) {
         const before = this.phase;
         this.step(dt / n);
@@ -447,14 +469,14 @@ export class Paper {
 
     // traces, newest at the pens
     const h = this.history;
-    const trace = (get) => {
+    const trace = (get, Y = (v) => this.Y(v)) => {
       c.beginPath();
       let on = false;
       for (let k = h.length - 1; k >= 0; k--) {
         if (h[k].t > now + 1e-6) continue;
         const v = get(h[k]), x = x1 - (now - h[k].t) * SPEED;
         if (v === undefined) on = false;
-        else { if (on) c.lineTo(x, this.Y(v)); else c.moveTo(x, this.Y(v)); on = true; }
+        else { if (on) c.lineTo(x, Y(v)); else c.moveTo(x, Y(v)); on = true; }
         if (x < x0) break;
       }
     };
@@ -465,7 +487,7 @@ export class Paper {
     const wash = c.createLinearGradient(0, this.Y(top), 0, this.Y(-top));
     for (const k of [1, 0.5, 0.15, 0, -0.15, -0.5, -1]) wash.addColorStop((1 - k) / 2, voltColor(k));
     trace((q) => q.old); c.strokeStyle = voltColor(0, 0.5); c.lineWidth = 2; c.setLineDash([3, 7]); c.stroke(); c.setLineDash([]);
-    trace((q) => q.in); c.strokeStyle = SOFT; c.lineWidth = 1.75; c.stroke();
+    trace((q) => q.in, (v) => this.Yin(v)); c.strokeStyle = SOFT; c.lineWidth = 1.75; c.stroke();
     trace((q) => q.out); c.strokeStyle = wash; c.lineWidth = 4.5; c.stroke();
     c.restore();
     if (!this.narrow && !still) { // the old end of the paper fades away
@@ -520,7 +542,7 @@ export class Paper {
 
     // probe leads run around the paper to the pens
     const lead = (name, v, color, width, r) => {
-      const { from, side } = this.draw.leads[name], y = this.Y(v), a = P(from), up = side === 'top' || this.narrow;
+      const { from, side } = this.draw.leads[name], y = name === 'in' ? this.Yin(v) : this.Y(v), a = P(from), up = side === 'top' || this.narrow;
       const rail = this.narrow ? this.top - (name === 'in' ? 12 : 24) : up ? (name === 'in' ? 13 : 27) : H - 11;
       const d = up ? 1 : -1, q = 14, end = x1 + (name === 'in' ? 9 : 0);
       c.strokeStyle = color; c.lineWidth = width; c.beginPath(); c.moveTo(...a);
@@ -534,6 +556,11 @@ export class Paper {
       c.fillStyle = color; c.beginPath(); c.arc(...P(from), width + 2.5, 0, 7); c.fill();
       c.beginPath(); c.arc(x1, y, r, 0, 7); c.fill();
       if (name === 'in') { c.beginPath(); c.arc(x1, y, r - 2.5, 0, 7); c.fillStyle = '#f6f9f3'; c.fill(); }
+      if (name === 'in' && this.mode === 'hand' && !this.narrow) {
+        c.font = '600 15px Bricolage, sans-serif'; c.textAlign = 'right'; c.textBaseline = 'middle';
+        const text = `Your hand ${v < -0.005 ? '−' : ''}${Math.abs(v).toFixed(Math.abs(v) < 10 ? 2 : 1)} V`, w = c.measureText(text).width, ty = y < this.top + 40 ? y + 26 : y - 26;
+        c.fillStyle = '#f6f9f3e6'; c.fillRect(x1 - 26 - w, ty - 12, w + 12, 24); c.fillStyle = INK; c.fillText(text, x1 - 20, ty); c.textAlign = 'left';
+      }
     };
     if (this.mode === 'scope') this.cables(c, P);
     else if (!bare && this.draw.leads.out) {

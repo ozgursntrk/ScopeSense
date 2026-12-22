@@ -29,7 +29,8 @@ export function modesOf(shelf, meta, lab) {
   return [...questions, ...(meta.taught ? [['learn', 'Learn']] : []), ['try', 'Try'], ...(lab.scope ? [['scope', 'Scope']] : []), ...(meta.taught ? [['play', 'Play']] : []), ...measure, ['report', 'Report']];
 }
 const HAND = { // what the tutor says when you become the signal, then when the camera finds you
-  'rc-lowpass': ['You are the signal now. Move slowly, then shake it. Watch what gets through.', 'I can see your hand. Slow first, then fast.'],
+  any: ['You are the signal now. Move up and down, and watch the output.', 'I can see your hand. Move it slowly, from the bottom to the top.'],
+  'rc-lowpass': ['You are the signal now. Move slowly, then a little faster. Watch what gets through.', 'I can see your hand. Slow first, then fast.'],
   'diode-halfwave': ['You are the signal now. Try to pull the output below zero.', 'I can see your hand. Now pull it down, below zero.'],
   'bridge-reservoir': ['You are the signal now. Pump it up and down. Every push tops up the tank.', 'I can see your hand. Pump it, then stop and watch the tank drain.'],
   'bjt-bias': ['Your hand holds the base now. Find the spot where the output gets stuck.', 'I can see your hand. Raise it slowly until the output sticks.'],
@@ -69,14 +70,15 @@ export class LabView {
         <p class="head"><span></span><b></b></p>
         <p class="pace"></p>
         <button type="button" class="run" hidden>Let it run</button>
-        <canvas class="cam" width="200" height="150" hidden></canvas></div>
+        <canvas class="cam" width="264" height="198" hidden></canvas></div>
       <div class="tray"></div></section>`);
     this.stage = this.node.querySelector('.stage'); this.tray = this.node.querySelector('.tray');
     this.run = this.node.querySelector('.run'); this.cam = this.node.querySelector('.cam');
     this.run.onclick = () => this.paper.release();
   }
 
-  mount(mode) {
+  mount(mode, hush = false) {
+    this.hush = hush;
     this.paper = new Paper(this.node.querySelector('.sheet'), this.lab, {
       onPart: (part) => this.card(part),
       onHold: (on) => { this.run.hidden = !on; },
@@ -86,6 +88,7 @@ export class LabView {
     this.tutor.level = this.tutor.level || 'simple';
     if (this.sim) this.meter = setInterval(() => this.head(), 120);
     this.go(mode, true);
+    this.hush = false;
   }
 
   leave() {
@@ -107,12 +110,14 @@ export class LabView {
     if (this.asking !== ask) return;
     this.values = sim.settings; this.sim = sim;
     this.paper.show(sim, sim.settings, { keepOld });
-    if (this.key === 'bjt-bias' && this.paper.mode !== 'generator') await this.needTransfer();
+    if ((this.key === 'bjt-bias' && this.paper.mode !== 'generator') || (this.lab.generic && this.paper.mode === 'hand')) await this.needTransfer();
     this.sound?.rewire();
     this.scope?.refresh().catch((e) => notify(e.message));
     this.syncSliders(); this.head();
     if (this.mathBox) this.fillMath();
   }
+
+  get handy() { return !this.lab.generic || this.lab.handy; }
 
   async needTransfer() { this.paper.transfer = await call(`tutor/${this.key}/transfer`, { settings: this.values }); }
 
@@ -141,7 +146,7 @@ export class LabView {
       value.textContent = `${this.key === 'opamp-integrator' && s.out < -0.005 ? '−' : ''}${Math.abs(s.out).toFixed(2)} V`;
     }
     const slow = p.slowed;
-    this.stage.querySelector('.pace').textContent = p.mode === 'sound' ? 'Real speed' : p.mode === 'guess' || p.mode === 'mystery' || p.mode === 'scope' || p.mode === 'desk' || (this.lab.generic && !this.lab.moving) ? '' : this.key === 'bjt-bias' && p.mode === 'generator' ? '' : `Slowed ${(+slow.toPrecision(2)).toLocaleString('en-US')} times`;
+    this.stage.querySelector('.pace').textContent = p.mode === 'sound' ? 'Real speed' : p.mode === 'guess' || p.mode === 'mystery' || p.mode === 'scope' || p.mode === 'desk' || (this.lab.generic && !this.lab.moving) ? '' : (this.key === 'bjt-bias' && p.mode === 'generator') || (this.lab.generic && p.mode === 'hand') ? '' : `Slowed ${(+slow.toPrecision(2)).toLocaleString('en-US')} times`;
   }
 
   // ---- modes
@@ -168,7 +173,8 @@ export class LabView {
       else this.tray.append(mode === 'learn' ? this.learnTray() : mode === 'try' ? this.tryTray() : mode === 'scope' ? this.scopeTray() : this.playTray());
     };
     if (document.startViewTransition && !first) { const t = document.startViewTransition(swap); t.ready.catch(() => {}); t.finished.catch(() => {}); } else swap();
-    if (desk) {
+    if (this.hush) { this.told.add(mode); if (mode === 'scope') { this.quietScope = true; this.openScope(); } } // the tutor is about to say something else
+    else if (desk) {
       const [say, clip] = SAYS[mode][this.exam ? 1 : 0];
       this.tutor.say(this.record.closed ? this.gone : say, { clip, quiet: this.exam || this.told.has(mode), chips: this.exam ? [] : this.chips() });
       this.told.add(mode);
@@ -222,6 +228,9 @@ export class LabView {
   onHandIn() { this.record.data = null; const mode = this.mode; this.mode = null; this.onProgress?.(); this.go(mode, true); }
 
   showCard() { labCard(this, this.name); this.tutor.say(debrief(this), { chips: this.chips() }); }
+
+  // Something the last answer makes possible, offered once.
+  takeOffer() { const p = this.pending; this.pending = null; return p ? [p] : []; }
 
   chips() {
     return CHIPS[this.key] || this.lab.chips || [];
@@ -353,9 +362,9 @@ export class LabView {
 
   tryTray() {
     const bjt = this.key === 'bjt-bias';
-    const sources = this.lab.generic ? [] : [['generator', bjt ? 'At rest' : 'Generator'], ...(bjt ? [['wiggle', 'Small signal']] : []), ['hand', 'Your hand'], ...(VOICE[this.key] ? [['voice', 'A voice']] : [])];
+    const sources = this.lab.generic ? (this.lab.handy ? [['generator', 'Generator'], ['hand', 'Your hand']] : []) : [['generator', bjt ? 'At rest' : 'Generator'], ...(bjt ? [['wiggle', 'Small signal']] : []), ['hand', 'Your hand'], ...(VOICE[this.key] ? [['voice', 'A voice']] : [])];
     const t = el(`<div class="try">
-      ${this.lab.generic ? '' : `<div class="sources" role="group" aria-label="Where the signal comes from">${sources.map(([id, n]) => `<button type="button" data-source="${id}" aria-pressed="${id === 'generator'}">${n}</button>`).join('')}</div>`}
+      ${!sources.length ? '' : `<div class="sources" role="group" aria-label="Where the signal comes from">${sources.map(([id, n]) => `<button type="button" data-source="${id}" aria-pressed="${id === 'generator'}">${n}</button>`).join('')}</div>`}
       <div class="sliders">${this.lab.params.map((p) => this.slider(p)).join('')}</div>
       <div class="extra"></div></div>`);
     t.querySelectorAll('[data-source]').forEach((b) => { b.onclick = () => this.source(b.dataset.source); });
@@ -420,7 +429,7 @@ export class LabView {
     this.node.dataset.source = id;
     if (id === 'generator') { this.paper.setMode('generator'); this.usualExtra(); return; }
     if (id === 'voice' && !VOICE[this.key]) { this.source('hand'); return; }
-    if (this.key === 'bjt-bias') await this.needTransfer();
+    if (this.key === 'bjt-bias' || (this.lab.generic && id === 'hand')) await this.needTransfer();
     if (id === 'wiggle') { this.paper.setMode('wiggle'); this.usualExtra(); this.tutor.say('A small wiggle on the base becomes a big one at the collector, upside down.', { chips: this.chips() }); return; }
     if (id === 'hand') {
       this.paper.setMode('hand');
@@ -428,7 +437,7 @@ export class LabView {
       b.onclick = () => this.camera(b);
       this.extra.innerHTML = '';
       this.extra.append(b);
-      this.tutor.say(HAND[this.key][0], { clip: `${this.key}-hand`, chips: this.chips() });
+      this.tutor.say((HAND[this.key] || HAND.any)[0], { clip: `${HAND[this.key] ? this.key : 'any'}-hand`, chips: this.chips() });
       return;
     }
     this.voiceSource();
@@ -437,19 +446,19 @@ export class LabView {
   async camera(b) {
     if (this.eye) { this.eye.stop(); this.eye = null; this.paper.camera = false; this.cam.hidden = true; b.textContent = 'Use my camera'; return; }
     b.disabled = true; b.textContent = 'Starting the camera';
-    const eye = new HandCamera(this.cam, (y) => {
-      this.cam.classList.toggle('lost', y === null);
-      if (y === null) return;
+    const eye = new HandCamera(this.cam, (y, seen) => {
+      this.cam.classList.toggle('lost', !seen);
+      if (!eye.seen) return;
       if (!eye.found1) {
         eye.found1 = true;
-        this.tutor.say(HAND[this.key][1], { chips: this.chips() });
+        this.tutor.say((HAND[this.key] || HAND.any)[1], { chips: this.chips() });
       }
       this.paper.setHand(y);
     });
     try {
       await eye.start();
       this.eye = eye; this.paper.camera = true; this.cam.hidden = false; b.textContent = 'Back to the mouse';
-      this.tutor.say('Hold one open hand up to the camera. The picture stays on this computer.', { quiet: true, chips: this.chips() });
+      if (!eye.found1) this.tutor.say('Hold one open hand up to the camera, then move it up and down. The picture stays on this computer.', { quiet: true, chips: this.chips() });
     } catch (e) { eye.stop(); this.tutor.say(e.message, { quiet: true }); b.textContent = 'Use my camera'; }
     b.disabled = false;
   }
@@ -638,7 +647,8 @@ export class LabView {
   async perform(actions, { lesson = false } = {}) {
     let keepOld = false, handled = false;
     for (const a of actions) {
-      if (a.mode) { this.go(a.mode); handled = true; }
+      if (a.mode) { this.hush = true; this.go(a.mode); this.hush = false; handled ||= 'moved'; }
+      if (a.book) this.pending = { label: 'Write it down', run: () => { this.noted = a.book; this.go('measure'); } };
       if (a.build) this.paper.build();
       if (a.ghost) keepOld = true;
       if (a.point) this.paper.point(a.point, a.note);
@@ -651,7 +661,7 @@ export class LabView {
       if (a.play) this.paper.release();
       if (a.wiggle && this.key === 'bjt-bias') { await this.needTransfer(); this.paper.setMode('wiggle'); }
       if (a.math) this.openMath();
-      if (a.offer) this.pending = a.offer;
+      if (a.offer) this.pending = { label: a.offer.label, run: () => this.prove(a.offer) };
       if (a.lesson) { if (a.lesson !== 'resume') this.lessonAt = 0; this.play(); handled = true; }
       if (a.source) { this.source(a.source); handled = true; }
       if (a.oral) { this.startOral(); handled = true; }

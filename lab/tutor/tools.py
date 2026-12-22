@@ -27,6 +27,9 @@ class Context:
     turns: list = field(default_factory=list)
     missing: str = ""  # the idea this student left out last time
     scope: dict | None = None  # the settings of the practice scope while it is open
+    world: object = None  # every lab and this student's record
+    page: str = ""  # the page the student is on
+    arrived: tuple = ()  # the place a go_to just opened, and whether it was named as a whole lab
 
     @property
     def facts(self):
@@ -53,11 +56,12 @@ class Tool:
 
 class ChangePart(Tool):
     name = "change_part"
-    what = "Set one part to a new value and run ngspice. Gives the numbers before and after."
+    what = "Set one adjustable part to a new value and run ngspice. param is its short name in adjustable, value is in base units, so 2.2 kilohms is 2200."
     uses = ("param", "value")
 
     def run(self, ctx, call):
         p = next((p for p in ctx.circuit.params if p.id == call.get("param")), None)
+        p = p or next((q for q in ctx.circuit.params if str(call.get("param")).lower() in (q.label.lower(), q.part.lower())), None)
         if p is None or call.get("value") is None:
             raise ValueError("Choose one of the adjustable parts and a value.")
         wanted = float(call["value"])
@@ -107,24 +111,28 @@ class FindValue(Tool):
 
 class PointAt(Tool):
     name = "point_at"
-    what = "Run the highlighter over one part or node so the student sees what you mean."
+    what = "Run the highlighter over one part so the student sees what you mean. part is a name from parts."
     uses = ("part",)
 
     def run(self, ctx, call):
-        part = call.get("part")
-        if part not in ctx.circuit.parts:
+        part = call.get("part") or call.get("query")
+        part = next((k for k, v in ctx.circuit.parts.items() if str(part).lower() in (k.lower(), v["name"].lower())), None)
+        if part is None:
             raise ValueError("That part is not in this circuit.")
         return Step(f"Pointed at {ctx.circuit.parts[part]['name']}", {}, [{"point": part}])
 
 
 class CheckReading(Tool):
     name = "check_reading"
-    what = "Judge a voltage the student measured. Finds common mix-ups."
+    what = "Check a value the student says they measured. Finds common mix-ups. value is in base units."
     uses = ("value",)
 
     def run(self, ctx, call):
         if getattr(ctx.circuit, "generic", False):
-            raise ValueError("Readings of this circuit are checked on the Measure page.")
+            if ctx.world is None:
+                raise ValueError("Readings of this circuit are checked on the Measure page.")
+            r = ctx.world.judge(ctx.circuit.key, float(call["value"]), ctx.question)
+            return Step("Compared your number with ngspice", {"reading": float(call["value"]), "verdict": "fits" if r["fits"] else "off", "meaning": r["say"]}, [{"book": [r["row"], float(call["value"])]}])
         r = check(ctx.circuit, ctx.values, float(call["value"]))
         return Step(
             "Compared the reading with every node",
@@ -215,18 +223,36 @@ class Show(Tool):
         return Step(self.label, {}, [dict(self.action)])
 
 
-class OpenLab(Tool):
-    name = "open_lab"
-    what = f"Open a lab. query is one of {', '.join(CIRCUITS)}."
-    uses = ("query",)
+class GoTo(Tool):
+    name = "go_to"
+    what = (
+        "Open a lab or a circuit. query is its id, like 5 or 5.2, taken from labs. page is optional and opens that page. "
+        "Leave query out to open another page of the circuit on screen."
+    )
+    uses = ("query", "page")
     needs_lab = False
 
     def run(self, ctx, call):
-        circuit = CIRCUITS.get(call.get("query"))
-        if circuit is None:
-            raise ValueError(f"Choose one of {', '.join(CIRCUITS)}.")
-        ctx.circuit, ctx.values = circuit, circuit.settings()
-        return Step(f"Opened {circuit.title}", {}, [{"lab": circuit.key}])
+        page, query = call.get("page") or "", call.get("query")
+        if page == "learn":
+            page = "study"
+        if not query or (ctx.world is None and query not in CIRCUITS):
+            if ctx.circuit is None or not page:
+                raise ValueError("Say which lab.")
+            return Step(f"Opened {page}", {}, [{"mode": page}])
+        if ctx.world is None:
+            place, key, title = None, query, CIRCUITS[query].title
+        else:
+            place = ctx.world.at(query) or ctx.world.code(query)
+            if place is None or not place.key:
+                raise ValueError("That lab is not open for practice.")
+            key, title = place.key, place.title
+            ctx.arrived = (place, call.get("whole", "." not in str(query) and query != place.key))
+        if ctx.circuit is not None and key == ctx.circuit.key:
+            return Step(f"Opened {page}" if page else "", {}, [{"mode": page}] if page else [])
+        ctx.circuit = ctx.world.circuit(place) if place else CIRCUITS[key]
+        ctx.values, ctx.scope = ctx.circuit.settings(), None
+        return Step(f"Opened {title}", {}, [{"lab": key, **({"page": page} if page else {})}])
 
 
 TOOLS = {
@@ -237,7 +263,7 @@ TOOLS = {
         PointAt(),
         CheckReading(),
         ReadHandout(),
-        OpenLab(),
+        GoTo(),
         ScopeMeasure(),
         ScopeSet(),
         ScopeLook(),
@@ -253,6 +279,7 @@ TOOLS = {
         Show("start_viva", "Start the lab viva: a spoken exam for two lab partners.", "Opened the lab viva", {"viva": True}),
         Show("find_the_fault", "Start the fault hunt: one hidden fault, two measurements.", "Hid a fault", {"fault": True}),
         Show("beat_the_net", "Start the student versus neural network game.", "Opened the waveform game", {"net": True}),
+        Show("start_study", "Start a guided study session on the circuit on screen.", "Started a study session", {"mode": "study"}),
         Show("enter_reading", "Open the table where the student types readings and gets them checked.", "Opened your readings", {"mode": "measure"}),
         Show("open_prelab", "Open the questions that come before the lab.", "Opened the pre-lab", {"mode": "prelab"}),
         Show("open_report", "Open the report of this lab.", "Opened the report", {"mode": "report"}),

@@ -240,3 +240,16 @@ class BodeStudioSession(models.Model):
             )
         ]
         indexes = [models.Index(fields=["experiment", "updated_at"])]
+
+
+class StudyNote(models.Model):
+    """What the tutor remembers about one student and one circuit after a Study session."""
+
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    lab = models.ForeignKey(Experiment, related_name="study_notes", on_delete=models.CASCADE)
+    missing = models.CharField(max_length=160, blank=True)  # the idea that was not there yet
+    log = models.JSONField(default=list)  # one entry per finished session
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["student", "lab"], name="one_note_per_lab")]

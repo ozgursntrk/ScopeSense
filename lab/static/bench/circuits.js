@@ -42,6 +42,7 @@ export const DRAWINGS = {
     loops: [{ path: [[70, 222], [70, 110], [340, 110], [340, 330], [70, 330], [70, 222]], flow: (s) => s.i / 1.4, n: 16 }],
     probes: { in: [70, 140], out: [340, 145], i: [200, 110] },
     hand: () => 1,
+    slow: 1800, // a calm wave of the hand is already fast for this filter
   },
   'diode-halfwave': {
     view: shared.view,

@@ -139,7 +139,7 @@ async function check(name, run) {
   });
 
   await check('the tutor opens a lab from the home screen, or from another circuit, and starts teaching', async () => {
-    await page.goto(`${url}#/`); await page.waitForSelector('.shelf');
+    await page.goto(`${url}#/`); await page.waitForSelector('.shelf'); await page.waitForTimeout(700);
     await ask('teach me how a diode works');
     await page.waitForSelector('.lab[data-key="diode-halfwave"]');
     await until(/a diode, a resistor/);

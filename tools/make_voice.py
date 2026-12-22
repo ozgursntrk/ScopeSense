@@ -20,9 +20,11 @@ OUT = ROOT / "lab/static/bench/voice"
 
 
 def main(model, voices):
+    import django
     import soundfile
     from kokoro_onnx import Kokoro
 
+    django.setup()
     from lab.tutor.lessons import speakers, spoken_lines, starting_lines
     from lab.tutor.speech import aloud, digest
 

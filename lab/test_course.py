@@ -138,13 +138,13 @@ class LabCircuitTests(SimpleTestCase):
         self.assertIn("zener", self.ask("Zener", "why?")["say"])
         self.assertEqual(self.ask("Zener", "I measured 4.6 volts")["actions"], [{"mode": "measure"}])
         self.assertIn("fixed", self.ask("Zener", "set the frequency to 2 kHz")["say"])
-        self.assertIn("no lesson", self.ask("Zener", "teach me")["say"])
+        self.assertIn({"mode": "study"}, self.ask("Zener", "teach me")["actions"])
         self.assertEqual(self.ask("Emitter-stabilized", "measure the output")["actions"], [{"mode": "measure"}])
         self.assertIn("7.41", self.ask("Emitter-stabilized", "what is the output")["say"])
 
     def test_the_model_is_not_offered_tools_that_do_not_work_here(self):
         c = next(c for n, c in self.circuits.items() if "Zener" in n)
-        offered = agent._tool_lines(Context(circuit=c, values=c.settings()))
+        offered = " ".join(t.name for t in agent._tools(Context(circuit=c, values=c.settings())))
         self.assertNotIn("play_lesson", offered)
         self.assertIn("change_part", offered)
 

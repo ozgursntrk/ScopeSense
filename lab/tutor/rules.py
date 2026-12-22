@@ -160,6 +160,13 @@ def quantity(text):
     return found
 
 
+def measured(text):
+    """The reading in "I got 0.19 volts at 1.2k": the first number with volts, or the first number."""
+    all_of = [m for m in re.finditer(NUMBER, text) if not re.search(r"[a-z]$", text[: m.start()])]
+    m = next((m for m in all_of if (m[3] or "").startswith("v")), all_of[0] if all_of else None)
+    return float(m[1].replace(",", ".")) * SCALE.get(m[2] or "", 1e-3 if m[2] == "m" else 1) if m else None
+
+
 def general(ctx):
     """A circuit without a hand-made lesson. Its words come from its own parts."""
     return ctx.circuit is not None and getattr(ctx.circuit, "generic", False)
@@ -175,23 +182,47 @@ def param_for(ctx, text, unit=""):
     return next((p for p, words in options.items() if re.search(words, text)), None)
 
 
+# "Open experiment 5", "take me to the comparator", "I want to learn about diodes", "next circuit".
+GO = (
+    r"^\W*(?:please |ok(?:ay)? |so |now |hey |can you |could you |would you |can we |let'?s |i(?: want| need| would like|'d like) to |just )*"
+    r"(open|go(?: back)?(?: to)?|take me(?: back)?(?: to)?|bring me|bring up|switch to|jump to|move (?:on )?to|start|show me|see|do|try|"
+    r"learn|study|practi[cs]e|work on|teach me|next|previous)\b"
+)
+STUDY = r"learn|study|teach|practi[cs]e"
+PAGE_WORDS = (("prelab", r"pre.?lab"), ("scope", r"\bscope\b|oscilloscope"), ("report", r"\breport\b"), ("measure", r"\breadings?\b|\bmeasure"))
+
+
+def travel(ctx, t):
+    """A plan if the sentence is an order to open another lab or circuit. A question is not an order."""
+    go = re.match(GO, t)
+    if not go or re.search(r"\bwhy\b|\bcompar|differen|\bwhen\b|\bif\b", t) or (re.search(r"\bhow\b|\bwhat\b", t) and not re.search(r"teach me|learn", t)):
+        return None
+    if ctx.world is None:  # only the five taught circuits exist
+        key = next((key for key, words in LABS if re.search(words, t)), None)
+        here = getattr(ctx.circuit, "key", None)
+        if key is None or key == here or (here and not general(ctx)) or (here and not re.search(STUDY, go[1])):
+            return None
+        plan = [{"tool": "go_to", "query": key}]
+        return [*plan, {"tool": "play_lesson"}] if re.search(STUDY, go[1]) else plan
+    here = getattr(ctx.circuit, "key", None)
+    place, whole = ctx.world.find(t, here)
+    if place is None or (place.key == here and here):
+        return None
+    if here and whole and not re.search(r"\b(experiment|lab|exp)s?\b", t) and not re.search(STUDY + r"|open|go|take|switch", go[1]):
+        return None  # "show me the transistor" means the one on this paper
+    page = next((name for name, words in PAGE_WORDS if re.search(words, t)), "study" if re.search(STUDY, go[1]) else "")
+    trip = {"tool": "go_to", "query": place.code, "page": page, "whole": whole}
+    return [trip, {"tool": "play_lesson"}] if page == "study" and place.taught else [trip]
+
+
 def command(ctx):
     """A plan for a clear order, or None. These never need a language model."""
     t = digits(ctx.question)
     call = lambda tool, **k: {"tool": tool, **k}  # noqa: E731
     yes_no = re.match(r"\s*(is|are|does|do|did|was|will|isn't|doesn't)\b", t)
-    if ctx.circuit is None:
-        for key, words in LABS:
-            if re.search(words, t):
-                plan = [call("open_lab", query=key)]
-                if re.search(r"teach|explain|lesson|learn|how|why|what", t):
-                    plan.append(call("play_lesson"))
-                return plan
-        return None
-    if general(ctx) and re.search(r"teach me|\blesson", t):
-        key = next((key for key, words in LABS if re.search(words, t)), None)
-        if key:  # another circuit has the lesson they want
-            return [call("open_lab", query=key), call("play_lesson")]
+    trip = travel(ctx, t)
+    if trip or ctx.circuit is None:
+        return trip
     if re.search(r"\bviva\b|both of us|(question|examine|ask|test) (us|me and|both)|oral exam", t):
         return [call("no_lesson_yet" if general(ctx) else "start_viva")]
     if not scope.works(ctx.circuit) and re.search(r"\b(scope|oscilloscope|measure)\b", t):
@@ -202,9 +233,9 @@ def command(ctx):
         return [call("scope_turn", **details) if tool == "scope_set" else call(tool, **details)]
     got = quantity(t)
     if got and re.search(r"\b(measured?|read|reading|got|get|see|scope (says|shows))\b", t) and re.search(r"\bi\b|scope|my", t):
-        return [call("enter_reading" if general(ctx) else "check_reading", value=got[0])]
+        return [call("enter_reading" if general(ctx) and ctx.world is None else "check_reading", value=measured(t))]
     if got and yes_no and re.search(r"right|correct|ok\b|okay|normal|expected|good", t):
-        return [call("enter_reading" if general(ctx) else "check_reading", value=got[0])]
+        return [call("enter_reading" if general(ctx) and ctx.world is None else "check_reading", value=measured(t))]
     if got and re.search(r"find|which|what (value|resist)|need|want|so that|give|make|set|get", t):
         for words, param, fact in GOALS.get(ctx.circuit.key, ()):
             if re.search(words, t):
@@ -252,15 +283,20 @@ def command(ctx):
         (r"teach me|lesson|explain (this|the) (circuit|lab)|how does (this|it) work|from the (start|beginning)", "play_lesson"),
     ):  # fmt: skip
         if re.search(words, t) and not (wonders and tool not in ("play_lesson", "show_math")):
-            return [call("no_lesson_yet" if general(ctx) and tool in TAUGHT else tool)]
+            return [call("start_study" if general(ctx) and tool in STUDY_INSTEAD else "no_lesson_yet" if general(ctx) and tool in TAUGHT else tool)]
     return None
 
 
-# What only the five taught circuits can do.
+STUDY_INSTEAD = {"play_lesson", "resume_lesson", "quiz_me", "draw_a_guess"}
+# What only a circuit with an animated lesson can do.
 TAUGHT = {"play_lesson", "resume_lesson", "show_math", "hand_signal", "hear_it", "quiz_me", "draw_a_guess", "find_the_fault", "start_viva"}
 NO_ANSWER = "I don't have a good answer to that. Ask me what a part does, or why the output looks like this."
 NOT_YET = "This circuit has no lesson of its own yet. Move a slider, open the scope, or ask me why something happens."
 PAGES = {
+    "study": "Let's work through it together.",
+    "try": "Move a slider, and watch what happens.",
+    "scope": "Here is a scope, wired to this circuit.",
+    "play": "Three ways to find out if you really get it.",
     "measure": "Type what you measured. I'll tell you if it fits.",
     "prelab": "These questions come before you build anything.",
     "report": "Write down what you found. The report collects your numbers.",
@@ -289,7 +325,7 @@ def after(ctx, steps):
         if last.get("lesson") == "resume":
             return "Where were we."
         if "lab" in last:
-            return f"Here is the {ctx.circuit.title}. It is already running."
+            return ctx.world.welcome(*ctx.arrived) if ctx.world and ctx.arrived else f"Here is the {ctx.circuit.title}. It is already running."
         return {
             "lesson": "Let's walk through it.",
             "math": "Here is the math, with your numbers in it.",
@@ -357,6 +393,21 @@ def about(ctx):
     return ctx.circuit.why[0] or f"{ctx.circuit.summary} Right now, {name[0].lower() + name[1:]} is {h['value']:g} {UNIT[h['unit']]}."
 
 
+def _measured(ctx, t):
+    """Currents, gain and the state of a transistor, straight from the last ngspice run."""
+    f = ctx.facts
+    part = re.search(r"current.*\b(r[a-z0-9]{0,4})\b", t)
+    if part and f"current_in_{part[1]}_ma" in f:
+        return f"On average, {f[f'current_in_{part[1]}_ma']:.3g} milliamps flow through {part[1].upper()}."
+    if re.search(r"how (big|much|large|high) is the gain|what('s| is) the gain", t) and "gain_db" in f:
+        return f"The gain is {f['gain_db']:g} decibels. That makes the output {f['gain_times']:g} times the input."
+    if re.search(r"saturat|region|triode|cut.?off|active", t) and re.search(r"\bis\b|which|right now", t):
+        state = next(((k[:-7].upper(), v) for k, v in f.items() if k.endswith("_region")), None)
+        if state:
+            return f"{state[0]} rests in {str(state[1]).lower()} right now. That is what ngspice says for these values."
+    return None
+
+
 def topic(ctx):
     """An answer to a question, or None."""
     if ctx.circuit is None:
@@ -390,7 +441,7 @@ def topic(ctx):
         h = ctx.circuit.run(ctx.values)["headline"]
         return "out", f"The {h['label'].lower()} is {h['value']:g} {UNIT[h['unit']]}.", ""
     if general(ctx):
-        say = plain.meaning(t)
+        say = _measured(ctx, t) or plain.meaning(t)
         if say:
             return {}, say, ""
         here = r"\b(this|it|output|load|circuit|wave|swing|gain|flat|clip|drops?|falls?|rises?|changes?|stays?|bend|cut|late|shift)\b"
@@ -437,7 +488,7 @@ def small_talk(ctx):
         return "Ask me why something happens, tell me to change a part, or give me a reading to judge."
     wonders = re.search(r"lower than|^(why|how|does|do|is|are)\b", t)
     if ctx.circuit and not wonders and re.search(r"\b(set|change|make|increase|decrease|raise|lower|double|halve|swap|replace)\b", t):
-        if general(ctx) and not param_for(ctx, t):
+        if general(ctx) and not param_for(ctx, t) and quantity(t):
             names = [p.label if p.label.isupper() or p.label[-1].isdigit() else f"the {p.label.lower()}" for p in ctx.circuit.params]
             return f"That part is fixed in this lab. You can change {' and '.join([', '.join(names[:-1]), names[-1]] if len(names) > 1 else names)}."
         words, answer = FIXED.get(ctx.circuit.key, (r"(?!)", ""))

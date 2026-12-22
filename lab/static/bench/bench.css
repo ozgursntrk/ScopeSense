@@ -135,7 +135,7 @@ button.icon svg { width: 24px; height: 24px; }
 .pace { position: absolute; right: 84px; bottom: 20px; font-size: 14px; color: var(--soft); pointer-events: none; }
 .run { position: absolute; right: 250px; bottom: 7px; background: var(--sheet); }
 .cam.lost { border-style: dashed; opacity: .75; }
-.cam { position: absolute; left: calc(var(--x0, 50%) + 30px); top: 62px; width: 176px; height: 132px; border: 1.5px solid var(--ink); border-radius: 10px; background: var(--ink); }
+.cam { position: absolute; left: calc(var(--x0, 50%) + 30px); top: 62px; width: 240px; height: 180px; border: 1.5px solid var(--ink); border-radius: 10px; background: var(--ink); }
 .partcard { position: absolute; z-index: 3; width: 256px; display: grid; gap: 10px; padding: 14px 16px 16px; background: var(--sheet); border: 1.5px solid var(--ink); border-radius: 10px; animation: pop .22s var(--ease); }
 .partcard h3 { font-size: 18px; }
 @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.97); } }

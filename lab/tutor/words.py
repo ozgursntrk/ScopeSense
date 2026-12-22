@@ -25,6 +25,7 @@ GLOSSARY = [
     (r"\bbias\b|operating point|\bq.?point", "The bias is where a transistor rests while no signal comes in."),
     (r"saturat", "Saturated means the transistor is fully open. More base current changes nothing."),
     (r"collector|emitter|\bbase\b", "A transistor has three legs. A small current into the base controls a large current from the collector to the emitter."),
+    (r"\bgm\b|transconduct", "It tells you how much the output current changes when the input voltage moves by one volt. More of it means more gain."),
     (r"\bgain\b", "Gain is how many times bigger the output is than the input."),
     (r"op.?amp|operational", "An op-amp compares its two inputs, and moves its output until they match."),
     (r"\bload\b", "The load is whatever uses the output. Here a resistor stands in for it."),

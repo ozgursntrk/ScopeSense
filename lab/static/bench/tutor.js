@@ -150,12 +150,14 @@ export class Tutor {
         return;
       }
       const r = await call(lab ? `tutor/${lab}/ask` : 'tutor/ask', {
-        text, level: this.level === 'engineer' ? 'engineer' : 'simple', turns: this.turns.slice(-4), ...(lab ? { settings: this.scene.settings(), scope: this.scene.scopeState?.(), missing: this.scene.recall?.().missing?.idea } : {}),
+        text, level: this.level === 'engineer' ? 'engineer' : 'simple', turns: this.turns.slice(-8), page: this.scene?.mode || '', ...(lab ? { settings: this.scene.settings(), scope: this.scene.scopeState?.(), missing: this.scene.recall?.().missing?.idea } : {}),
       });
       if (this.turn !== turn) return;
       this.turns.push(`Student: ${text}`, `Tutor: ${r.say}`);
-      const handled = await this.perform(r.actions);
-      if (!handled) await this.say(r.say, { clip: r.clips?.say, steps: r.steps, more: r.more, source: r.source, chips: this.scene?.chips?.() });
+      const own = r.chips?.length ? r.chips : null;
+      const handled = await this.perform(r.actions); // 'moved' means another page is open now, and the answer still counts
+      const offer = this.scene?.takeOffer?.() || [];
+      if (!handled || handled === 'moved') await this.say(r.say, { clip: r.clips?.say, steps: r.steps, more: r.more, source: r.source, chips: [...offer, ...(own || this.scene?.chips?.() || [])] });
       this.scene?.onAnswered?.();
     } catch (e) { if (this.turn === turn) this.say(e.message, { quiet: true }); }
   }

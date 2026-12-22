@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import re
 import threading
 import time
 from datetime import date
@@ -14,7 +15,7 @@ LOCK = threading.Lock()
 
 
 class BrainError(Exception):
-    pass
+    rest = None  # seconds until it is worth asking again, if the service said so
 
 
 class Brain:
@@ -22,6 +23,7 @@ class Brain:
 
     name = ""
     rest = 60  # seconds to leave a failing brain alone
+    deep = False  # has a bigger model for the few questions that deserve one
 
     def __init__(self):
         self.down_until = 0
@@ -32,14 +34,14 @@ class Brain:
     def think(self, system, user, schema):
         raise NotImplementedError
 
-    def ask(self, system, user, schema):
+    def ask(self, system, user, schema, deep=False):
         try:
-            answer = self.think(system, user, schema)
+            answer = self.think(system, user, schema, **({"deep": True} if deep and self.deep else {}))
             if not isinstance(answer, dict):
                 raise BrainError("not an object")
             return answer
         except (requests.RequestException, KeyError, IndexError, TypeError, ValueError, BrainError) as ex:
-            self.down_until = time.monotonic() + self.rest
+            self.down_until = time.monotonic() + (getattr(ex, "rest", None) or self.rest)
             raise BrainError(f"{self.name}: {type(ex).__name__}") from ex
 
     @property
@@ -50,7 +52,13 @@ class Brain:
 class Gemini(Brain):
     name = "Gemini"
     url = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
+    deep = True
     models = "gemini-flash-lite-latest,gemini-3.1-flash-lite"  # each has its own free quota
+    big = "gemini-flash-latest"  # few free calls a day, so only Study uses it
+
+    def __init__(self):
+        super().__init__()
+        self.cool = {}  # model name: when its quota is worth another try
 
     @property
     def limit(self):
@@ -77,15 +85,21 @@ class Gemini(Brain):
             and self._usage() < self.limit
         )
 
-    def _post(self, parts, config, system=None):
-        names = [m.strip() for m in (os.getenv("GEMINI_TUTOR_MODEL") or self.models).split(",") if m.strip()]
+    def _post(self, parts, config, system=None, deep=False):
+        chosen = (os.getenv("GEMINI_STUDY_MODEL") or self.big) + "," if deep else ""
+        names = [m.strip() for m in (chosen + (os.getenv("GEMINI_TUTOR_MODEL") or self.models)).split(",") if m.strip()]
         for name in names:
+            if time.monotonic() < self.cool.get(name, 0):
+                continue
             try:
                 return self._send(name, parts, config, system)
             except requests.HTTPError as ex:  # over its quota, unknown, or busy: the next one may work
-                if name == names[-1] or ex.response is None or ex.response.status_code not in (404, 429, 500, 503):
+                if ex.response is None or ex.response.status_code not in (404, 429, 500, 503):
                     raise
-        raise BrainError("no Gemini model is set")
+                self.cool[name] = time.monotonic() + _patience(ex.response)
+        error = BrainError("every Gemini model is out of its quota for now")
+        error.rest = max(1, min((self.cool.get(n, 0) for n in names), default=60) - time.monotonic())
+        raise error
 
     def _send(self, name, parts, config, system):
         self._usage(1)
@@ -102,12 +116,13 @@ class Gemini(Brain):
         r.raise_for_status()
         return "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"])
 
-    def think(self, system, user, schema):
+    def think(self, system, user, schema, deep=False):
         return json.loads(
             self._post(
                 [{"text": user}],
-                {"temperature": 0.2, "responseMimeType": "application/json", "responseSchema": _upper(schema)},
+                {"temperature": 0.3, "responseMimeType": "application/json", "responseSchema": _upper(schema)},
                 system,
+                deep,
             )
         )
 
@@ -121,6 +136,15 @@ class Gemini(Brain):
             {"temperature": 0},
         )  # fmt: skip
         return text.strip().strip('"')
+
+
+def _patience(response):
+    """How long to leave a model alone: what the service asks for, an hour once the day is used up."""
+    text = response.text if response.content else ""
+    if response.status_code == 404 or "PerDay" in text:
+        return 3600
+    wait = re.search(r'"retryDelay":\s*"(\d+(?:\.\d+)?)s"', text)
+    return min(120, float(wait[1]) + 1) if wait else 20
 
 
 def _upper(schema):
@@ -161,7 +185,7 @@ class Qwen(Brain):
                 "stream": False,
                 "think": False,
                 "keep_alive": "30m",
-                "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 400},
+                "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 500},
             },
             timeout=(1.5, 45),
         )
@@ -173,12 +197,12 @@ GEMINI, QWEN = Gemini(), Qwen()
 BRAINS = [GEMINI, QWEN]
 
 
-def first(system, user, schema):
-    """(answer, brain name) from the first brain that works, or (None, '')."""
+def first(system, user, schema, deep=False):
+    """(answer, brain name) from the first brain that works, or (None, ''). `deep` prefers a bigger model."""
     for brain in BRAINS:
         if brain.available:
             try:
-                return brain.ask(system, user, schema), brain.name
+                return brain.ask(system, user, schema, deep), brain.name
             except BrainError:
                 continue
     return None, ""

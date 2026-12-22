@@ -100,7 +100,7 @@ export async function measureSheet(view, host) {
   };
   view.fillReadings = fill;
   if (view.noted) { // a number the student brought from the practice scope
-    const [metric, value] = view.noted, row = d.readings.findIndex((f) => f.metric === metric && !f.setting && !f.frequency);
+    const [where, value] = view.noted, row = typeof where === 'number' ? where : d.readings.findIndex((f) => f.metric === where && !f.setting && !f.frequency);
     view.noted = null;
     if (row >= 0) { const input = list.children[row].querySelector('input'); input.value = value; input.focus(); }
   }

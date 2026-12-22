@@ -248,38 +248,36 @@ class AgentTests(SimpleTestCase):
         with patch.object(brains, "BRAINS", [brain]):
             return agent.answer(ctx(circuit, question)), brain
 
-    def test_model_uses_a_tool_then_answers(self):
+    def test_one_call_acts_and_answers_and_the_number_comes_from_ngspice(self):
         r, brain = self.ask(
             "I wonder about a narrower pipe, could you demonstrate",
-            {"tool": "change_part", "param": "r", "value": 2200},
-            {"tool": "answer", "say": "The output drops to 1.17 volts."},
+            {"do": [{"tool": "change_part", "param": "r", "value": 2200}], "say": "Less charge gets in before the input turns around.", "next": ["Why is it late?"]},
         )
-        self.assertEqual(r["source"], "Script")
+        self.assertEqual((r["source"], len(brain.seen)), ("Script", 1))
         self.assertIn({"set": {"r": 2200}}, r["actions"])
-        self.assertIn("tools_used", brain.seen[1])
+        self.assertRegex(r["say"], r"1\.17.*Less charge")
+        self.assertEqual(r["chips"], ["Why is it late?"])
 
-    def test_invented_numbers_are_sent_back(self):
-        r, brain = self.ask(
-            "tell me something",
-            {"tool": "answer", "say": "The output is 3.3 volts."},
-            {"tool": "answer", "say": "The output is 1.69 volts."},
-        )
+    def test_a_sentence_with_an_invented_number_is_dropped(self):
+        r, _ = self.ask("tell me something", {"do": [], "say": "The output is 3.3 volts. It follows the input a little late."})
+        self.assertEqual(r["say"], "It follows the input a little late.")
+
+    def test_an_answer_of_only_invented_numbers_is_asked_again(self):
+        r, brain = self.ask("tell me something", {"do": [], "say": "The output is 3.3 volts."}, {"do": [], "say": "The output is 1.69 volts."})
         self.assertIn("1.69", r["say"])
-        self.assertIn("3.3", brain.seen[1]["note"])
+        self.assertIn("nobody gave you", brain.seen[1]["note"])
 
     def test_stubborn_model_is_replaced(self):
-        r, _ = self.ask("why is it late?", *[{"tool": "answer", "say": "It is 77 volts."}] * 8)
+        r, _ = self.ask("why is it late?", *[{"do": [], "say": "It is 77 volts."}] * 8)
         self.assertEqual(r["source"], agent.SOURCE_RULES)
         self.assertNotIn("77", r["say"])
 
     def test_bad_tool_calls_do_not_crash(self):
         r, _ = self.ask(
             "hmm",
-            {"tool": "change_part", "param": "nope", "value": 1},
-            {"tool": "point_at", "part": "Z9"},
-            {"tool": "answer", "say": "Look at the capacitor."},
+            {"do": [{"tool": "change_part", "param": "nope", "value": 1}, {"tool": "point_at", "part": "Z9"}, {"tool": "fly"}, "x"], "say": "Look at the capacitor."},
         )
-        self.assertEqual(r["say"], "Look at the capacitor.")
+        self.assertEqual((r["say"], r["actions"]), ("Look at the capacitor.", []))
 
     def test_units_in_words(self):
         allowed = agent.known_numbers(ctx(RC, ""), [])
@@ -298,15 +296,14 @@ class AgentTests(SimpleTestCase):
                 raise ValueError("no")
 
         broken = Broken()
-        with patch.object(brains, "BRAINS", [broken, Script({"tool": "answer", "say": "Hello."})]):
+        with patch.object(brains, "BRAINS", [broken, Script({"do": [], "say": "Hello."})]):
             self.assertEqual(agent.answer(ctx(RC, "hmm"))["say"], "Hello.")
         self.assertFalse(broken.available)
 
-    def test_a_model_that_repeats_itself_is_asked_to_finish(self):
+    def test_the_same_move_twice_runs_once(self):
         again = {"tool": "change_part", "param": "r", "value": 2200}
-        r, brain = self.ask("which part here is the warm one, roughly", again, again, {"tool": "answer", "say": "The resistor."})
-        self.assertEqual((len(r["steps"]), r["say"]), (1, "The resistor."))
-        self.assertIn("already did that", brain.seen[2]["note"])
+        r, _ = self.ask("which part here is the warm one, roughly", {"do": [again, again], "say": "The resistor."})
+        self.assertEqual(len(r["steps"]), 1)
 
     def test_a_second_gemini_model_takes_over_when_the_first_is_out_of_quota(self):
         import requests
@@ -732,7 +729,7 @@ class ApiTests(Silent, APITestCase):
             for action in ("simulate", "check", "ask", "lesson", "oral"):
                 r = self.post(f"{key}/{action}", text="why", reading=1)
                 self.assertEqual(r.status_code, 403, (key, action))
-        self.assertEqual(self.post("ask", text="open the diode lab").status_code, 403)
+        self.assertNotIn("diode-halfwave", json.dumps(self.post("ask", text="open the diode lab").json()["actions"]))
         self.assertEqual({x["key"] for x in self.cards()}, {"bridge-reservoir", "bjt-bias", "opamp-integrator"})
 
     def test_recordings_are_checked(self):

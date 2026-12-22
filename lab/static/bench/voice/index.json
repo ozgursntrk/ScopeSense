@@ -1,4 +1,8 @@
 {
+"any-hand": {
+"seconds": 3.48,
+"text": "1447efc084"
+},
 "bjt-bias-again0": {
 "seconds": 5.44,
 "text": "b2158bf4f6"
@@ -563,6 +567,10 @@
 "seconds": 6.59,
 "text": "754a56a541"
 },
+"desk-play": {
+"seconds": 2.26,
+"text": "393809b90c"
+},
 "desk-prelab": {
 "seconds": 2.54,
 "text": "48624ba7b3"
@@ -570,6 +578,18 @@
 "desk-report": {
 "seconds": 3.22,
 "text": "fdec10c922"
+},
+"desk-scope": {
+"seconds": 2.3,
+"text": "67d2d7a7c9"
+},
+"desk-study": {
+"seconds": 1.51,
+"text": "d68c02bd14"
+},
+"desk-try": {
+"seconds": 2.13,
+"text": "fe703b7c3a"
 },
 "diode-halfwave-again0": {
 "seconds": 6.36,
@@ -1204,8 +1224,8 @@
 "text": "546f74b182"
 },
 "rc-lowpass-hand": {
-"seconds": 4.25,
-"text": "c228daf2ad"
+"seconds": 4.71,
+"text": "721b799e40"
 },
 "rc-lowpass-life-engineer": {
 "seconds": 5.74,
@@ -2040,70 +2060,74 @@
 "text": "990e70bd65"
 },
 "word20": {
+"seconds": 7.0,
+"text": "ebcaf319e4"
+},
+"word21": {
 "seconds": 3.35,
 "text": "617a63f6ee"
 },
-"word21": {
+"word22": {
 "seconds": 4.16,
 "text": "4298dd831d"
 },
-"word22": {
+"word23": {
 "seconds": 4.2,
 "text": "5b704d60b6"
 },
-"word23": {
+"word24": {
 "seconds": 4.99,
 "text": "ad0bb65729"
 },
-"word24": {
+"word25": {
 "seconds": 4.46,
 "text": "1184c1bb95"
 },
-"word25": {
+"word26": {
 "seconds": 5.35,
 "text": "7f57c45bf8"
 },
-"word26": {
+"word27": {
 "seconds": 4.91,
 "text": "c4aebc1d8f"
 },
-"word27": {
+"word28": {
 "seconds": 5.42,
 "text": "7f4edb70f4"
 },
-"word28": {
+"word29": {
 "seconds": 4.5,
 "text": "0c32ded731"
-},
-"word29": {
-"seconds": 3.5,
-"text": "171d73837e"
 },
 "word3": {
 "seconds": 6.31,
 "text": "07595e826a"
 },
 "word30": {
+"seconds": 3.5,
+"text": "171d73837e"
+},
+"word31": {
 "seconds": 6.91,
 "text": "b9f50e615c"
 },
-"word31": {
+"word32": {
 "seconds": 4.84,
 "text": "dff42e685c"
 },
-"word32": {
+"word33": {
 "seconds": 4.99,
 "text": "9584dac029"
 },
-"word33": {
+"word34": {
 "seconds": 5.59,
 "text": "3542a12c8e"
 },
-"word34": {
+"word35": {
 "seconds": 5.08,
 "text": "57391dd1e5"
 },
-"word35": {
+"word36": {
 "seconds": 3.41,
 "text": "1abe6911f8"
 },

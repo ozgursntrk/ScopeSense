@@ -154,13 +154,21 @@ function home() {
   tutor.say('Pick a circuit, or tell me what you want to learn.', { quiet: true, chips: [...(last ? [{ label: `Continue with ${last.c.title}`, run: () => { location.hash = at(last.l, last.c.n, 'measure'); } }] : []), 'Teach me how a diode works', 'How does a power supply work?', 'Explain the transistor'] });
   tutor.perform = async (actions) => {
     const to = actions.find((a) => a.lab);
-    if (!to) return false;
-    location.hash = `#/${to.lab}/learn`;
-    startLesson = actions.some((a) => a.lesson);
-    return true;
+    return to ? travel(to, actions) : false;
   };
 }
-let startLesson = false;
+
+// The tutor opens a lab. It answers once the lab is on screen, unless the lab has something to say itself.
+let startLesson = false, landed = null;
+async function travel(to, actions) {
+  startLesson = actions.some((a) => a.lesson);
+  const there = new Promise((ok) => { landed = ok; setTimeout(ok, 5000); });
+  location.hash = `#/${to.lab}${to.page ? `/${to.page}` : ''}`;
+  await there;
+  const rest = actions.filter((a) => a.lab !== to.lab && !a.lesson);
+  if (rest.length) await current?.perform(rest);
+  return startLesson || actions.some((a) => a.lesson) ? true : 'moved';
+}
 
 // ---- moving around
 
@@ -223,17 +231,18 @@ async function route(first) {
     const key = meta.key;
     tutor.perform = async (actions) => {
       const to = actions.find((a) => a.lab && a.lab !== key);
-      if (to) { startLesson = actions.some((a) => a.lesson); location.hash = `#/${to.lab}/learn`; return true; }
+      if (to) return travel(to, actions);
       return current.perform(actions);
     };
     view.className = 'in-lab';
     view.replaceChildren(...(nav ? [nav] : []), current.node);
     current.stage.style.viewTransitionName = 'sheet';
-    current.mount(mode);
+    current.mount(mode, !!landed);
   };
   if (first) enter(); else await change(enter);
   scrollTo(0, 0);
   if (startLesson) { startLesson = false; setTimeout(() => current?.play(), 700); }
+  landed?.(); landed = null;
 }
 
 async function refresh() { data = await call('tutor').catch(() => data); }

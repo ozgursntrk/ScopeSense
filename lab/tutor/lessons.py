@@ -317,7 +317,8 @@ ORAL = {
 }  # fmt: skip
 
 EXTRA = {
-    "rc-lowpass-hand": "You are the signal now. Move slowly, then shake it. Watch what gets through.",
+    "any-hand": "You are the signal now. Move up and down, and watch the output.",
+    "rc-lowpass-hand": "You are the signal now. Move slowly, then a little faster. Watch what gets through.",
     "diode-halfwave-hand": "You are the signal now. Try to pull the output below zero.",
     "bjt-bias-hand": "Your hand holds the base now. Find the spot where the output gets stuck.",
     "rc-lowpass-voice": "Let's send a voice through the filter. Listen to the letter S.",

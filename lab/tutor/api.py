@@ -28,8 +28,9 @@ from . import (
 )
 from .circuits import CIRCUITS
 from .tools import Context
+from .world import World
 
-FIVE_ONLY = ("transfer", "lesson", "check", "oral", "viva", "guess", "fault")
+FIVE_ONLY = ("lesson", "check", "oral", "viva", "guess", "fault")
 VOICE_INDEX = Path(__file__).resolve().parent.parent / "static/bench/voice/index.json"
 
 
@@ -122,9 +123,11 @@ def ask(request, key=None):
         pages=[str(p) for p in (labs[key].pages or [])] if key else [],
         question=str(d.get("text") or ""),
         level="engineer" if d.get("level") == "engineer" else "simple",
-        turns=[str(t)[:300] for t in turns[-4:]],
+        turns=[str(t)[:300] for t in turns[-8:]],
         missing=str(d.get("missing") or "")[:120],
         scope=scope.state(d["scope"]) if circuit and d.get("scope") else None,
+        world=World(request.user),
+        page=str(d.get("page") or "")[:12],
     )
     result = speech.voiced(agent.answer(ctx))
     if any(a.get("lab") not in (None, *labs) for a in result["actions"]):
@@ -151,6 +154,10 @@ def lab(request, key, action):
     if action == "simulate":
         values = _settings(circuit, d)
         return Response({"settings": values, **circuit.run(values)})
+    if action == "transfer" and key not in CIRCUITS:
+        if not circuit.handy:
+            raise ValueError("This circuit remembers its past, so a hand can't drive it.")
+        return Response(circuit.sweep(_settings(circuit, d)))
     if action == "transfer":
         if key != "bjt-bias":
             raise ValueError("Only the transistor lab needs this.")
