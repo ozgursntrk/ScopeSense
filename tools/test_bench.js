@@ -43,6 +43,7 @@ async function check(name, run) {
   const trouble = [], outside = [];
   page.on('pageerror', (e) => trouble.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') trouble.push(m.text()); });
+  page.on('response', (r) => { if (r.status() >= 500) trouble.push(`${r.status()} ${r.url()} ${r.request().postData()?.slice(0, 200)}`); });
   page.on('request', (r) => { if (!/^(http:\/\/127\.0\.0\.1|blob:|data:)/.test(r.url())) outside.push(r.url()); });
   const said = () => page.locator('#tutor .say').innerText();
   const head = () => page.locator('.head').innerText();
@@ -69,8 +70,9 @@ async function check(name, run) {
     await page.fill('[name=password]', 'Scope471!');
     await page.click('button[type=submit]');
     await page.waitForSelector('.shelf');
-    ok(await page.locator('.home h2').allInnerTexts().then((t) => /^Exam/.test(t[0]) && /^Practice/.test(t[1])), 'Exam and Practice are not both on the first screen');
-    ok(await page.locator('.shelf').count() === 11 && await page.locator('.runs a').count() === 35, 'expected 11 labs with 35 circuits');
+    ok(await page.locator('.home h2').allInnerTexts().then((t) => /^Study/.test(t[0]) && /^Exam/.test(t[1]) && /^Practice/.test(t[2])), 'Study, Exam and Practice are not all on the first screen');
+    ok(await page.locator('.shelf').count() === 11 && await page.locator('.runs a').count() === 37, 'expected 11 labs with 37 circuits');
+    ok(await page.locator('.sessions a').count() === 3, 'three sessions should be suggested');
     trouble.length = 0; // the refused sign-in logs one 401 or 400
     await page.click('[aria-label="Turn the voice off"]');
     await snap('home');
@@ -152,18 +154,81 @@ async function check(name, run) {
 
   for (const key of KEYS) {
     await check(`${key}: the whole lesson plays, asks, and ends`, async () => {
-      await go(`${key}/learn`);
+      await go(`${key}/study`);
       await page.click('[data-play]');
       const right = { 'rc-lowpass': 'It shrinks', 'diode-halfwave': 'A little below 5 V', 'bjt-bias': 'It falls', 'bridge-reservoir': 'It grows', 'opamp-integrator': 'They shrink' }[key];
       await page.locator('.chips button', { hasText: right }).click({ timeout: 45000 });
       await until(/exactly|yes|right/);
-      await page.locator('.chips button', { hasText: 'Be the signal' }).waitFor({ timeout: 45000 });
+      await page.locator('.chips button', { hasText: 'Next step' }).waitFor({ timeout: 45000 });
       await snap(`${key}-lesson-end`);
     });
   }
 
+  await check('Study starts with your own mistake and walks to the end', async () => {
+    const track = () => page.locator('.track').innerText().then((t) => t.replace(/\s+/g, ' ').trim()), next = () => page.locator('.part .main').click();
+    await page.goto(`${url}#/`); await page.waitForSelector('.sessions');
+    const first = page.locator('.sessions a').first();
+    ok(/You typed 0\.19/.test(await first.innerText()), await first.innerText());
+    await snap('home-study');
+    await first.click();
+    await page.waitForSelector('.fix');
+    ok(await track() === 'Fix Watch Predict Explain Alone', await track());
+    await until(/you typed 0\.19.*half of the swing/);
+    await page.fill('#fixed', '0.38'); await page.keyboard.press('Enter');
+    await until(/that one is fixed/);
+    await page.locator('.chips button', { hasText: 'Next step' }).click();
+    await page.waitForSelector('.deck');
+    await page.click('[data-step=predict]');
+    await until(/down to 100 ohms/);
+    await page.waitForSelector('.round');
+    const paper = await page.locator('.sheet').boundingBox(), x0 = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.stage')).getPropertyValue('--x0'))), x1 = paper.width - 84;
+    await page.mouse.move(paper.x + x0 + 4, paper.y + 200); await page.mouse.down();
+    for (let k = 1; k <= 40; k++) await page.mouse.move(paper.x + x0 + 4 + ((x1 - x0 - 8) * k) / 40, paper.y + 200);
+    await page.mouse.up();
+    await page.click('[data-show]');
+    await until(/only a divider is left/);
+    await page.waitForTimeout(1400); await snap('study-predict');
+    await next();
+    await until(/why can.t the zener stop that/);
+    await ask('the load takes all the current that R1 can deliver'); // typed to the tutor instead of the box
+    await page.waitForFunction(() => document.querySelectorAll('.ideas .yes').length === 1);
+    await page.fill('.oral textarea', 'The load takes all the current from R1, so no current is left for the zener.');
+    await page.click('.oral .main');
+    await page.waitForFunction(() => document.querySelectorAll('.ideas .yes').length === 2);
+    await page.locator('.chips button', { hasText: 'Next step' }).click();
+    await page.waitForSelector('.alone .task');
+    ok(await page.locator('.head').innerText().then((t) => !/\d/.test(t)), 'the paper gives the answer away');
+    await ask('can you tell me the answer?');
+    await until(/this one is yours/);
+    await page.fill('.alone input', '18'); await page.keyboard.press('Enter');
+    await until(/one more try/);
+    await page.fill('.alone input', '8.8'); await page.keyboard.press('Enter');
+    await until(/8\.85 milliamps/);
+    await snap('study-alone');
+    await next();
+    await page.waitForSelector('.recap');
+    ok(await page.locator('.recap .yes').count() === 3, await page.locator('.recap').innerText());
+    await snap('study-end');
+  });
+
+  await check('Study on a steady circuit asks with choices, and a lesson of the course plays', async () => {
+    await go('a3/1/study');
+    await page.click('[data-step=predict]');
+    await page.locator('.choose button', { hasText: 'saturates' }).click();
+    await until(/fully open/);
+    ok(await page.locator('.choose .right').count() === 1, 'the right choice is not marked');
+    await ask('quiz me');
+    await until(/how does RE keep/);
+    await go('a5/1/study');
+    await page.click('[data-play]');
+    await page.locator('.chips button', { hasText: 'Further down' }).click({ timeout: 60000 });
+    await until(/same current loses more voltage/);
+    await page.locator('.chips button', { hasText: 'Next step' }).waitFor({ timeout: 45000 });
+  });
+
   await check('two voices: the podcast version runs', async () => {
-    await go('bjt-bias/learn');
+    await go('bjt-bias/study');
+    await page.click('[data-step=lesson]');
     await page.click('[data-level=podcast]');
     await page.waitForFunction(() => document.querySelector('.did .who')?.textContent === 'Leo', null, { timeout: 15000 });
     await snap('podcast');
@@ -171,7 +236,8 @@ async function check(name, run) {
   });
 
   await check('cutting in pauses the lesson and offers the way back', async () => {
-    await go('rc-lowpass/learn');
+    await go('rc-lowpass/study');
+    await page.click('[data-step=lesson]');
     await page.click('[data-play]');
     await until(/bucket/, 15000);
     await ask('why is the output late?');
@@ -332,7 +398,7 @@ async function check(name, run) {
   });
 
   await check('zooming in on the ripple fails first, then AC coupling saves it', async () => {
-    await go('bridge-reservoir/learn');
+    await go('bridge-reservoir/study');
     await ask('measure the ripple');
     await until(/now it is gone/, 30000);
     await until(/ripple is 1\.86 volts/, 30000);
@@ -462,8 +528,8 @@ async function check(name, run) {
     ok(/Proves the output/.test(await page.locator('dialog').innerText()), 'readings missing from the lab card');
     await snap('card');
     await page.click('[data-close]');
-    await go('diode-halfwave/learn');
-    await go('rc-lowpass/learn');
+    await go('diode-halfwave/study');
+    await go('rc-lowpass/study');
     await until(/last time one idea was missing/);
   });
 
@@ -507,7 +573,7 @@ async function check(name, run) {
   await check('nothing scrolls or spills at 1280, 1366, 1536 and 1920', async () => {
     for (const [width, height] of [[1280, 720], [1366, 768], [1536, 864], [1920, 1080]]) {
       await page.setViewportSize({ width, height });
-      for (const h of ['', 'rc-lowpass/learn', 'bjt-bias/try', 'bridge-reservoir/play', 'opamp-integrator/scope', 'diode-halfwave/measure', 'a7/2/try', 'a2/4/measure', 'a4/2/scope', 'a9/1/prelab']) {
+      for (const h of ['', 'rc-lowpass/study', 'bjt-bias/try', 'bridge-reservoir/play', 'opamp-integrator/scope', 'diode-halfwave/measure', 'a7/2/try', 'a2/4/measure', 'a4/2/scope', 'a9/1/prelab']) {
         if (h) await go(h); else { await page.goto(`${url}#/`); await page.waitForSelector('.shelf'); }
         const r = await page.evaluate(() => ({ x: document.documentElement.scrollWidth - innerWidth, y: document.documentElement.scrollHeight - innerHeight, stage: document.querySelector('.stage')?.clientHeight ?? 999 }));
         ok(r.x <= 0 && r.y <= 0 && r.stage >= 300, `${width} ${h} ${JSON.stringify(r)}`);
@@ -515,7 +581,7 @@ async function check(name, run) {
       }
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const h of ['rc-lowpass/learn', 'bjt-bias/try', 'opamp-integrator/play', 'rc-lowpass/scope', 'diode-halfwave/measure', 'a2/4/prelab', 'a7/2/try']) { await go(h); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.stage').clientWidth <= innerWidth && [...document.querySelectorAll('.modes a')].every((a) => a.scrollWidth <= a.clientWidth + 1)), `390 ${h}`); await snap(`390-${h.replaceAll('/', '-')}`); }
+    for (const h of ['rc-lowpass/study', 'bjt-bias/try', 'opamp-integrator/play', 'rc-lowpass/scope', 'diode-halfwave/measure', 'a2/4/prelab', 'a7/2/try', 'a2/4/study']) { await go(h); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.stage').clientWidth <= innerWidth && [...document.querySelectorAll('.modes a')].every((a) => a.scrollWidth <= a.clientWidth + 1)), `390 ${h}`); await snap(`390-${h.replaceAll('/', '-')}`); }
     await page.setViewportSize({ width: 1366, height: 768 });
   });
 
@@ -545,7 +611,7 @@ async function check(name, run) {
     await page.waitForSelector('.teach li');
     const lab = (t) => page.locator('.teach li', { hasText: t });
     await lab('Mock exam').locator('button', { hasText: 'See the class' }).click();
-    ok(/student\s+1 of 5\s+1/.test(await page.locator('dialog').innerText()), await page.locator('dialog').innerText());
+    ok(/student\s+1 of 12\s+1/.test(await page.locator('dialog').innerText()), await page.locator('dialog').innerText());
     await page.click('[data-close]');
     await snap('teach');
     await lab('Mock exam').locator('button', { hasText: 'Release the results' }).click();
@@ -560,6 +626,31 @@ async function check(name, run) {
     await page.click('[data-mode=measure]');
     await page.waitForSelector('.rows li[data-state=right]');
     ok(/Expected 2\.79/.test(await page.locator('.desk').innerText()), 'the results are not shown');
+  });
+
+  await check('the instructor builds an exam: one sentence, new values, and students get it', async () => {
+    await signOut(); await signIn('instructor');
+    await page.click('[data-build]');
+    await page.fill('#wish', 'two circuits, a zener regulator and a mosfet'); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.paper-exam li:not([aria-busy])').length === 2);
+    await page.locator('.pick label', { hasText: 'Comparator' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.paper-exam li:not([aria-busy])').length === 3);
+    const box = page.locator('.paper-exam li').last();
+    await box.locator('[data-part=ri3]').fill('2.2k'); await page.keyboard.press('Tab');
+    await page.waitForFunction(() => /2\.2 kΩ/.test(document.querySelector('.paper-exam li:last-child [data-part=ri3]').value));
+    await box.locator('[data-part=ri3]').fill('lots'); await page.keyboard.press('Tab');
+    ok(await box.locator('[data-part=ri3]').inputValue() === '2.2 kΩ', 'a wrong value stays in the box');
+    ok(await page.locator('.picture svg .part').count() > 10, 'the drawings are missing');
+    await page.fill('.paper-exam .title', 'Spring exam');
+    await snap('exam-builder');
+    await page.click('[data-give]');
+    await page.locator('[data-list=exam] li', { hasText: 'Spring exam' }).waitFor();
+    await signOut(); await signIn('student');
+    await page.locator('.shelf.exam', { hasText: 'Spring exam' }).locator('.runs a').last().click();
+    await page.waitForSelector('#read0');
+    ok(/Generator: triangle/.test(await page.locator('.desk').innerText()), 'the generator settings are missing');
+    ok(/2\.2 kΩ/.test(await page.locator('.parts').textContent()), 'the drawing shows the old value');
+    await go('a8/1/study'); // practice on the same circuit is still open
   });
 
   await check('signing out closes everything', async () => {

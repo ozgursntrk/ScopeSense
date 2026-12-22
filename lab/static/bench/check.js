@@ -175,7 +175,9 @@ export class Oral {
     const ideas = this.score.filter(Boolean).flatMap((s) => s.ideas), heard = ideas.filter((i) => i.heard).length;
     if (ideas.length) {
       const k = this.score.findIndex((q) => q && !q.done);
-      this.lab.remember({ missing: k < 0 ? null : { question: this.questions[k].id, idea: this.score[k].ideas.find((i) => !i.heard).label.toLowerCase() } });
+      const idea = k < 0 ? '' : this.score[k].ideas.find((i) => !i.heard).label;
+      this.lab.remember({ missing: idea ? { question: this.questions[k].id, idea: idea.toLowerCase() } : null });
+      call(`tutor/${this.lab.key}/study`, { done: { explain: !idea, missing: idea } }).catch(() => {}); // Study picks it up next time
     }
     if (ideas.length) this.lab.log.push({ kind: 'oral', heard, of: ideas.length, missing: ideas.filter((i) => !i.heard).map((i) => i.label) });
     this.done();

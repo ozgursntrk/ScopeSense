@@ -377,8 +377,9 @@ def spoken_lines():
     for key, questions in ORAL.items():
         for q in questions:
             lines[f"{key}-oral-{q['id']}"] = q["q"]
-    from . import evidence, rules, scope, viva, why, words
+    from . import evidence, rules, scope, studies, viva, why, words
 
+    lines.update(studies.spoken_lines())
     lines.update({f"desk-{page}": say for page, say in rules.PAGES.items()}, **{"desk-no-lesson": rules.NOT_YET, "desk-no-answer": rules.NO_ANSWER})
     return {**lines, **scope.spoken_lines(), **viva.spoken_lines(), **words.spoken_lines(), **why.spoken_lines(), **evidence.spoken_lines()}
 

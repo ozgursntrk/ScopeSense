@@ -10,6 +10,7 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
+from ..models import StudyNote
 from ..views import allowed
 from . import (
     agent,
@@ -24,13 +25,15 @@ from . import (
     photo,
     scope,
     speech,
+    studies,
+    study,
     viva,
 )
 from .circuits import CIRCUITS
 from .tools import Context
 from .world import World
 
-FIVE_ONLY = ("lesson", "check", "oral", "viva", "guess", "fault")
+FIVE_ONLY = ("check", "oral", "viva", "guess", "fault")
 VOICE_INDEX = Path(__file__).resolve().parent.parent / "static/bench/voice/index.json"
 
 
@@ -62,7 +65,7 @@ def _settings(circuit, data):
 def _card(key, lab):
     """Everything the lab screen needs to draw one circuit and let it run."""
     circuit = course.circuit_for(key, lab)
-    card = {**circuit.describe(), "id": lab.pk, "sim": circuit.run(), "scope": scope.works(circuit)}
+    card = {**circuit.describe(), "id": lab.pk, "sim": circuit.run(), "scope": scope.works(circuit), "lesson": key in CIRCUITS or study.as_written(lab), "generator": course.generator(lab)}
     return card if key in CIRCUITS else {**card, "svg": course.sketch(circuit.net)}
 
 
@@ -88,6 +91,7 @@ def home(request):
         {
             "name": request.user.first_name or request.user.username,
             "labs": course.home(request.user),
+            "study": World(request.user).sessions_to_study(),
             "voices": voices(),
             "game": game.available(),
             "speaks": speech.can_speak(),
@@ -105,7 +109,7 @@ def drawing(request, pk):
         raise PermissionDenied("This lab is not open.")
     circuit = course.LabCircuit(lab)
     shown = {k: v for k, v in circuit.describe().items() if k in ("title", "source", "moving", "wave", "hertz", "elements", "generic")}
-    return Response({**shown, "key": f"exam{pk}", "id": pk, "question": "", "params": [], "parts": circuit.parts, "sim": None, "scope": False, "svg": course.sketch(circuit.net)})
+    return Response({**shown, "key": f"exam{pk}", "id": pk, "question": "", "params": [], "parts": circuit.parts, "sim": None, "scope": False, "svg": course.sketch(circuit.net), "generator": course.generator(lab)})
 
 
 @api_view(["POST"])
@@ -150,7 +154,7 @@ def lab(request, key, action):
         except TypeError as ex:
             raise ValueError("Choose a reading and a value.") from ex
     if key not in CIRCUITS and action in FIVE_ONLY:
-        raise ValueError("This circuit has no lesson of its own yet.")
+        raise ValueError("Only the five circuits with a longer lesson have this.")
     if action == "simulate":
         values = _settings(circuit, d)
         return Response({"settings": values, **circuit.run(values)})
@@ -163,7 +167,13 @@ def lab(request, key, action):
             raise ValueError("Only the transistor lab needs this.")
         return Response(circuit.transfer(_settings(circuit, d)["rc"]))
     if action == "lesson":
-        return Response({"steps": lessons.lesson(key, d.get("level"))})
+        if key in CIRCUITS:
+            return Response({"steps": lessons.lesson(key, d.get("level"))})
+        if not study.as_written(labs[key]):
+            raise ValueError("This circuit has no lesson yet.")
+        return Response(speech.voiced({"steps": studies.lesson(labs[key].title)}))
+    if action == "study":
+        return Response(speech.voiced(_study(request.user, circuit, labs[key], d)))
     if action == "check":
         try:
             reading = float(d.get("reading"))
@@ -217,6 +227,24 @@ def lab(request, key, action):
             return Response(faults.accuse(key, token, d["suspect"], d.get("done")))
         return Response(faults.probe(key, token, d.get("probe")))
     raise ValueError("Unknown action.")
+
+
+def _study(user, circuit, lab, d):
+    """One guided session. The plan travels with the student as a signed token, answers included."""
+    token = d.get("token")
+    if token and "text" in d:
+        return study.explain(circuit, token, d["text"])
+    if token and "value" in d:
+        return study.alone(circuit, lab, token, d["value"], d.get("tries"))
+    if token and ("points" in d or "pick" in d):
+        return study.predict(circuit, token, d.get("points"), d.get("pick"))
+    world, note = World(user), StudyNote.objects.filter(student=user, lab=lab).first()
+    if d.get("done"):
+        return study.finish(user, circuit, lab, world, d["done"] if isinstance(d["done"], dict) else {})
+    if d.get("deep"):
+        got = study.deep(circuit, lab, world, note)
+        return study.pack(circuit, *got) if got else {"steps": []}
+    return study.begin(circuit, lab, world.at(circuit.key), note)
 
 
 @api_view(["POST"])

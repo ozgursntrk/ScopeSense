@@ -212,7 +212,7 @@ def travel(ctx, t):
         return None  # "show me the transistor" means the one on this paper
     page = next((name for name, words in PAGE_WORDS if re.search(words, t)), "study" if re.search(STUDY, go[1]) else "")
     trip = {"tool": "go_to", "query": place.code, "page": page, "whole": whole}
-    return [trip, {"tool": "play_lesson"}] if page == "study" and place.taught else [trip]
+    return [trip, {"tool": "play_lesson"}] if page == "study" and place.lesson else [trip]
 
 
 def command(ctx):
@@ -283,15 +283,18 @@ def command(ctx):
         (r"teach me|lesson|explain (this|the) (circuit|lab)|how does (this|it) work|from the (start|beginning)", "play_lesson"),
     ):  # fmt: skip
         if re.search(words, t) and not (wonders and tool not in ("play_lesson", "show_math")):
-            return [call("start_study" if general(ctx) and tool in STUDY_INSTEAD else "no_lesson_yet" if general(ctx) and tool in TAUGHT else tool)]
+            if general(ctx):
+                tool = STUDY_INSTEAD.get(tool, tool) if tool != "hand_signal" or ctx.circuit.handy else "no_lesson_yet"
+                tool = "no_lesson_yet" if tool in TAUGHT else tool
+            return [call(tool)]
     return None
 
 
-STUDY_INSTEAD = {"play_lesson", "resume_lesson", "quiz_me", "draw_a_guess"}
-# What only a circuit with an animated lesson can do.
-TAUGHT = {"play_lesson", "resume_lesson", "show_math", "hand_signal", "hear_it", "quiz_me", "draw_a_guess", "find_the_fault", "start_viva"}
+STUDY_INSTEAD = {"quiz_me": "study_explain", "draw_a_guess": "study_predict"}  # outside the five, these are steps of Study
+TAUGHT = {"show_math", "hear_it", "quiz_me", "draw_a_guess", "find_the_fault", "start_viva"}  # only the five bench circuits have these
 NO_ANSWER = "I don't have a good answer to that. Ask me what a part does, or why the output looks like this."
-NOT_YET = "This circuit has no lesson of its own yet. Move a slider, open the scope, or ask me why something happens."
+NOT_YET = "Only the five bench circuits have that. Here you can study with me, move a slider, or open the scope."
+STEP_SAYS = {"predict": "Here is the pen. Draw the output you expect.", "explain": "Say it in your own words."}
 PAGES = {
     "study": "Let's work through it together.",
     "try": "Move a slider, and watch what happens.",
@@ -316,6 +319,8 @@ def after(ctx, steps):
         last = steps[-1].actions[0] if steps and steps[-1].actions else {}
         if "scope" in last:
             return SCOPE_SAYS[last["scope"]]
+        if "step" in last:
+            return STEP_SAYS[last["step"]]
         if "mode" in last:
             return PAGES[last["mode"]]
         if "untaught" in last:

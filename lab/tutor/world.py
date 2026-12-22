@@ -9,10 +9,11 @@ from ..analytics import latest
 from ..models import AssignmentProgress, Session, StudyNote
 from . import course, evidence
 from .circuits import CIRCUITS
+from .studies import as_written
 
 PAGES = {
     "prelab": "Questions to answer before building. Wrong answers get two hints, then the solution.",
-    "study": "A guided session with the tutor: fix a mistake, predict, explain back, one question alone.",
+    "study": "A guided session with the tutor: fix a mistake, watch the animated lesson, predict a change, explain it back, one question alone.",
     "try": "Sliders for the parts, with the live waves.",
     "scope": "A practice oscilloscope. The tutor can set it up, or break the settings for the student to repair.",
     "play": "Games: draw your guess, find the fault, beat the neural net.",
@@ -43,6 +44,7 @@ class Place:
         self.home, self.n, self.lab, self.key = home, n, lab, key
         self.title = (section and section.title) or lab.title
         self.taught = key in CIRCUITS
+        self.lesson = self.taught or bool(key and as_written(lab))
         self.hook = CIRCUITS[key].question if self.taught else lab.config.get("hook") or lab.summary
         self.session, self.rows = session, latest(session) if session else {}
 
@@ -198,7 +200,7 @@ class World:
         """All labs in a few hundred words."""
         return [
             {"id": h.code, "name": h.name, "about": f"{h.title}. {h.summary}"[:150],
-             "circuits": [f"{p.code} {p.title}" + (" (animated lesson)" if p.taught else "") + ("" if p.key else " (closed until the exam is handed in)") for p in h.places]}
+             "circuits": [f"{p.code} {p.title}" + ("" if p.key else " (closed until the exam is handed in)") for p in h.places]}
             for h in self.homes
         ]  # fmt: skip
 
@@ -229,7 +231,7 @@ class World:
         return {
             "circuit": f"{p.code} {p.title}", "lab": f"{p.home.name}: {p.home.title}", "page": page or "try",
             "next_circuit": next((f"{q.code} {q.title}" for q in after if q.key), "none, this is the last one"),
-            "readings_to_type": p.readings(), "prelab": p.questions(), "has_animated_lesson": p.taught,
+            "readings_to_type": p.readings(), "prelab": p.questions(), "has_animated_lesson": p.lesson,
         }  # fmt: skip
 
     def welcome(self, place, whole):
@@ -317,6 +319,26 @@ class World:
         there = [p for p in self.places if p.key and p.lab.readings]
         begun = [p for p in there if p.rows and p.right < len(p.lab.readings)]
         return next(iter(begun or [p for p in there if not p.rows]), None)
+
+
+    def sessions_to_study(self):
+        """Up to three sessions worth doing now: a wrong reading, a missing idea, something new."""
+        found, there = [], [p for p in self.places if p.key]
+        add = lambda p, kind, why: found.append({"key": p.key, "kind": kind, "title": p.title, "lab": p.home.name, "why": why})  # noqa: E731
+        for p in there:
+            bad = next((r for r in p.readings() if r["state"] == "wrong"), None) if p.rows else None
+            if bad:
+                add(p, "fix", f"You typed {bad['typed']} for {_soft(bad['row'])}. {(bad['probably'] or 'It does not fit yet.').split('. ')[0].rstrip('.')}.")
+        for p in there:
+            note = self.notes.get(p.lab.pk)
+            if note and note.missing and all(f["key"] != p.key for f in found):
+                add(p, "again", f"One idea was missing: {_soft(note.missing)}.")
+        fresh = [p for p in there if p.lab.pk not in self.notes and all(f["key"] != p.key for f in found)]
+        fresh.sort(key=lambda p: (not p.rows, not p.home.number, p.n))  # what you started, then the first circuit of each experiment
+        del found[2:]
+        for p in fresh[: 3 - len(found)]:
+            add(p, "new", p.hook)
+        return found
 
 
 METRIC_WORDS = {"vpp": r"swing|ripple|peak.to.peak|\bvpp\b", "offset": r"average|mean", "rms": r"\brms\b", "dc": r"\bdc\b|collector|output|meter", "gain": r"gain|decibel|\bdb\b", "phase": r"phase|degree", "frequency": r"hertz|\bhz\b|frequenc"}

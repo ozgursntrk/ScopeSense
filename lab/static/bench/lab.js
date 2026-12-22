@@ -1,6 +1,6 @@
 // One circuit of a lab: the paper on top, the tools of the current mode below it, the tutor underneath.
-// Every circuit has questions, sliders, a scope, readings and a report. The five taught ones also have
-// a lesson and games. In an exam only the questions, the readings and handing in are left.
+// Every circuit has questions, a study session, sliders, a scope, readings and a report. The five taught
+// ones also have games. In an exam only the questions, the readings and handing in are left.
 
 import { Game, Oral, debrief, labCard } from './check.js';
 import { Record, measureSheet, measureTray, prelabSheet, reportSheet, reportTray } from './desk.js';
@@ -11,6 +11,7 @@ import { Paper } from './paper.js';
 import { Fault, Guess } from './play.js';
 import { Fix, Scope } from './scope.js';
 import { SoundBench } from './sound.js';
+import { Study } from './study.js';
 import { Viva } from './viva.js';
 import { Recorder } from './voice.js';
 
@@ -26,7 +27,7 @@ export function modesOf(shelf, meta, lab) {
   const exam = shelf.mode === 'exam' && !shelf.released, questions = meta.asks ? [['prelab', exam ? 'Questions' : 'Prelab']] : [], measure = meta.count ? [['measure', 'Measure']] : [];
   if (exam) return [...questions, ...measure, ['report', 'Hand in']];
   if (!lab.sim) return [...questions, ...measure, ['report', 'Report']];
-  return [...questions, ...(meta.taught ? [['learn', 'Learn']] : []), ['try', 'Try'], ...(lab.scope ? [['scope', 'Scope']] : []), ...(meta.taught ? [['play', 'Play']] : []), ...measure, ['report', 'Report']];
+  return [...questions, ['study', 'Study'], ['try', 'Try'], ...(lab.scope ? [['scope', 'Scope']] : []), ...(meta.taught ? [['play', 'Play']] : []), ...measure, ['report', 'Report']];
 }
 const HAND = { // what the tutor says when you become the signal, then when the camera finds you
   any: ['You are the signal now. Move up and down, and watch the output.', 'I can see your hand. Move it slowly, from the bottom to the top.'],
@@ -152,13 +153,13 @@ export class LabView {
   // ---- modes
 
   // The first page to open: the lesson if there is one, the sliders if not, the questions in an exam.
-  get front() { return this.modes.find(([id]) => id === 'learn' || id === 'try')?.[0] || this.modes[0][0]; }
+  get front() { return this.modes.find(([id]) => id === 'study')?.[0] || this.modes[0][0]; }
 
   go(mode, first = false) {
-    if (!this.modes.some(([id]) => id === mode)) mode = this.front;
+    if (mode === 'learn' || !this.modes.some(([id]) => id === mode)) mode = this.front;
     if (mode === this.mode) return;
-    const played = this.mode === 'play' && Object.entries(this.values).some(([id, v]) => v !== this.lab.params.find((p) => p.id === id).nominal);
-    this.stopLesson(); this.endGame(); this.closeScope(); this.closeSheet(); this.quiet(); this.oral?.stop?.(); this.oral = null; this.closeCard();
+    const played = ['play', 'study'].includes(this.mode) && Object.entries(this.values).some(([id, v]) => v !== this.lab.params.find((p) => p.id === id).nominal);
+    this.stopLesson(); this.endGame(); this.closeScope(); this.closeSheet(); this.quiet(); this.oral?.stop?.(); this.oral = null; this.closeCard(); this.study?.leave();
     if (played) this.perform([{ reset: true }]);
     this.paper.point(null); this.paper.forget(); this.paper.release();
     this.mode = mode;
@@ -170,23 +171,18 @@ export class LabView {
       this.tray.innerHTML = '';
       if (this.mode !== mode) return;
       if (desk) this.openSheet(mode);
-      else this.tray.append(mode === 'learn' ? this.learnTray() : mode === 'try' ? this.tryTray() : mode === 'scope' ? this.scopeTray() : this.playTray());
+      else this.tray.append(mode === 'study' ? (this.study ||= new Study(this)).tray() : mode === 'try' ? this.tryTray() : mode === 'scope' ? this.scopeTray() : this.playTray());
     };
-    if (document.startViewTransition && !first) { const t = document.startViewTransition(swap); t.ready.catch(() => {}); t.finished.catch(() => {}); } else swap();
+    const hush = this.hush, enter = () => { swap(); if (mode === 'study' && this.mode === mode) this.study.open(hush).catch((e) => notify(e.message)); };
+    if (document.startViewTransition && !first) { const t = document.startViewTransition(enter); t.ready.catch(() => {}); t.finished.catch(() => {}); } else enter();
     if (this.hush) { this.told.add(mode); if (mode === 'scope') { this.quietScope = true; this.openScope(); } } // the tutor is about to say something else
     else if (desk) {
       const [say, clip] = SAYS[mode][this.exam ? 1 : 0];
       this.tutor.say(this.record.closed ? this.gone : say, { clip, quiet: this.exam || this.told.has(mode), chips: this.exam ? [] : this.chips() });
       this.told.add(mode);
-    } else if (mode === 'learn') {
-      const past = this.recall(), go = { label: this.lessonAt ? 'Continue the lesson' : 'Start the lesson', run: () => this.play() };
-      if (past.missing && !this.told.has('past')) {
-        this.told.add('past');
-        this.tutor.say(`Last time one idea was missing: ${past.missing.idea}. Want to try that question again?`, { quiet: true, chips: [{ label: 'Ask me again', run: () => this.startOral(past.missing.question) }, go] });
-      } else this.tutor.say(this.lab.question, { quiet: true, chips: [go, ...this.chips().slice(0, 2)] });
     } else if (mode === 'try') this.tutor.say(this.taught || this.told.has('try') ? 'Drag a slider, or tell me what to change.' : this.lab.question, { quiet: true, chips: this.chips() }), this.told.add('try');
     else if (mode === 'scope') this.openScope();
-    else this.tutor.say('Three ways to find out if you really get it.', { clip: 'play', quiet: this.told.has('play'), chips: [] }), this.told.add('play');
+    else if (mode === 'play') this.tutor.say('Three ways to find out if you really get it.', { clip: 'play', quiet: this.told.has('play'), chips: [] }), this.told.add('play');
   }
 
   // ---- the sheets for questions, readings and the report
@@ -254,14 +250,16 @@ export class LabView {
     this.playButton = t.querySelector('[data-play]');
     this.levels = t.querySelectorAll('[data-level]');
     this.levels.forEach((b) => b.setAttribute('aria-pressed', b.dataset.level === this.tutor.level));
-    this.script().then(() => this.drawDots());
+    if (!this.taught) t.querySelectorAll('.level, [data-math]').forEach((n) => n.remove()); // one way to tell it
+    this.script().then(() => this.drawDots()).catch((e) => notify(e.message));
     return t;
   }
 
   async script() {
-    if (this.steps?.level !== this.tutor.level) {
-      const { steps } = await call(`tutor/${this.key}/lesson`, { level: this.tutor.level });
-      this.steps = steps; this.steps.level = this.tutor.level;
+    const level = this.taught ? this.tutor.level : 'simple';
+    if (this.steps?.level !== level) {
+      const { steps } = await call(`tutor/${this.key}/lesson`, { level });
+      this.steps = steps; this.steps.level = level;
     }
     return this.steps;
   }
@@ -297,7 +295,10 @@ export class LabView {
   }
 
   async play() {
-    if (this.mode !== 'learn') this.go('learn');
+    if (!this.lab.lesson) { this.tutor.say('This circuit has no lesson yet. Ask me anything about it, or try the sliders.', { quiet: true, chips: this.chips() }); return; }
+    if (this.mode !== 'study') { this.hush = true; this.go('study', true); this.hush = false; await wait(0); }
+    if (this.study.at !== 'lesson') await this.study.show('lesson', { hush: true });
+    this.study.prepare();
     const turn = (this.lesson = {}), live = () => this.lesson === turn;
     const steps = await this.script();
     if (!live()) return;
@@ -310,7 +311,7 @@ export class LabView {
       this.paper.setMode('generator');
       await this.perform(s.do, { lesson: true });
       if (!live()) return;
-      const told = await this.tutor.say(s.say, { who: s.who, clip: s.voice, chips: s.ask ? [] : [{ label: 'Wait, why?', ask: `Why? You just said: ${s.say}` }] });
+      const told = await this.tutor.say(s.say, { who: s.who, clip: s.voice || s.clips?.say, chips: s.ask ? [] : [{ label: 'Wait, why?', ask: `Why? You just said: ${s.say}` }] });
       if (!live() || !told) return;
       if (s.ask) {
         const pick = await new Promise((r) => {
@@ -320,7 +321,7 @@ export class LabView {
         this.answerBy = null;
         if (!live()) return;
         const right = pick === s.ask.right;
-        if (!(await this.tutor.say(right ? s.ask.yes : s.ask.no, { clip: `${this.key}-${s.id}-${right ? 'yes' : 'no'}`, chips: [] })) || !live()) return;
+        if (!(await this.tutor.say(right ? s.ask.yes : s.ask.no, { clip: this.taught ? `${this.key}-${s.id}-${right ? 'yes' : 'no'}` : s.ask.clips?.[right ? 'yes' : 'no'], chips: [] })) || !live()) return;
       }
       await wait(s.who ? 120 : 450);
       if (!live()) return;
@@ -329,7 +330,8 @@ export class LabView {
     this.playIcon(false);
     this.log.push({ kind: 'lesson' });
     this.remember({ lesson: true });
-    this.tutor.offer([{ label: 'Be the signal', run: () => { this.go('try'); this.source('hand'); } }, { label: 'Show me on a scope', run: () => this.go('scope') }, { label: 'Quiz me', run: () => this.startOral() }]);
+    this.study.did.lesson = true; this.study.track();
+    this.tutor.offer([{ label: 'Next step', run: () => this.study.next() }, ...(this.handy ? [{ label: 'Be the signal', run: () => { this.go('try'); this.source('hand'); } }] : []), { label: 'Show me on a scope', run: () => this.go('scope') }]);
   }
 
   pause() { this.stopLesson(); this.tutor.stop(); this.tutor.offer([{ label: 'Continue the lesson', run: () => this.play() }, ...this.chips().slice(0, 2)]); }
@@ -346,7 +348,9 @@ export class LabView {
   }
 
   // Words that answer the lesson's own question, typed or spoken.
-  onAnswer(text) { return this.answerBy?.(text) || false; }
+  onAnswer(text) { return this.answerBy?.(text) || this.study?.heard(text) || false; }
+
+  closest(text, choices) { return closest(text, choices); }
 
   onSpoken(text) { return this.oral ? this.oral.spoken(text) : false; }
 
@@ -647,7 +651,10 @@ export class LabView {
   async perform(actions, { lesson = false } = {}) {
     let keepOld = false, handled = false;
     for (const a of actions) {
-      if (a.mode) { this.hush = true; this.go(a.mode); this.hush = false; handled ||= 'moved'; }
+      if (a.mode) {
+        this.hush = true; this.go(a.mode, !!a.step); this.hush = false; handled ||= 'moved';
+        if (a.step) { handled = true; await this.study.ready; if (this.study.steps[a.step]) await this.study.show(a.step); }
+      }
       if (a.book) this.pending = { label: 'Write it down', run: () => { this.noted = a.book; this.go('measure'); } };
       if (a.build) this.paper.build();
       if (a.ghost) keepOld = true;

@@ -2,7 +2,7 @@
 
 **EE 471 · Özgür Şentürk and Berkay Avcı**
 
-ScopeSense is an AI-assisted lab assistant for our electronics labs. It holds all eight EE315 experiments and the RC lab: 33 practice circuits and a mock exam. You do the lab in the order of a real one. Answer the prelab questions, try the circuit, measure, type your readings and get them checked, then hand in one report. A tutor with a voice sits under every page. It explains, changes parts when you ask, operates an oscilloscope, and tells you what you probably did wrong when a reading does not fit.
+ScopeSense is an AI-assisted lab assistant for our electronics labs. It holds all eight EE315 experiments and the RC lab: 33 practice circuits and a mock exam. You do the lab in the order of a real one. Answer the prelab questions, study the circuit with the tutor, try it, measure, type your readings and get them checked, then hand in one report. A tutor with a voice sits under every page. It explains, changes parts when you ask, operates an oscilloscope, and tells you what you probably did wrong when a reading does not fit.
 
 ## Run on this PC
 
@@ -19,12 +19,24 @@ The launcher uses the Python environment, SQLite file, ngspice executable, JDK, 
 | Questions | Checked at once. Two hints, then the solution. | Saved. One hint, no solution. |
 | Readings | Checked at once. A wrong one gets its likely cause, like "That looks like half of the swing." | Saved. Three attempts. Nothing about right or wrong. |
 | Expected values | On request | Hidden until the instructor releases the results |
-| Tutor | Full help, scope, lessons and games | One conceptual hint |
+| Tutor | Full help, Study sessions, scope and games | One conceptual hint |
 | End | A PDF report for the whole lab | Hand in once, then it is closed |
 
-The server enforces the exam rules, not the page. While an exam is open, the same circuit is closed for practice.
+The server enforces the exam rules, not the page. While an exam is open, a circuit with the same part values is closed for practice.
 
-The **instructor** page lists every lab. **Give as exam** turns a lab into an exam, **See the class** shows each student and the most missed reading, and **Release the results** opens the expected values. **Import a lab from PDF** leads to the workshop at `/classic/`, where new handouts are read, reviewed and published.
+The **instructor** page lists every lab. **Build an exam** takes one sentence, like "four circuits, rectifiers and one amplifier", or your own choice from the list. Each circuit gets new standard part values, ngspice computes the new answers, and practice stays open. **See the class** shows each student and the most missed reading, and **Release the results** opens the expected values.
+
+## Study
+
+Every circuit has a **Study** page, a session of about five minutes:
+
+1. **Fix** a reading that was wrong, if there is one.
+2. **Watch** the lesson. The circuit moves while the tutor talks, and it asks one question on the way.
+3. **Predict** a change by drawing the new output. ngspice draws the real one on top.
+4. **Explain** the circuit back, out loud or typed. The tutor listens for two ideas.
+5. One question **alone**, with new values and no help.
+
+The home screen suggests sessions from your own wrong readings and from ideas that were missing last time. With Gemini, the last three questions are written for you. It can only choose changes that ngspice has already run, and every question that fails a check is replaced by ours. Without a model the written session always works.
 
 ## Try it
 
@@ -33,16 +45,20 @@ The **instructor** page lists every lab. **Give as exam** turns a lab into an ex
 | Prelab | **Experiment 2, Zener regulator, Prelab**. Type 0.036, then 15m. | A hint after the wrong answer, then "right". |
 | Try | Say or type "double RL", then "why?". | A new ngspice run, and the reason. |
 | Measure | Type 4.65, 0.19 and 36 in the first three rows. | Right. Half of the swing. Ten times off, check the probe. |
+| Study | Go back to the home screen and choose **Fix it**. | A session that starts with your own mistake. |
 | Scope | Open the **RC low-pass filter, Scope**. "Set it up for me", then "measure the delay". | The tutor turns the knobs and reads about 89 µs off the cursors. |
 | Photo or file | **Measure, Use a photo** with **examples/scope.png** (0.5 V, 0.5 ms), or a CSV file from **examples**. | The rows are filled in. Check them yourself. |
 | Report | Write two sentences, then **Download the report (PDF)**. | Readings, errors, plots and your text for the whole lab. |
-| Exam | Open the **Mock exam**. | The same pages with nothing given away. |
+| Exam | Open the **Mock exam**. | Four circuits, nothing given away. |
+| Instructor | Sign in as **instructor**, **Build an exam**. | Circuits, new values and their simulated answers. |
 
 How the tutor works, what is simulated and what is not: [docs/bench.md](docs/bench.md).
 
-## Import a new handout
+## Read a new handout (experimental, not on the screen)
 
-1. Sign in as an instructor and choose **Import a lab from PDF**. In the workshop open **New experiment → Import whole handout**. Use a PDF with 1–50 pages, up to 12 MB.
+The course has all its circuits already, so the PDF reader is no longer part of the normal screens. The code and its tests are still here.
+
+1. Sign in as an instructor and open [/classic/?import=1](http://127.0.0.1:8471/classic/?import=1), then **New experiment → Import whole handout**. Use a PDF with 1–50 pages, up to 12 MB.
 2. Choose **Offline** for printed SPICE rows and supported BJT label layouts. **Local vision** adds up to six likely figure pages using Ollama. **Reviewed examples** only loads known editions. **Gemini** sends the whole file to Google after confirmation and may incur charges. Only use documents you have permission to share.
 3. Select a file. You can leave the review and choose **Resume** from New experiment in the same tab. A recent import can be reused for ten minutes on the same server. Reopen the same file to restore page previews after a browser reload.
 4. Review **Lab steps** and click **View p.** to inspect a diagram. Enter requested values, verify the drive and probe, and use **Correct wiring and drive** or **Apply & simulate locally**. These actions use local ngspice. Compare each setting with the document. A successful simulation can still contain a wiring error.

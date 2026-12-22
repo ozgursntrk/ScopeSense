@@ -237,7 +237,7 @@ export function drawing(lab) {
     const text = slant ? [m[0] + (left ? -24 : 24), m[1] + (m[1] < 210 ? -8 : 18), left ? 'end' : 'start']
       : up ? [m[0] + (left ? -off : off), m[1] + 6, left ? 'end' : 'start'] : [m[0], side === 'd' ? m[1] + size[1] / 2 + 18 : m[1] - size[1] / 2 - 5, 'middle'];
     parts[n] = {
-      d, at: m, size, text, note: up ? [m[0] + (left ? off : -off), m[1] + 6, left ? 'start' : 'end'] : [m[0], m[1] + size[1] / 2 + 22, 'middle'],
+      d, at: m, size, text, note: up || slant ? [text[0], text[1] + 28, text[2]] : [m[0], m[1] + size[1] / 2 + 22, 'middle'], // under its own label, where nothing else is written
       label: (v) => (n === lab.source && lab.moving ? (v.frequency ?? lab.hertz) && nice(v.frequency ?? lab.hertz, 'Hz') : kind === 'D' ? (zener ? `${n} 4.7 V` : n) : kind === 'V' ? value[n] && volt(value[n]) : `${n} ${nice(now(n, v), { R: 'Ω', C: 'F', L: 'H' }[kind])}`),
     };
     if (kind === 'D') gates[n] = (q) => (zener ? clamp((q[b] - q[a] - 4.3) / 0.5, 0, 1) : clamp((q[a] - q[b] - 0.42) / 0.3, 0, 1));

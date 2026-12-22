@@ -4,7 +4,7 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
-from . import assignments, policy
+from . import assignments, exams, policy
 from .analytics import latest, stats
 from .models import Experiment, LabAssignment
 
@@ -46,6 +46,7 @@ def card(assignment):
         "mode": pol["mode"], "released": pol["results_released"], "policy": policy.public_policy(pol),
         "published": assignment.published, "archived": assignment.archived,
         "ready": all(s.approved and s.experiment.simulation and not s.incomplete_reason for s in sections),
+        "built": str(assignment.config.get("import_key", "")).startswith("built:"),
         "circuits": [s.title for s in sections], "count": sum(len(s.experiment.readings) for s in sections),
         "students": people, "handed_in": sum(bool(p["submitted_at"]) for p in people), "missed": _missed(sections),
     }  # fmt: skip
@@ -77,6 +78,27 @@ def home(request):
     return Response({"name": request.user.first_name or request.user.username, "labs": [c for c in cards if not c["archived"] or c["students"]], "single": [e.title for e in alone]})
 
 
+@api_view(["GET", "POST"])
+def exam(request, action="menu"):
+    """The exam builder: the list of circuits, one preview at a time, and the finished exam."""
+    _staff(request)
+    d = request.data if request.method == "POST" and hasattr(request.data, "get") else {}
+    try:
+        if request.method == "GET":
+            return Response({"labs": exams.menu(request.user)})
+        if action == "preview":
+            return Response(exams.preview(request.user, d.get("id"), d.get("values")))
+        if action == "shuffle":
+            return Response(exams.shuffle(request.user, d.get("id")))
+        if action == "propose":
+            return Response(exams.propose(request.user, d.get("text")))
+        if action == "create":
+            return Response(card(exams.create(request.user, d)))
+        raise ValueError("Unknown action.")
+    except (ValueError, TypeError) as ex:
+        return Response({"detail": str(ex) or "Check the request."}, status=400)
+
+
 @api_view(["POST"])
 def change(request, pk, action):
     _staff(request)
@@ -86,6 +108,9 @@ def change(request, pk, action):
     try:
         if action in policy.MODES:
             lab = switch(lab, action, request.data)
+        elif action == "remove":
+            exams.remove(lab)
+            return Response({"removed": pk})
         elif action in ("release", "hide"):
             if lab.mode != "exam":
                 raise ValueError("Only an exam has results to release.")

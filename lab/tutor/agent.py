@@ -7,7 +7,7 @@ and the sentence with the new number comes from ngspice, not from the model.
 import json
 import re
 
-from . import brains, rules, scope
+from . import brains, rules, scope, study
 from .tools import TOOLS, Step, nice, run
 from .world import PAGES
 
@@ -55,6 +55,8 @@ Then connect it to what is on screen, or to the student's own readings.
 How to be right:
 - Use only numbers that you were given. Never calculate a new one. If a change needs a new number, call change_part, find_value \
 or scope_measure. The app then speaks the new number itself, so in "say" explain only why it changes.
+- "a_change_does" lists what ngspice measured for each change. To make something bigger or smaller, pick the change that really does it there.
+- "teacher_notes" are right. If your memory disagrees with them, follow the notes.
 - When you name a part, point at it with point_at.
 - Labs have ids like "5" and circuits have ids like "5.1". To open one, call go_to with the id. "Experiment 5" is id 5, never the fifth in a list.
 - For "what did I get wrong", use "wrong_readings" and "readings_to_type". Say what was typed, what it probably was, and what to do now.
@@ -74,11 +76,13 @@ Examples, with made-up labs:
 {{"student_says": "I want to learn about experiment 9"}} -> {{"do": [{{"tool": "go_to", "query": "9", "page": "study"}}], "say": "Experiment 9 is about tuned circuits. Let's begin with the first one, and I'll ask you as we go.", "more": "", "next": ["What is resonance?"]}}
 {{"student_says": "why is it smaller now?"}} -> {{"do": [{{"tool": "point_at", "part": "RL"}}], "say": "Your load got heavier, so more current runs through the series resistor and more voltage is lost there before it reaches the output.", "more": "...", "next": ["How do I bring it back?"]}}"""
 
-NOT_FOR_MODELS = {"no_lesson_yet", "enter_reading", "open_prelab", "open_report", "resume_lesson", "check_reading"}
+NOT_FOR_MODELS = {"no_lesson_yet", "enter_reading", "open_prelab", "open_report", "resume_lesson", "check_reading", "study_predict", "study_explain"}
 
 
 def _tools(ctx):
     skip = NOT_FOR_MODELS | (rules.TAUGHT if ctx.circuit is None or rules.general(ctx) else set())
+    if ctx.circuit is not None and rules.general(ctx) and not ctx.circuit.handy:
+        skip = skip | {"hand_signal"}
     return [t for t in TOOLS.values() if t.name not in skip and (ctx.circuit is not None or not t.needs_lab)]
 
 
@@ -169,6 +173,7 @@ def _state(ctx):
             "parts": {k: v["name"] + ". " + v["is"] for k, v in c.parts.items()},
             "numbers_now": ctx.facts,
             "about": " ".join([c.summary, *(c.why if rules.general(ctx) else (c.question,))]),
+            **study.known(c, ctx.world and ctx.world.at(c.key)),
             "scope_can_measure": [m[0] for m in scope.measures(c)] if scope.works(c) else [],
             **({"netlist": c.net} if rules.general(ctx) else {}),
         }  # fmt: skip

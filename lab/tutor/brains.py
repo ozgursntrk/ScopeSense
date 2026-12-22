@@ -198,9 +198,12 @@ BRAINS = [GEMINI, QWEN]
 
 
 def first(system, user, schema, deep=False):
-    """(answer, brain name) from the first brain that works, or (None, ''). `deep` prefers a bigger model."""
+    """(answer, brain name) from the first brain that works, or (None, '').
+
+    `deep` prefers a bigger model, and no small one: our own written questions are better than those of a 4B model.
+    """
     for brain in BRAINS:
-        if brain.available:
+        if brain.available and (brain.deep or not deep):
             try:
                 return brain.ask(system, user, schema, deep), brain.name
             except BrainError:

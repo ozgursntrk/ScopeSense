@@ -16,6 +16,8 @@ urlpatterns = [
     path("api/tutor/<slug:key>/ask/", tutor.ask),
     path("api/tutor/<slug:key>/<slug:action>/", tutor.lab),
     path("api/teach/", teach.home),
+    path("api/teach/exam/", teach.exam),
+    path("api/teach/exam/<slug:action>/", teach.exam),
     path("api/teach/<int:pk>/<slug:action>/", teach.change),
     path("api/login/", views.Login.as_view()),
     path("api/validation/",views.validation),

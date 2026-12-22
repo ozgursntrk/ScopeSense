@@ -47,7 +47,8 @@ ROUNDS = {
 }  # fmt: skip
 
 
-def _signals(circuit, settings):
+def signals(circuit, settings):
+    """One period of input and output, for the values a round asks about."""
     values = circuit.settings(settings)
     sim = circuit.run(values)
     if circuit.key != "bjt-bias":
@@ -66,7 +67,7 @@ def _round(key, number):
 
 def deal(key, number):
     number, (settings, ask, _) = _round(key, number)
-    values, vin, _ = _signals(CIRCUITS[key], settings)
+    values, vin, _ = signals(CIRCUITS[key], settings)
     return {
         "number": number,
         "rounds": len(ROUNDS[key]),
@@ -77,17 +78,28 @@ def deal(key, number):
     }
 
 
+def differs(a, b):
+    """Is the change big enough to draw?"""
+    a, b = np.asarray(a), np.asarray(b)
+    return float(np.sqrt(np.mean((a - b) ** 2))) > 0.08 * max(np.ptp(a), np.ptp(b), 0.2 * np.abs(a).max(), 1e-3)
+
+
 def compare(key, number, points):
     number, (settings, _, why) = _round(key, number)
+    _, vin, t = signals(CIRCUITS[key], settings)
+    return judge(vin, t, points, why)
+
+
+def judge(vin, t, points, why):
+    """How a drawn line differs from the one ngspice draws."""
     try:
         g = np.array(points, float)
     except (TypeError, ValueError) as ex:
         raise ValueError("Draw one line from left to right.") from ex
     if g.shape != (POINTS,) or not np.isfinite(g).all() or np.abs(g).max() > 100:
         raise ValueError("Draw one line from left to right.")
-    _, vin, t = _signals(CIRCUITS[key], settings)
     span, drawn = np.ptp(t), np.ptp(g)
-    room = max(span, 0.25 * np.ptp(vin), 0.2)  # how big a mistake looks on this paper
+    room = max(span, 0.25 * np.ptp(vin), min(0.2, 0.5 * np.ptp(vin)), 1e-3)  # how big a mistake looks on this paper
     miss = np.sqrt(np.mean((g - t) ** 2)) / room
     a, b = t - t.mean(), g - g.mean()
     follows = float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-12))

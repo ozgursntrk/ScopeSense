@@ -120,7 +120,7 @@ def recordings():
         return {}
 
 
-SPOKEN = ("say", "ask", "why", "q", "reply", "nudge", "model")
+SPOKEN = ("say", "ask", "why", "q", "reply", "nudge", "model", "yes", "no")
 
 
 def voiced(data):

@@ -32,7 +32,8 @@ function along(path) {
 }
 
 export class Paper {
-  constructor(host, lab, { onPart, onHold } = {}) {
+  constructor(host, lab, { onPart, onHold, only = false } = {}) { // `only`: the circuit fills the sheet, no recorder
+    this.only = only;
     this.host = host; this.lab = lab; this.draw = DRAWINGS[lab.key] || drawing(lab);
     this.onPart = onPart; this.onHold = onHold;
     this.values = Object.fromEntries(lab.params.map((p) => [p.id, p.nominal]));
@@ -56,6 +57,11 @@ export class Paper {
     this.tick = this.tick.bind(this);
     this.raf = requestAnimationFrame(this.tick);
     this.drag();
+  }
+
+  static picture(host, lab) { // one still drawing of a circuit
+    const p = new Paper(host, lab, { only: true });
+    p.setMode('desk'); p.paint(); p.destroy();
   }
 
   destroy() { cancelAnimationFrame(this.raf); this.seen.disconnect(); this.dead = true; }
@@ -101,10 +107,10 @@ export class Paper {
   size() {
     const W = this.host.clientWidth, H = this.host.clientHeight, [vw, vh] = this.draw.view;
     if (!W || !H) return;
-    this.narrow = W < 720;
-    const room = this.narrow ? [W - 32, H * 0.5 - 10] : [Math.min(W * (this.mode === 'scope' || this.mode === 'desk' ? 0.37 : 0.43), 760), H];
+    this.narrow = W < 720 && !this.only;
+    const room = this.only ? [W - 12, H - 12] : this.narrow ? [W - 32, H * 0.5 - 10] : [Math.min(W * (this.mode === 'scope' || this.mode === 'desk' ? 0.37 : 0.43), 760), H];
     this.s = Math.min(room[0] / vw, room[1] / vh);
-    this.ox = this.narrow ? (W - vw * this.s) / 2 : clamp((W - 1240) / 2, 18, this.mode === 'scope' || this.mode === 'desk' ? 30 : 70);
+    this.ox = this.narrow || this.only ? (W - vw * this.s) / 2 : clamp((W - 1240) / 2, 18, this.mode === 'scope' || this.mode === 'desk' ? 30 : 70);
     this.oy = this.narrow ? 8 : (H - vh * this.s) / 2;
     for (const svg of [this.back1, this.front]) {
       Object.assign(svg.style, { left: `${this.ox}px`, top: `${this.oy}px`, width: `${vw * this.s}px`, height: `${vh * this.s}px` });
@@ -257,7 +263,7 @@ export class Paper {
     if (keepOld) this.old = this.sim;
     this.was = this.sim; this.mix = 0;
     this.sim = sim; this.values = { ...values };
-    this.draw.fit?.(sim, this.values);
+    this.rescale();
     this.recurve(); this.relabel();
   }
 
@@ -267,7 +273,10 @@ export class Paper {
     this.curve = pairs;
   }
 
-  forget() { this.old = null; }
+  // While the old trace is there to compare, both share one scale. A small output then looks small.
+  rescale() { if (this.sim) this.draw.fit?.(this.old ? { ...this.sim, out: [...this.sim.out, ...this.old.out] } : this.sim, this.values); }
+
+  forget() { if (!this.old) return; this.old = null; this.rescale(); }
 
   // ---- playing: a broken circuit that only shows what you measured, and a sheet to draw on
 
@@ -280,9 +289,12 @@ export class Paper {
 
   startMystery() { this.setMode('mystery'); this.probing = null; this.known = {}; this.history = []; }
 
-  startGuess(input) {
+  startGuess(input, before = null) { // `before` is the output you already know, dashed
     this.setMode('guess');
-    this.guess = { input, pen: new Float32Array(BINS).fill(NaN), truth: null, at: 0 };
+    if (before) this.draw.fit?.({ ...this.sim, out: [...this.sim.out, ...before] }, this.values);
+    const [lo, hi] = this.draw.range(this.values), low = Math.min(...input), high = Math.max(...input), small = this.draw.general && high - low < 0.25 * (hi - lo);
+    this.guess = { input, before, small, pen: new Float32Array(BINS).fill(NaN), truth: null, at: 0,
+      y: small ? (v) => (this.top + this.bottom) / 2 - ((v - (low + high) / 2) / (high - low || 1)) * 0.3 * (this.bottom - this.top) : (v) => this.Y(v) };
   }
 
   penned() { // both cycles folded into one, gaps filled in
@@ -313,7 +325,7 @@ export class Paper {
   setMode(mode) {
     if (mode === this.mode) return;
     const was = this.mode;
-    this.mode = mode; this.old = null; this.release();
+    this.mode = mode; this.forget(); this.release();
     if ([was, mode].some((m) => m === 'scope' || m === 'desk')) this.size();
     if (mode === 'hand') {
       const [a, b] = this.handRange;
@@ -482,7 +494,7 @@ export class Paper {
     };
     if (still) this.paintGuess(c);
     c.save();
-    c.beginPath(); c.rect(x0, 0, still ? 0 : x1 - x0 + 6, H); c.clip();
+    c.beginPath(); c.rect(x0, this.top - 8, still ? 0 : x1 - x0 + 6, this.bottom - this.top + 16); c.clip(); // old paper may have another scale
     c.lineJoin = 'round'; c.lineCap = 'round';
     const wash = c.createLinearGradient(0, this.Y(top), 0, this.Y(-top));
     for (const k of [1, 0.5, 0.15, 0, -0.15, -0.5, -1]) wash.addColorStop((1 - k) / 2, voltColor(k));
@@ -604,8 +616,14 @@ export class Paper {
     const { x0, x1 } = this, g = this.guess, X = (k) => x0 + ((x1 - x0) * k) / BINS, [lo, hi] = this.limits, top = Math.max(-lo, hi) / 1.2;
     c.lineJoin = 'round'; c.lineCap = 'round';
     c.strokeStyle = SOFT; c.lineWidth = 1.75; c.beginPath();
-    for (let k = 0; k < BINS; k++) c.lineTo(X(k), this.Y(g.input[k % 256]));
+    for (let k = 0; k < BINS; k++) c.lineTo(X(k), g.y(g.input[k % 256]));
     c.stroke();
+    if (g.before) {
+      c.strokeStyle = voltColor(0, 0.75); c.lineWidth = 2.5; c.setLineDash([10, 8]); c.beginPath();
+      for (let k = 0; k < BINS; k++) c.lineTo(X(k), this.Y(g.before[k % 256]));
+      c.stroke(); c.setLineDash([]);
+    }
+    if (g.small) { c.font = '500 14px Bricolage, sans-serif'; c.fillStyle = SOFT; c.textAlign = 'left'; c.fillText('Gray: the input, enlarged', x0 + 14, this.bottom + 24); }
     if (g.truth) {
       const upto = Math.min(1, (performance.now() - g.at) / 1300) * BINS, wash = c.createLinearGradient(0, this.Y(top), 0, this.Y(-top));
       for (const k of [1, 0.5, 0.15, 0, -0.15, -0.5, -1]) wash.addColorStop((1 - k) / 2, voltColor(k));

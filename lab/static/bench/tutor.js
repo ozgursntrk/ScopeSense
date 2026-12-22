@@ -155,7 +155,7 @@ export class Tutor {
       if (this.turn !== turn) return;
       this.turns.push(`Student: ${text}`, `Tutor: ${r.say}`);
       const own = r.chips?.length ? r.chips : null;
-      const handled = await this.perform(r.actions); // 'moved' means another page is open now, and the answer still counts
+      const handled = await this.perform(r.actions, r); // 'moved' means another page is open now, and the answer still counts
       const offer = this.scene?.takeOffer?.() || [];
       if (!handled || handled === 'moved') await this.say(r.say, { clip: r.clips?.say, steps: r.steps, more: r.more, source: r.source, chips: [...offer, ...(own || this.scene?.chips?.() || [])] });
       this.scene?.onAnswered?.();

@@ -48,7 +48,7 @@ const busy = async (button, run) => {
 
 export async function measureSheet(view, host) {
   const record = view.record, d = await record.load(), exam = record.exam, t = view.tutor;
-  host.innerHTML = `<header><h2>Your readings</h2><p class="score"></p></header><ol class="rows"></ol>`;
+  host.innerHTML = `<header><h2>Your readings</h2><p class="score"></p></header>${view.lab.generator ? `<p class="drive">${esc(view.lab.generator)}</p>` : ''}<ol class="rows"></ol>`;
   const list = host.querySelector('.rows');
   const score = () => { const n = Object.keys(d.values).length, right = Object.values(d.values).filter((v) => v.status === 'inside').length; host.querySelector('.score').textContent = exam ? `${n} of ${d.readings.length} saved` : `${right} of ${d.readings.length} right`; };
   const result = (li, v, i) => {

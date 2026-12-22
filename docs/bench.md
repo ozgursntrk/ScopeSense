@@ -1,6 +1,6 @@
 # The bench
 
-How the app at `/` works. The first screen lists every lab: **Exam** on top, **Practice** below. A circuit has the pages of a real lab, **Prelab, Try, Scope, Measure, Report**, and one tutor under all of them. The instructor signs in at the same address. The workshop at `/classic/` imports and edits labs.
+How the app at `/` works. The first screen has **Study with me**, **Exam** and **Practice**. A circuit has the pages of a real lab, **Prelab, Study, Try, Scope, Measure, Report**, and one tutor under all of them. The instructor signs in at the same address and builds exams there. The older workshop at `/classic/` edits single labs.
 
 ## Run it
 
@@ -9,19 +9,32 @@ Double-click **Start ScopeSense.cmd** (port 8471, the database in `%LOCALAPPDATA
 | Optional | How |
 | --- | --- |
 | Gemini | `ENABLE_GEMINI=1` and `GEMINI_API_KEY` in `.env`. `GEMINI_DAILY_LIMIT` (200) caps calls per day. `GEMINI_TUTOR_MODEL` is a list of models. When the first one is over its free quota, the next one answers. |
+| A bigger model for Study | `GEMINI_STUDY_MODEL`. Without it Study asks `gemini-flash-latest` first. The free quota of the big model is small, so Study calls it once per session. |
 | Local Qwen | Starts by itself if Ollama is in the ScopeSense folder. `TUTOR_LOCAL_MODEL=0` turns it off. |
 | Natural voice for new sentences | **Install natural voice.cmd**, about 100 MB once. |
 | Azure Speech | `ENABLE_AZURE=1` with a key and region. Off by default. |
 
-**Test the tutor.cmd** asks the models 30 student sentences and 12 viva answers, and counts what they got right.
+**Test the tutor.cmd** asks the models 30 student sentences and 12 viva answers, and counts what they got right. `tools/tutor_questions.json` holds 60 more, about the whole app.
 
 ## Every circuit is alive
 
 `lab/manuals.py` holds the eight EE315 experiments, written by hand from the manuals: netlist, readings, questions, and what each load or part change does. `python manage.py manuals` adds them to a database, and leaves them alone when they are already there. ngspice computes every expected value.
 
-`course.py` turns any published lab into a circuit you can use: sliders for its parts, the wave of every node, the practice scope, and an explanation of what a part does. This includes labs that an instructor imported from a PDF. Circuits from the manuals are drawn by hand in `drawings.js`. Any other netlist gets the automatic drawing.
+`course.py` turns any published lab into a circuit you can use: sliders for its parts, the wave of every node, the practice scope, and an explanation of what a part does. Circuits from the manuals are drawn by hand in `drawings.js`. Any other netlist gets the automatic drawing.
 
-Five circuits also have **Learn** and **Play**: a narrated lesson, your own hand or voice as the signal, the games, and the spoken exam. These are the RC low-pass filter, half-wave rectifier, bridge with a capacitor, voltage-divider bias and op-amp integrator.
+Five circuits also have **Play**: a longer lesson in two voices, a voice through the circuit, the games, and the lab viva. These are the RC low-pass filter, half-wave rectifier, bridge with a capacitor, voltage-divider bias and op-amp integrator.
+
+## Study
+
+`studies.py` holds a lesson and three questions for each circuit, written by hand. `test_study.py` runs every number in them through ngspice: the answer to each question, the values a lesson sets, the parts it points at, and that the model answer contains the ideas we listen for. A fingerprint of the netlist and the generator switches the written session off when somebody changes the circuit.
+
+`study.py` runs the session. The questions travel to the browser, the answers stay in a signed token. When a session starts, the server also asks a bigger model for three questions that fit this student. The model gets the teacher's notes, the student's readings, and a table of changes that ngspice has already run. It answers with the number of a run, not with a value. A question is thrown away if it names a number nobody measured, gives its own answer away, or asks for a change you can't see. What is thrown away, or comes too late, is replaced by the written question.
+
+What stays is one line per student and circuit: the idea that was missing and how each session went. The tutor reads it, and the home screen uses it for its suggestions. It is not a grade.
+
+## Building an exam
+
+`exams.py` copies circuits of the course into an exam and gives their parts new standard values. A new set is only offered if the transistors stay in the same region, the output keeps a similar size, and at least one answer moves by more than 12%. Labels like "RL = 1.2 kΩ" follow the new value. ngspice computes every expected reading again. Because the values differ, practice on the same circuit stays open.
 
 ## Checking a reading
 
@@ -33,14 +46,16 @@ In an exam the server saves the number and says nothing. `policy.py` decides wha
 
 ```
 question -> rules.command     clear orders run at once, no model needed
-         -> agent loop        a brain picks a tool, the server runs it, up to 4 steps
+         -> agent             one call: what to do and what to say, in one JSON answer
+              world.py        every lab, every page, this student's readings and missing ideas
+              study.known     the teacher's notes, and what each part change does here (ngspice)
               brains.py       Gemini, then Qwen, behind one Brain interface
-              tools.py        change_part, find_value, scope_measure, scope_set, check_reading ...
-              number check    every number must come from ngspice, a setting or the question
-         -> rules.topic       built-in answers if no brain is available (words.py has the general ones)
+              tools.py        go_to, change_part, find_value, scope_measure, check_reading ...
+              number check    every number must come from ngspice, a setting, the record or the question
+         -> world, rules      built-in answers if no brain is available
 ```
 
-A model never supplies a number. A sentence with an unsupported number is sent back once or twice, then replaced by a built-in answer. The screen shows which tools ran and who answered.
+A model never supplies a number. A sentence with an unsupported number is left out, and if nothing is left the model gets one more try before a built-in answer takes over. After a change the new value is spoken by the app, straight from ngspice. The screen shows which tools ran and who answered.
 
 `circuits.py` runs ngspice for every setting. `evidence.py` decides what a reading proves: a value that fits the target **and** a usual mix-up is "undecided", and the app suggests the next measurement that separates them.
 
@@ -79,7 +94,7 @@ After the first press on the yellow button, the microphone opens by itself after
 | Generator traces, readouts, checks | ngspice, for exactly the values shown |
 | Your hand, RC | The same RC equation, solved in the browser, time slowed 1000 times |
 | Your hand, bridge and integrator | The same circuit equations, solved in the browser, slowed 100 and 1000 times. The diode drop comes from ngspice. |
-| Your hand, diode and transistor | A lookup in an ngspice sweep of the same circuit. No capacitances. |
+| Your hand, every circuit without a capacitor | A lookup in a slow ngspice sweep of the same circuit. No capacitances. |
 | A voice | The same first-order filter or the same ngspice curve, on real audio. The RC level is honest. The transistor output is scaled down to fit a loudspeaker. |
 | Moving dots | Direction and relative size of the simulated current. Not electron speed. |
 | Use a photo | The trace found in the photo, scaled by the two settings the student confirms. About 5% off on the one real lab photo we checked. |
@@ -88,12 +103,12 @@ After the first press on the yellow button, the microphone opens by itself after
 | Op-amp integrator | The reviewed lab model: no supply limits, no slew rate. The sliders stop before a real op-amp on 15 V would clip. |
 | Beat the neural net | `faults.pt`, a small PyTorch network trained on synthetic waves |
 
-Hand tracking is MediaPipe Hands 0.4 (Apache 2.0), run in the browser. No picture leaves the computer. The recorded voices are Kokoro (Apache 2.0). Fonts are Bricolage Grotesque and Shantell Sans (OFL).
+Hand tracking is MediaPipe Tasks Vision 0.10.21 (Apache 2.0), run in a worker in the browser. It learns the reach of your hand in the first seconds and smooths it with a One Euro filter. No picture leaves the computer. The recorded voices are Kokoro (Apache 2.0). Fonts are Bricolage Grotesque and Shantell Sans (OFL).
 
 ## Tests
 
 ```
-python manage.py test lab.test_tutor lab.test_course
+python manage.py test lab.test_tutor lab.test_course lab.test_study lab.test_exams
 node tools/test_bench.js --shots shots
 ```
 

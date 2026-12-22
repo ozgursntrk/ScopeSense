@@ -37,7 +37,11 @@ def _by_words(q, text):
 
 
 def listen(key, qid, text):
-    q = question(key, qid)
+    return judge(question(key, qid), text)
+
+
+def judge(q, text):
+    """Which ideas were in this answer, and what to say about it."""
     text = str(text).strip()[:1200]
     if len(text.split()) < 2:
         raise ValueError("Say a little more. One full sentence is enough.")

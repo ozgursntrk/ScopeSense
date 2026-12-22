@@ -57,7 +57,7 @@ class ManualTests(SimpleTestCase):
             ("ee315-7", 1): [-1500 * 0.00452, -750 * 0.00452, -2200 * 0.00452],
             ("ee315-8", 1): [24, None],
             ("ee315-8", 3): [2, 1, 500],
-            ("mock-exam", 1): [4 / (1 + 1.0261**2) ** 0.5, None, 45.7],
+            ("mock-exam-2", 1): [4 / (1 + 1.0261**2) ** 0.5, None, 45.7],
         }
         for (lab, n), wanted in by_hand.items():
             for got, hand in zip(self.expected(lab, n), wanted, strict=True):
@@ -138,14 +138,17 @@ class LabCircuitTests(SimpleTestCase):
         self.assertIn("zener", self.ask("Zener", "why?")["say"])
         self.assertEqual(self.ask("Zener", "I measured 4.6 volts")["actions"], [{"mode": "measure"}])
         self.assertIn("fixed", self.ask("Zener", "set the frequency to 2 kHz")["say"])
-        self.assertIn({"mode": "study"}, self.ask("Zener", "teach me")["actions"])
+        self.assertIn({"lesson": True}, self.ask("Zener", "teach me")["actions"])
+        self.assertIn({"mode": "study", "step": "explain"}, self.ask("Zener", "quiz me")["actions"])
+        self.assertIn({"mode": "study", "step": "predict"}, self.ask("Zener", "let me draw a guess")["actions"])
         self.assertEqual(self.ask("Emitter-stabilized", "measure the output")["actions"], [{"mode": "measure"}])
         self.assertIn("7.41", self.ask("Emitter-stabilized", "what is the output")["say"])
 
     def test_the_model_is_not_offered_tools_that_do_not_work_here(self):
         c = next(c for n, c in self.circuits.items() if "Zener" in n)
         offered = " ".join(t.name for t in agent._tools(Context(circuit=c, values=c.settings())))
-        self.assertNotIn("play_lesson", offered)
+        self.assertNotIn("find_the_fault", offered)
+        self.assertNotIn("hand_signal", offered)  # a capacitor remembers, so a hand can't be the signal
         self.assertIn("change_part", offered)
 
 
@@ -280,7 +283,7 @@ class CourseTests(APITestCase):
     def test_an_exam_gives_nothing_away(self):
         exam = next(x for x in self.home() if x["mode"] == "exam")
         self.assertTrue(all(c["key"] is None and c["preview"] is None and c["right"] is None for c in exam["circuits"]))
-        for c, n in zip(exam["circuits"], range(2), strict=True):
+        for c, n in zip(exam["circuits"], range(4), strict=True):
             r = record(EXAM["circuits"][n], EXAM)
             secrets = {f"{target(r.simulation, f):.3g}" for f in r.readings if f["metric"] != "frequency"}
             shown = [self.client.get(f"/api/tutor/drawing/{c['id']}/"), self.client.get(f"/api/assignments/{exam['assignment']}/section/{c['section']}/")]

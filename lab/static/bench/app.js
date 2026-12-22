@@ -134,6 +134,7 @@ function home() {
   const many = practice.reduce((a, l) => a + l.circuits.length, 0);
   view.className = 'home';
   view.innerHTML = `<h1>Your labs</h1>
+    ${data.study?.length ? `<section aria-labelledby="study"><h2 id="study">Study with me<span>${data.study.some((s) => s.kind !== 'new') ? 'picked from your own readings and answers' : 'about five minutes each'}</span></h2><ul class="sessions">${data.study.map((s) => `<li><a href="#/${s.key}/study" data-kind="${s.kind}"><small>${esc(s.lab)}</small><h3>${esc(s.title)}</h3><p>${esc(s.why)}</p><b>${{ fix: 'Fix it', again: 'Explain it again', new: 'Start' }[s.kind]}</b></a></li>`).join('')}</ul></section>` : ''}
     ${exams.length ? `<section aria-labelledby="exams"><h2 id="exams">Exam</h2><ul>${exams.map(row).join('')}</ul></section>` : ''}
     <section aria-labelledby="practice"><h2 id="practice">Practice<span>${practice.length} labs, ${many} circuits</span></h2>${practice.length ? `<ul>${practice.map(row).join('')}</ul>` : '<p class="none">No practice labs are open. Ask your instructor to publish one.</p>'}</section>`;
   strips = [];
@@ -152,27 +153,30 @@ function home() {
   tutor.stop();
   const all = data.labs.flatMap((l) => l.circuits.map((c) => ({ l, c }))), last = all.filter((q) => q.c.last && !q.l.submitted_at && reached(q.c) < q.c.count).sort((a, b) => (a.c.last < b.c.last ? 1 : -1))[0];
   tutor.say('Pick a circuit, or tell me what you want to learn.', { quiet: true, chips: [...(last ? [{ label: `Continue with ${last.c.title}`, run: () => { location.hash = at(last.l, last.c.n, 'measure'); } }] : []), 'Teach me how a diode works', 'How does a power supply work?', 'Explain the transistor'] });
-  tutor.perform = async (actions) => {
+  tutor.perform = async (actions, reply) => {
     const to = actions.find((a) => a.lab);
-    return to ? travel(to, actions) : false;
+    return to ? travel(to, actions, reply) : false;
   };
 }
 
-// The tutor opens a lab. It answers once the lab is on screen, unless the lab has something to say itself.
-let startLesson = false, landed = null;
-async function travel(to, actions) {
-  startLesson = actions.some((a) => a.lesson);
+// The tutor opens a lab. It answers once the lab is on screen, and a lesson starts right after that.
+let landed = null;
+async function travel(to, actions, reply) {
   const there = new Promise((ok) => { landed = ok; setTimeout(ok, 5000); });
   location.hash = `#/${to.lab}${to.page ? `/${to.page}` : ''}`;
   await there;
   const rest = actions.filter((a) => a.lab !== to.lab && !a.lesson);
   if (rest.length) await current?.perform(rest);
-  return startLesson || actions.some((a) => a.lesson) ? true : 'moved';
+  if (!actions.some((a) => a.lesson)) return 'moved';
+  const here = current;
+  if (reply?.say && !(await tutor.say(reply.say, { clip: reply.clips?.say, chips: [] }))) return true; // somebody else is talking now
+  if (here && current === here) here.play();
+  return true;
 }
 
 // ---- moving around
 
-// #/a3/2/measure is lab a3, circuit 2. A taught circuit also has a short name: #/bjt-bias/learn.
+// #/a3/2/measure is lab a3, circuit 2. A circuit also has a short name: #/bjt-bias/study.
 function find(hash) {
   const [, first, second, third] = hash.split('/');
   const named = data.labs.flatMap((l) => l.circuits.map((c) => ({ shelf: l, meta: c }))).find((q) => q.meta.key === first && first);
@@ -229,9 +233,9 @@ async function route(first) {
       if (location.hash !== at(shelf, meta.n, m)) history.replaceState(null, '', at(shelf, meta.n, m));
     };
     const key = meta.key;
-    tutor.perform = async (actions) => {
+    tutor.perform = async (actions, reply) => {
       const to = actions.find((a) => a.lab && a.lab !== key);
-      if (to) return travel(to, actions);
+      if (to) return travel(to, actions, reply);
       return current.perform(actions);
     };
     view.className = 'in-lab';
@@ -241,7 +245,6 @@ async function route(first) {
   };
   if (first) enter(); else await change(enter);
   scrollTo(0, 0);
-  if (startLesson) { startLesson = false; setTimeout(() => current?.play(), 700); }
   landed?.(); landed = null;
 }
 

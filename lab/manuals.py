@@ -356,10 +356,11 @@ LABS = [
 
 # A ready exam, so Practice and Exam can both be tried. Its circuits are not in the practice labs.
 MOCK_EXAM = dict(
-    id="mock-exam",
-    title="Mock exam: filters and rectifiers",
+    id="mock-exam-2",
+    replaces="mock-exam",
+    title="Mock exam: from filters to amplifiers",
     number="Mock exam",
-    summary="Two circuits. No expected values, three attempts per reading, one hint.",
+    summary="Four circuits. No expected values, three attempts per reading, one hint.",
     mode="exam",
     circuits=[
         circuit(
@@ -383,6 +384,29 @@ MOCK_EXAM = dict(
             [q("How long is one period of a 1 kHz wave, in seconds?", 0.001, "s", "Period and frequency are opposites.",
                "1 / 1000.", "1 ms.")],
             page=1, figure="Question 2",
+        ),
+        circuit(
+            "Regulated supply",
+            "Does the output hold still under load?",
+            "Measure the regulated output with a light and with a heavy load.",
+            BRIDGE.format(top="c") + "C1 c 0 47u\nR1 c out 150\nD5 0 out DZ4V7\nRL out 0 1k",
+            9, 50,
+            [reading("offset", "Output average, RL = 1 kΩ"), reading("vpp", "Ripple, RL = 1 kΩ", absolute=0.03),
+             reading("offset", "Output average, RL = 180 Ω", 1), reading("vpp", "Ripple, RL = 180 Ω", 1)],
+            [q("7.7 V sits before R1 and the zener holds 4.7 V behind it. What current flows through R1, in amps?", 0.02, "A",
+               "Find the voltage across R1 first.", "Divide 3 V by 150 Ω.", "3 / 150 = 20 mA.")],
+            page=2, figure="Question 3", settings=[("RL = 180 Ω", {"RL": "180"})],
+        ),
+        circuit(
+            "One-transistor amplifier",
+            "How much bigger does it get?",
+            "Measure what this stage makes of a 100 mV sine.",
+            "V1 in 0 0\nVCC vcc 0 15\nRS in x 100\nCI x b 4.7u\nR1 vcc b 110k\nR2 b 0 27k\nRC vcc c 2.7k\nQ1 c b e Q200\nRE e 0 820\nCO c out 4.7u\nRL out 0 10k",
+            0.1, 1000,
+            [reading("gain", "Voltage gain", absolute=0.2), reading("vpp", "Output swing"), reading("phase", "Phase shift", absolute=2)],
+            [q("RC and RL work side by side for the signal. What is their total, in ohms?", 2126, "Ω",
+               "Side by side means parallel.", "RC × RL / (RC + RL).", "2.7 kΩ × 10 kΩ / 12.7 kΩ = 2126 Ω.")],
+            page=2, figure="Question 4",
         ),
     ],
 )  # fmt: skip
@@ -412,13 +436,14 @@ def content(item, lab):
 def place(teacher, lab):
     """Create one lab once, simulated, approved and open to students. True if it is new."""
     from .experiment_cases import run_variants
-    from .models import Experiment, LabAssignment, LabSection
+    from .models import LabAssignment
     from .policy import normalize_policy
     from .spice import SpiceRunner
 
     key = f"manual:{lab['id']}"
     if any(a.config.get("import_key") == key for a in LabAssignment.objects.filter(author=teacher)):
         return False
+    old = next((a for a in LabAssignment.objects.filter(author=teacher) if lab.get("replaces") and a.config.get("import_key") == f"manual:{lab['replaces']}"), None)
     policy = normalize_policy(lab.get("mode", "practice"))
     ready = []
     for item in lab["circuits"]:
@@ -427,9 +452,21 @@ def place(teacher, lab):
         if data["config"].get("variants"):
             simulation["variants"] = run_variants(data["netlist"], data["config"], data["config"]["variants"])
         ready.append((item, data, simulation))
+    extra = {"course": COURSE if lab["id"].startswith("ee315") else "", **({"revision_of": old.pk} if old else {})}
+    store(teacher, lab, key, policy, ready, extra)
+    if old:  # an earlier edition closes, its record stays with the instructor
+        old.archived, old.published = True, False
+        old.save(update_fields=["archived", "published", "updated"])
+    return True
+
+
+def store(teacher, lab, key, policy, ready, extra=None):
+    """One published lab from circuits that are already simulated. Built exams come through here too."""
+    from .models import Experiment, LabAssignment, LabSection
+
     assignment = LabAssignment.objects.create(
         author=teacher, title=lab["title"], summary=lab["summary"], mode=policy["mode"], policy=policy, published=True,
-        config={"import_key": key, "number": lab["number"], "course": COURSE if lab["id"].startswith("ee315") else ""},
+        config={"import_key": key, "number": lab["number"], **(extra or {"course": ""})},
     )  # fmt: skip
     for order, (item, data, simulation) in enumerate(ready):
         lab_circuit = Experiment.objects.create(
@@ -439,4 +476,4 @@ def place(teacher, lab):
             assignment=assignment, experiment=lab_circuit, order=order, title=item["title"], figure=item["figure"],
             source_page=item["page"], approved=True,
         )  # fmt: skip
-    return True
+    return assignment

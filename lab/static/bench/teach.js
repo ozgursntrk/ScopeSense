@@ -1,5 +1,6 @@
 // The instructor's page: all labs, the class in each of them, and the switch between Practice and Exam.
 
+import { ExamBuilder } from './exam.js';
 import { call, el, esc, notify } from './net.js';
 
 const when = (t) => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -18,11 +19,12 @@ export class Teach {
     const people = new Set(labs.flatMap((l) => l.students.map((s) => s.name)));
     this.view.className = 'teach';
     this.view.innerHTML = `<header><div><h1>Your course</h1><p>${open.length} labs, ${open.reduce((a, l) => a + l.circuits.length, 0)} circuits, ${people.size} ${people.size === 1 ? 'student' : 'students'} at work</p></div>
-        <a class="button main" href="/classic/#new">Import a lab from PDF</a></header>
+        <button type="button" class="main" data-build>Build an exam</button></header>
       ${exams.length ? '<section><h2>Exam</h2><ul data-list="exam"></ul></section>' : ''}
       <section><h2>Practice</h2><ul data-list="practice"></ul></section>
       ${this.data.single.length ? `<section><h2>Single circuits</h2><ul><li class="wide"><div class="what"><p>${this.data.single.map(esc).join(', ')}</p></div><div class="do"><a class="button" href="/classic/">Open the workshop</a></div></li></ul></section>` : ''}
       ${old.length ? '<section><h2>Closed</h2><ul data-list="old"></ul></section>' : ''}`;
+    this.view.querySelector('[data-build]').onclick = (e) => { e.target.disabled = true; new ExamBuilder(this.view, () => this.open()).open().catch((x) => { notify(x.message); this.draw(); }); };
     const put = (name, list) => { const host = this.view.querySelector(`[data-list="${name}"]`); if (host) host.replaceChildren(...list.map((l) => this.row(l))); };
     put('exam', exams); put('practice', open.filter((l) => l.mode !== 'exam')); put('old', old);
   }
@@ -38,7 +40,8 @@ export class Teach {
     if (l.archived) return li;
     if (!l.ready || !l.published) { li.querySelector('.do').append(el('<a class="button" href="/classic/">Review and publish</a>')); return li; }
     if (exam) add(l.released ? 'Hide the results' : 'Release the results', (b) => this.change(b, l, l.released ? 'hide' : 'release'), !l.released && l.handed_in > 0);
-    if (exam) add('Back to practice', (b) => this.change(b, l, 'practice'));
+    if (exam && l.built && !n) add('Delete', (b) => this.change(b, l, 'remove'));
+    else if (exam) add('Back to practice', (b) => this.change(b, l, 'practice'));
     else add('Give as exam', () => this.exam(l));
     return li;
   }
@@ -48,7 +51,7 @@ export class Teach {
     try {
       await call(`teach/${l.id}/${action}`, body);
       await this.open();
-      notify({ exam: `${l.title} is now an exam.`, practice: `${l.title} is open for practice.`, release: 'Students can see their results now.', hide: 'Results are hidden again.' }[action]);
+      notify({ exam: `${l.title} is now an exam.`, practice: `${l.title} is open for practice.`, release: 'Students can see their results now.', hide: 'Results are hidden again.', remove: `${l.title} is gone.` }[action]);
     } catch (e) { notify(e.message); b.disabled = false; }
   }
 

@@ -176,6 +176,12 @@ class LabCircuit(Circuit):
         }
 
 
+def solve_with(circuit, change):
+    """A run with part values no slider reaches, for the written questions."""
+    s = circuit.settings({k: v for k, v in change.items() if k in {p.id for p in circuit.params}})
+    return _solve(circuit.net, json.dumps(circuit.cfg, sort_keys=True), tuple(sorted({**s, **change}.items())), circuit.first)
+
+
 def _with(net, change):
     return "\n".join(" ".join([n, *pins, repr(change[n.lower()]) if n.lower() in change else v]) for n, pins, v in parse(net))
 
@@ -204,6 +210,7 @@ def _solve(net, config, items, first):
         "output_mean": _r(sim["offset"]),
         "output_rms": _r(sim["rms"]),
         "output_peak": _r(max(out.max(), -out.min())),
+        "output_low": _r(out.min()),
         "output_at_rest_v": _r(sim["dc"]),
     }
     if a:
@@ -230,6 +237,22 @@ def _solve(net, config, items, first):
         "facts": facts,
         "headline": {"label": label, "value": _r(sim[metric], 3), "unit": unit},
     }
+
+
+def generator(lab):
+    """How to set the signal generator for this circuit, in words."""
+    cfg = lab.config
+    peak, name = float(cfg.get("amplitude", 1)), str(cfg.get("source", "V1")).upper()
+    level = next((scalar(v) for n, _, v in parse(lab.netlist) if n == name), 0)
+    if not peak:
+        return ""
+    wave = cfg.get("waveform", "sine")
+    size = f"{peak * 1000:.4g} mV" if peak < 0.1 else f"{peak:.4g} V"
+    hertz = float(cfg.get("frequency", 1000))
+    often = f"{hertz / 1000:.4g} kHz" if hertz >= 1000 else f"{hertz:.4g} Hz"
+    if name != "V1":  # a wiggle on a supply, not a generator
+        return f"Signal: a {wave} of {size} peak at {often}, on top of {level:.4g} V."
+    return f"Generator: {wave}, {often}, {size} peak" + (f", offset {level:.4g} V." if level else ".")
 
 
 @lru_cache(maxsize=128)

@@ -1,4 +1,56 @@
 {
+"active-low-pass-synthesis-alone": {
+"seconds": 8.55,
+"text": "405ac55a45"
+},
+"active-low-pass-synthesis-ask": {
+"seconds": 4.44,
+"text": "5304b65d0f"
+},
+"active-low-pass-synthesis-ask-no": {
+"seconds": 3.67,
+"text": "f3ff964101"
+},
+"active-low-pass-synthesis-ask-yes": {
+"seconds": 3.33,
+"text": "160301b653"
+},
+"active-low-pass-synthesis-build": {
+"seconds": 3.01,
+"text": "1514402af4"
+},
+"active-low-pass-synthesis-explain": {
+"seconds": 3.14,
+"text": "9f38cab5fd"
+},
+"active-low-pass-synthesis-fast": {
+"seconds": 1.81,
+"text": "eeb9cd9f6b"
+},
+"active-low-pass-synthesis-filter": {
+"seconds": 3.73,
+"text": "450bb93137"
+},
+"active-low-pass-synthesis-life": {
+"seconds": 4.63,
+"text": "287b0ac39b"
+},
+"active-low-pass-synthesis-model": {
+"seconds": 6.14,
+"text": "3776f9d475"
+},
+"active-low-pass-synthesis-predict": {
+"seconds": 3.18,
+"text": "290d89d0bc"
+},
+"active-low-pass-synthesis-push": {
+"seconds": 2.75,
+"text": "eb880861a6"
+},
+"active-low-pass-synthesis-why": {
+"seconds": 4.46,
+"text": "86252ad7e4"
+},
 "any-hand": {
 "seconds": 3.48,
 "text": "1447efc084"
@@ -10,6 +62,10 @@
 "bjt-bias-again1": {
 "seconds": 5.5,
 "text": "6bf6751440"
+},
+"bjt-bias-alone": {
+"seconds": 8.32,
+"text": "fe8e2c776a"
 },
 "bjt-bias-ask-engineer": {
 "seconds": 4.69,
@@ -271,6 +327,62 @@
 "seconds": 4.01,
 "text": "f83e49f9d2"
 },
+"bridge-rectifier-alone": {
+"seconds": 3.82,
+"text": "e874bce2f3"
+},
+"bridge-rectifier-ask": {
+"seconds": 5.61,
+"text": "5f56e6f829"
+},
+"bridge-rectifier-ask-no": {
+"seconds": 2.58,
+"text": "4ff75f5f57"
+},
+"bridge-rectifier-ask-yes": {
+"seconds": 2.37,
+"text": "56969b4658"
+},
+"bridge-rectifier-build": {
+"seconds": 2.88,
+"text": "2565d8820f"
+},
+"bridge-rectifier-drops": {
+"seconds": 5.31,
+"text": "4346623dc5"
+},
+"bridge-rectifier-explain": {
+"seconds": 3.69,
+"text": "ac0a1dbe3e"
+},
+"bridge-rectifier-left": {
+"seconds": 6.17,
+"text": "04230f7186"
+},
+"bridge-rectifier-life": {
+"seconds": 6.36,
+"text": "57454c6aeb"
+},
+"bridge-rectifier-model": {
+"seconds": 7.21,
+"text": "46312f4496"
+},
+"bridge-rectifier-predict": {
+"seconds": 3.37,
+"text": "6640d433ea"
+},
+"bridge-rectifier-right": {
+"seconds": 5.42,
+"text": "caa0f99297"
+},
+"bridge-rectifier-small": {
+"seconds": 3.95,
+"text": "02959dcce2"
+},
+"bridge-rectifier-why": {
+"seconds": 3.99,
+"text": "45101e1938"
+},
 "bridge-reservoir-again0": {
 "seconds": 5.89,
 "text": "398e1fe201"
@@ -278,6 +390,10 @@
 "bridge-reservoir-again1": {
 "seconds": 5.57,
 "text": "f39fda91f7"
+},
+"bridge-reservoir-alone": {
+"seconds": 8.62,
+"text": "89b7f936cb"
 },
 "bridge-reservoir-ask-engineer": {
 "seconds": 4.03,
@@ -551,9 +667,289 @@
 "seconds": 6.95,
 "text": "213eb7895c"
 },
+"bypassed-amplifier-design-alone": {
+"seconds": 7.0,
+"text": "8643c02f64"
+},
+"bypassed-amplifier-design-ask": {
+"seconds": 2.67,
+"text": "8093215077"
+},
+"bypassed-amplifier-design-ask-no": {
+"seconds": 4.57,
+"text": "ec08cf9969"
+},
+"bypassed-amplifier-design-ask-yes": {
+"seconds": 3.48,
+"text": "51eabe5e0f"
+},
+"bypassed-amplifier-design-big": {
+"seconds": 4.14,
+"text": "4d76eb66d6"
+},
+"bypassed-amplifier-design-blame": {
+"seconds": 6.34,
+"text": "e5ea613524"
+},
+"bypassed-amplifier-design-build": {
+"seconds": 5.27,
+"text": "117cf5dce3"
+},
+"bypassed-amplifier-design-explain": {
+"seconds": 2.28,
+"text": "c42818542c"
+},
+"bypassed-amplifier-design-life": {
+"seconds": 5.21,
+"text": "746d2c70de"
+},
+"bypassed-amplifier-design-mid": {
+"seconds": 5.5,
+"text": "5960fa461e"
+},
+"bypassed-amplifier-design-model": {
+"seconds": 8.66,
+"text": "26900291b4"
+},
+"bypassed-amplifier-design-predict": {
+"seconds": 3.16,
+"text": "67ac467722"
+},
+"bypassed-amplifier-design-slow": {
+"seconds": 4.18,
+"text": "e56ea24964"
+},
+"bypassed-amplifier-design-why": {
+"seconds": 6.72,
+"text": "e43915e2b8"
+},
 "check": {
 "seconds": 2.73,
 "text": "0268813da5"
+},
+"closed-loop-gain-and-bandwid-alone": {
+"seconds": 7.13,
+"text": "09de963d7d"
+},
+"closed-loop-gain-and-bandwid-ask": {
+"seconds": 5.29,
+"text": "3b56f1ef0d"
+},
+"closed-loop-gain-and-bandwid-ask-no": {
+"seconds": 2.26,
+"text": "61b9247796"
+},
+"closed-loop-gain-and-bandwid-ask-yes": {
+"seconds": 2.03,
+"text": "fee7af9416"
+},
+"closed-loop-gain-and-bandwid-build": {
+"seconds": 3.26,
+"text": "53415b083b"
+},
+"closed-loop-gain-and-bandwid-explain": {
+"seconds": 2.09,
+"text": "0ccf1cf468"
+},
+"closed-loop-gain-and-bandwid-fast": {
+"seconds": 5.14,
+"text": "5ec0f0f70f"
+},
+"closed-loop-gain-and-bandwid-less": {
+"seconds": 2.41,
+"text": "249679fbba"
+},
+"closed-loop-gain-and-bandwid-life": {
+"seconds": 3.37,
+"text": "9a42c3d0dd"
+},
+"closed-loop-gain-and-bandwid-match": {
+"seconds": 4.89,
+"text": "b40c4fea53"
+},
+"closed-loop-gain-and-bandwid-model": {
+"seconds": 10.01,
+"text": "2af49c6f38"
+},
+"closed-loop-gain-and-bandwid-part": {
+"seconds": 3.46,
+"text": "e8be7ece87"
+},
+"closed-loop-gain-and-bandwid-predict": {
+"seconds": 2.79,
+"text": "46efa4e81d"
+},
+"closed-loop-gain-and-bandwid-why": {
+"seconds": 3.86,
+"text": "1ba82069cc"
+},
+"common-collector-amplifier-alone": {
+"seconds": 10.22,
+"text": "8c37253026"
+},
+"common-collector-amplifier-ask": {
+"seconds": 4.01,
+"text": "b4c87133ae"
+},
+"common-collector-amplifier-ask-no": {
+"seconds": 4.93,
+"text": "8959e52d15"
+},
+"common-collector-amplifier-ask-yes": {
+"seconds": 3.9,
+"text": "ea19249978"
+},
+"common-collector-amplifier-build": {
+"seconds": 3.93,
+"text": "6159a3b4ac"
+},
+"common-collector-amplifier-explain": {
+"seconds": 3.07,
+"text": "a509ff5801"
+},
+"common-collector-amplifier-life": {
+"seconds": 5.08,
+"text": "9e8d863c1e"
+},
+"common-collector-amplifier-low": {
+"seconds": 4.84,
+"text": "2b6eccab1e"
+},
+"common-collector-amplifier-mid": {
+"seconds": 3.73,
+"text": "9fce22cafc"
+},
+"common-collector-amplifier-model": {
+"seconds": 8.79,
+"text": "0c1963a6e9"
+},
+"common-collector-amplifier-predict": {
+"seconds": 3.46,
+"text": "b1fff506a0"
+},
+"common-collector-amplifier-speaker": {
+"seconds": 4.82,
+"text": "6bcf85e964"
+},
+"common-collector-amplifier-why": {
+"seconds": 6.08,
+"text": "1537ef9120"
+},
+"comparator-alone": {
+"seconds": 9.15,
+"text": "812e737ecf"
+},
+"comparator-ask": {
+"seconds": 6.59,
+"text": "1ec8c092c4"
+},
+"comparator-ask-no": {
+"seconds": 2.58,
+"text": "ae6e1f1c6c"
+},
+"comparator-ask-yes": {
+"seconds": 3.24,
+"text": "debb0d17ed"
+},
+"comparator-build": {
+"seconds": 3.33,
+"text": "8dd62a9c72"
+},
+"comparator-explain": {
+"seconds": 2.28,
+"text": "2ad5226c7d"
+},
+"comparator-life": {
+"seconds": 4.8,
+"text": "ae8af73d0c"
+},
+"comparator-line": {
+"seconds": 4.61,
+"text": "36b96de346"
+},
+"comparator-lower": {
+"seconds": 4.57,
+"text": "dd97f868d5"
+},
+"comparator-model": {
+"seconds": 8.23,
+"text": "c93f28e765"
+},
+"comparator-no": {
+"seconds": 4.16,
+"text": "15da36f746"
+},
+"comparator-predict": {
+"seconds": 3.54,
+"text": "3b0a0aad3a"
+},
+"comparator-why": {
+"seconds": 6.42,
+"text": "286535fe8f"
+},
+"comparator-yes": {
+"seconds": 3.71,
+"text": "44146c8b30"
+},
+"current-mirror-alone": {
+"seconds": 7.55,
+"text": "3f9270eb76"
+},
+"current-mirror-ask": {
+"seconds": 4.18,
+"text": "bf1a19baed"
+},
+"current-mirror-ask-no": {
+"seconds": 1.71,
+"text": "9bb50c9b26"
+},
+"current-mirror-ask-yes": {
+"seconds": 2.37,
+"text": "9d1a93a009"
+},
+"current-mirror-build": {
+"seconds": 4.99,
+"text": "e3b8c60646"
+},
+"current-mirror-copy": {
+"seconds": 5.8,
+"text": "b5378938da"
+},
+"current-mirror-explain": {
+"seconds": 3.86,
+"text": "d5cad8dc68"
+},
+"current-mirror-half": {
+"seconds": 3.09,
+"text": "6b44744f30"
+},
+"current-mirror-life": {
+"seconds": 4.2,
+"text": "169dce1e4b"
+},
+"current-mirror-limit": {
+"seconds": 5.8,
+"text": "8b62a29927"
+},
+"current-mirror-load": {
+"seconds": 3.22,
+"text": "e50f5061c8"
+},
+"current-mirror-model": {
+"seconds": 7.45,
+"text": "6cacdf14e6"
+},
+"current-mirror-predict": {
+"seconds": 2.84,
+"text": "a02c72f57b"
+},
+"current-mirror-ref": {
+"seconds": 4.48,
+"text": "0ebf9f08e0"
+},
+"current-mirror-why": {
+"seconds": 6.74,
+"text": "8fdadb9a4b"
 },
 "desk-measure": {
 "seconds": 2.65,
@@ -564,8 +960,8 @@
 "text": "572e815d72"
 },
 "desk-no-lesson": {
-"seconds": 6.59,
-"text": "754a56a541"
+"seconds": 5.87,
+"text": "e91b4251b8"
 },
 "desk-play": {
 "seconds": 2.26,
@@ -591,6 +987,174 @@
 "seconds": 2.13,
 "text": "fe703b7c3a"
 },
+"differential-pair-with-curre-alone": {
+"seconds": 7.27,
+"text": "de7dc78ad6"
+},
+"differential-pair-with-curre-ask": {
+"seconds": 3.67,
+"text": "055fdbb9d3"
+},
+"differential-pair-with-curre-ask-no": {
+"seconds": 3.93,
+"text": "49479d6111"
+},
+"differential-pair-with-curre-ask-yes": {
+"seconds": 3.39,
+"text": "6d48d586ca"
+},
+"differential-pair-with-curre-build": {
+"seconds": 4.71,
+"text": "a556c443fb"
+},
+"differential-pair-with-curre-explain": {
+"seconds": 2.92,
+"text": "3b9c3ad077"
+},
+"differential-pair-with-curre-life": {
+"seconds": 7.57,
+"text": "8829efc45c"
+},
+"differential-pair-with-curre-model": {
+"seconds": 7.51,
+"text": "51f3d34a47"
+},
+"differential-pair-with-curre-out": {
+"seconds": 4.29,
+"text": "45da11d94e"
+},
+"differential-pair-with-curre-predict": {
+"seconds": 3.2,
+"text": "0d1cbca41f"
+},
+"differential-pair-with-curre-rest": {
+"seconds": 1.98,
+"text": "8690e12869"
+},
+"differential-pair-with-curre-share": {
+"seconds": 2.94,
+"text": "a72b0aae43"
+},
+"differential-pair-with-curre-tilt": {
+"seconds": 6.76,
+"text": "5aeb20afcf"
+},
+"differential-pair-with-curre-why": {
+"seconds": 7.38,
+"text": "6b62af602e"
+},
+"differentiator-alone": {
+"seconds": 8.94,
+"text": "cd7bf6335d"
+},
+"differentiator-ask": {
+"seconds": 3.61,
+"text": "e9c631a25a"
+},
+"differentiator-ask-no": {
+"seconds": 2.73,
+"text": "213706dbce"
+},
+"differentiator-ask-yes": {
+"seconds": 2.47,
+"text": "770cef7bb3"
+},
+"differentiator-build": {
+"seconds": 3.05,
+"text": "a75f770224"
+},
+"differentiator-change": {
+"seconds": 6.36,
+"text": "6175266c3f"
+},
+"differentiator-explain": {
+"seconds": 3.24,
+"text": "5443cc7e3f"
+},
+"differentiator-life": {
+"seconds": 4.46,
+"text": "d85fdac3a4"
+},
+"differentiator-model": {
+"seconds": 8.87,
+"text": "a440d3fba4"
+},
+"differentiator-predict": {
+"seconds": 2.9,
+"text": "7dc11aa2cc"
+},
+"differentiator-steep": {
+"seconds": 2.2,
+"text": "f4f82a5142"
+},
+"differentiator-turn": {
+"seconds": 3.58,
+"text": "5e9c0c33f5"
+},
+"differentiator-two": {
+"seconds": 5.18,
+"text": "bf900213ba"
+},
+"differentiator-why": {
+"seconds": 3.71,
+"text": "b3e3e5302a"
+},
+"diode-across-the-output-alone": {
+"seconds": 6.95,
+"text": "3e8052f9eb"
+},
+"diode-across-the-output-ask": {
+"seconds": 4.52,
+"text": "c757ebe860"
+},
+"diode-across-the-output-ask-no": {
+"seconds": 2.05,
+"text": "7ab8b7f04e"
+},
+"diode-across-the-output-ask-yes": {
+"seconds": 2.01,
+"text": "52df52051a"
+},
+"diode-across-the-output-big": {
+"seconds": 3.93,
+"text": "ff2da15387"
+},
+"diode-across-the-output-build": {
+"seconds": 3.61,
+"text": "cbb7802070"
+},
+"diode-across-the-output-explain": {
+"seconds": 6.95,
+"text": "1a98670e7a"
+},
+"diode-across-the-output-life": {
+"seconds": 5.85,
+"text": "07e593acd1"
+},
+"diode-across-the-output-model": {
+"seconds": 9.71,
+"text": "91375b6ae5"
+},
+"diode-across-the-output-open": {
+"seconds": 5.01,
+"text": "1c988945eb"
+},
+"diode-across-the-output-predict": {
+"seconds": 3.31,
+"text": "1318917427"
+},
+"diode-across-the-output-rest": {
+"seconds": 3.54,
+"text": "a7c3634740"
+},
+"diode-across-the-output-shut": {
+"seconds": 5.91,
+"text": "0d97c70857"
+},
+"diode-across-the-output-why": {
+"seconds": 3.67,
+"text": "bd4d29a0a6"
+},
 "diode-halfwave-again0": {
 "seconds": 6.36,
 "text": "f4817fe6b6"
@@ -598,6 +1162,10 @@
 "diode-halfwave-again1": {
 "seconds": 5.59,
 "text": "a011418df0"
+},
+"diode-halfwave-alone": {
+"seconds": 3.71,
+"text": "b11a619abc"
 },
 "diode-halfwave-ask-engineer": {
 "seconds": 3.93,
@@ -851,6 +1419,282 @@
 "seconds": 3.24,
 "text": "61ee7fa3ef"
 },
+"diode-limiter-alone": {
+"seconds": 6.89,
+"text": "7406707676"
+},
+"diode-limiter-ask": {
+"seconds": 3.73,
+"text": "5fd8c71902"
+},
+"diode-limiter-ask-no": {
+"seconds": 2.6,
+"text": "c85173ee83"
+},
+"diode-limiter-ask-yes": {
+"seconds": 1.9,
+"text": "c29e8d10b1"
+},
+"diode-limiter-big": {
+"seconds": 3.11,
+"text": "c248acecc5"
+},
+"diode-limiter-build": {
+"seconds": 2.56,
+"text": "20f40b7b96"
+},
+"diode-limiter-explain": {
+"seconds": 1.92,
+"text": "2fc511f8b6"
+},
+"diode-limiter-free": {
+"seconds": 2.86,
+"text": "973d7ac5ed"
+},
+"diode-limiter-life": {
+"seconds": 4.18,
+"text": "a44f375a70"
+},
+"diode-limiter-line": {
+"seconds": 4.65,
+"text": "1508723eb3"
+},
+"diode-limiter-model": {
+"seconds": 7.42,
+"text": "4946fcf2eb"
+},
+"diode-limiter-predict": {
+"seconds": 3.69,
+"text": "25aaa36ad0"
+},
+"diode-limiter-why": {
+"seconds": 2.82,
+"text": "bb01861bd9"
+},
+"drain-current-through-rs-alone": {
+"seconds": 6.98,
+"text": "aab8b4dab4"
+},
+"drain-current-through-rs-ask": {
+"seconds": 3.67,
+"text": "e17e6658c4"
+},
+"drain-current-through-rs-ask-no": {
+"seconds": 1.45,
+"text": "d9fbf18774"
+},
+"drain-current-through-rs-ask-yes": {
+"seconds": 1.79,
+"text": "c68884065a"
+},
+"drain-current-through-rs-back": {
+"seconds": 4.86,
+"text": "f8fcf21556"
+},
+"drain-current-through-rs-build": {
+"seconds": 5.35,
+"text": "432ebb2724"
+},
+"drain-current-through-rs-explain": {
+"seconds": 2.47,
+"text": "4074229b78"
+},
+"drain-current-through-rs-life": {
+"seconds": 4.71,
+"text": "622b8908a6"
+},
+"drain-current-through-rs-model": {
+"seconds": 7.27,
+"text": "cce85f1921"
+},
+"drain-current-through-rs-predict": {
+"seconds": 3.69,
+"text": "3adae66710"
+},
+"drain-current-through-rs-sleep": {
+"seconds": 4.46,
+"text": "d5e9a4a93a"
+},
+"drain-current-through-rs-small": {
+"seconds": 3.8,
+"text": "84282a2930"
+},
+"drain-current-through-rs-wake": {
+"seconds": 4.31,
+"text": "72b29d75a2"
+},
+"drain-current-through-rs-why": {
+"seconds": 7.38,
+"text": "b6e01ecb5b"
+},
+"emitter-capacitor-added-alone": {
+"seconds": 14.49,
+"text": "32bbf7f0ba"
+},
+"emitter-capacitor-added-ask": {
+"seconds": 2.99,
+"text": "c813175958"
+},
+"emitter-capacitor-added-ask-no": {
+"seconds": 4.16,
+"text": "daf0b76c53"
+},
+"emitter-capacitor-added-ask-yes": {
+"seconds": 3.37,
+"text": "ba6412fee3"
+},
+"emitter-capacitor-added-bias": {
+"seconds": 6.23,
+"text": "f627638220"
+},
+"emitter-capacitor-added-build": {
+"seconds": 2.58,
+"text": "af5c1dc526"
+},
+"emitter-capacitor-added-explain": {
+"seconds": 4.05,
+"text": "6ba26b0b13"
+},
+"emitter-capacitor-added-gain": {
+"seconds": 5.5,
+"text": "3c197fd6c0"
+},
+"emitter-capacitor-added-life": {
+"seconds": 8.02,
+"text": "fa0e7316c6"
+},
+"emitter-capacitor-added-model": {
+"seconds": 10.09,
+"text": "397ee50de1"
+},
+"emitter-capacitor-added-predict": {
+"seconds": 3.18,
+"text": "f58e7a51c2"
+},
+"emitter-capacitor-added-tiny": {
+"seconds": 4.25,
+"text": "a349c015a8"
+},
+"emitter-capacitor-added-why": {
+"seconds": 6.31,
+"text": "b30578c0cd"
+},
+"emitter-capacitor-added-wire": {
+"seconds": 4.57,
+"text": "7815bc0f8e"
+},
+"emitter-follower-alone": {
+"seconds": 7.32,
+"text": "fb59efea0d"
+},
+"emitter-follower-ask": {
+"seconds": 4.78,
+"text": "4d6d226830"
+},
+"emitter-follower-ask-no": {
+"seconds": 3.88,
+"text": "c06ac6cdec"
+},
+"emitter-follower-ask-yes": {
+"seconds": 2.86,
+"text": "5791201125"
+},
+"emitter-follower-build": {
+"seconds": 4.31,
+"text": "ec94256b4f"
+},
+"emitter-follower-copy": {
+"seconds": 5.48,
+"text": "2485ccaf12"
+},
+"emitter-follower-explain": {
+"seconds": 3.22,
+"text": "79315a46d4"
+},
+"emitter-follower-from": {
+"seconds": 4.63,
+"text": "321d7d2fd3"
+},
+"emitter-follower-life": {
+"seconds": 5.82,
+"text": "f7c5f11a67"
+},
+"emitter-follower-light": {
+"seconds": 2.79,
+"text": "5eb7a48516"
+},
+"emitter-follower-load": {
+"seconds": 4.07,
+"text": "007c6424e2"
+},
+"emitter-follower-model": {
+"seconds": 7.57,
+"text": "28b6ff7bb6"
+},
+"emitter-follower-predict": {
+"seconds": 3.16,
+"text": "1cd36d3a86"
+},
+"emitter-follower-why": {
+"seconds": 6.06,
+"text": "f5374fc579"
+},
+"emitter-stabilized-bias-alone": {
+"seconds": 8.55,
+"text": "5e01f93abb"
+},
+"emitter-stabilized-bias-ask": {
+"seconds": 3.43,
+"text": "a687c12269"
+},
+"emitter-stabilized-bias-ask-no": {
+"seconds": 3.5,
+"text": "56f5fea6f7"
+},
+"emitter-stabilized-bias-ask-yes": {
+"seconds": 3.95,
+"text": "14c53aad8e"
+},
+"emitter-stabilized-bias-base": {
+"seconds": 4.52,
+"text": "cd01bf4b4f"
+},
+"emitter-stabilized-bias-build": {
+"seconds": 3.84,
+"text": "c6548200cc"
+},
+"emitter-stabilized-bias-explain": {
+"seconds": 2.52,
+"text": "e7611e83a1"
+},
+"emitter-stabilized-bias-life": {
+"seconds": 5.76,
+"text": "6b1e58c4a1"
+},
+"emitter-stabilized-bias-middle": {
+"seconds": 3.8,
+"text": "808674e0cd"
+},
+"emitter-stabilized-bias-model": {
+"seconds": 9.17,
+"text": "6480118b6e"
+},
+"emitter-stabilized-bias-predict": {
+"seconds": 5.29,
+"text": "311ff3f48d"
+},
+"emitter-stabilized-bias-re": {
+"seconds": 6.81,
+"text": "b8847660dd"
+},
+"emitter-stabilized-bias-times": {
+"seconds": 5.78,
+"text": "ba27675601"
+},
+"emitter-stabilized-bias-why": {
+"seconds": 5.67,
+"text": "bbd81093ed"
+},
 "fault": {
 "seconds": 4.2,
 "text": "6944e74770"
@@ -859,6 +1703,314 @@
 "seconds": 2.88,
 "text": "7559bc068c"
 },
+"loaded-common-emitter-stage-alone": {
+"seconds": 11.35,
+"text": "f7ce4b3dfa"
+},
+"loaded-common-emitter-stage-ask": {
+"seconds": 3.43,
+"text": "503aab2bed"
+},
+"loaded-common-emitter-stage-ask-no": {
+"seconds": 3.8,
+"text": "121db6d081"
+},
+"loaded-common-emitter-stage-ask-yes": {
+"seconds": 3.41,
+"text": "4a25273597"
+},
+"loaded-common-emitter-stage-bias": {
+"seconds": 4.5,
+"text": "91abd6521a"
+},
+"loaded-common-emitter-stage-build": {
+"seconds": 5.57,
+"text": "cf8b6f6595"
+},
+"loaded-common-emitter-stage-drop": {
+"seconds": 5.48,
+"text": "f0960e6de0"
+},
+"loaded-common-emitter-stage-explain": {
+"seconds": 2.65,
+"text": "a8492d0e0f"
+},
+"loaded-common-emitter-stage-half": {
+"seconds": 2.99,
+"text": "74623992e0"
+},
+"loaded-common-emitter-stage-life": {
+"seconds": 6.4,
+"text": "2c73f6e9d8"
+},
+"loaded-common-emitter-stage-model": {
+"seconds": 8.23,
+"text": "04ae84ae61"
+},
+"loaded-common-emitter-stage-predict": {
+"seconds": 3.03,
+"text": "c18dd289d2"
+},
+"loaded-common-emitter-stage-up": {
+"seconds": 3.46,
+"text": "9227cc2ae0"
+},
+"loaded-common-emitter-stage-why": {
+"seconds": 6.4,
+"text": "1fffbae49a"
+},
+"long-tailed-pair-with-degene-ask": {
+"seconds": 4.61,
+"text": "4f1a46ca7f"
+},
+"long-tailed-pair-with-degene-ask-no": {
+"seconds": 1.88,
+"text": "fe44108752"
+},
+"long-tailed-pair-with-degene-ask-yes": {
+"seconds": 2.22,
+"text": "6661b73bdc"
+},
+"long-tailed-pair-with-degene-build": {
+"seconds": 2.79,
+"text": "18f0fa0b52"
+},
+"long-tailed-pair-with-degene-explain": {
+"seconds": 3.11,
+"text": "634900e177"
+},
+"long-tailed-pair-with-degene-gentle": {
+"seconds": 3.86,
+"text": "04131f0f52"
+},
+"long-tailed-pair-with-degene-hard": {
+"seconds": 2.41,
+"text": "e1cac5ebdf"
+},
+"long-tailed-pair-with-degene-life": {
+"seconds": 2.62,
+"text": "088b4c83c3"
+},
+"long-tailed-pair-with-degene-model": {
+"seconds": 8.23,
+"text": "427509d958"
+},
+"long-tailed-pair-with-degene-predict": {
+"seconds": 3.2,
+"text": "0d1cbca41f"
+},
+"long-tailed-pair-with-degene-tail": {
+"seconds": 4.95,
+"text": "71e259263b"
+},
+"long-tailed-pair-with-degene-why": {
+"seconds": 5.87,
+"text": "cfa8c5f1c6"
+},
+"miller-capacitance-and-bandw-ask": {
+"seconds": 4.52,
+"text": "128485bf9c"
+},
+"miller-capacitance-and-bandw-ask-no": {
+"seconds": 3.18,
+"text": "5e09906544"
+},
+"miller-capacitance-and-bandw-ask-yes": {
+"seconds": 2.92,
+"text": "e6a1a599f8"
+},
+"miller-capacitance-and-bandw-build": {
+"seconds": 4.25,
+"text": "8bf876ec41"
+},
+"miller-capacitance-and-bandw-ends": {
+"seconds": 6.02,
+"text": "aebab564c3"
+},
+"miller-capacitance-and-bandw-explain": {
+"seconds": 2.67,
+"text": "f84ea0a44e"
+},
+"miller-capacitance-and-bandw-fast": {
+"seconds": 4.03,
+"text": "09026fe320"
+},
+"miller-capacitance-and-bandw-gone": {
+"seconds": 3.14,
+"text": "fc7d9c8439"
+},
+"miller-capacitance-and-bandw-life": {
+"seconds": 5.93,
+"text": "640eaa08e1"
+},
+"miller-capacitance-and-bandw-model": {
+"seconds": 9.28,
+"text": "51cb77d779"
+},
+"miller-capacitance-and-bandw-predict": {
+"seconds": 3.35,
+"text": "9ab2dfa96a"
+},
+"miller-capacitance-and-bandw-why": {
+"seconds": 5.95,
+"text": "b9c6e63461"
+},
+"mosfet-amplifier-alone": {
+"seconds": 8.7,
+"text": "06a931014a"
+},
+"mosfet-amplifier-ask": {
+"seconds": 2.37,
+"text": "a64767243d"
+},
+"mosfet-amplifier-ask-no": {
+"seconds": 4.67,
+"text": "9207252d44"
+},
+"mosfet-amplifier-ask-yes": {
+"seconds": 4.2,
+"text": "c60a00829d"
+},
+"mosfet-amplifier-build": {
+"seconds": 4.01,
+"text": "9259a8bfb1"
+},
+"mosfet-amplifier-explain": {
+"seconds": 2.05,
+"text": "bc1efcc9a6"
+},
+"mosfet-amplifier-gate": {
+"seconds": 5.76,
+"text": "ae19ee53f9"
+},
+"mosfet-amplifier-half": {
+"seconds": 2.54,
+"text": "5a9a2f7433"
+},
+"mosfet-amplifier-life": {
+"seconds": 5.65,
+"text": "2cebcdf672"
+},
+"mosfet-amplifier-model": {
+"seconds": 9.9,
+"text": "0078a291cd"
+},
+"mosfet-amplifier-predict": {
+"seconds": 3.09,
+"text": "1e3f2a3f17"
+},
+"mosfet-amplifier-turn": {
+"seconds": 5.46,
+"text": "5212d9a3a2"
+},
+"mosfet-amplifier-why": {
+"seconds": 4.05,
+"text": "0a600c9209"
+},
+"mosfet-switching-and-clippin-ask": {
+"seconds": 5.48,
+"text": "6d6ebccb5d"
+},
+"mosfet-switching-and-clippin-ask-no": {
+"seconds": 3.78,
+"text": "f74e78595a"
+},
+"mosfet-switching-and-clippin-ask-yes": {
+"seconds": 2.43,
+"text": "6c147a9456"
+},
+"mosfet-switching-and-clippin-build": {
+"seconds": 2.9,
+"text": "68012adbe4"
+},
+"mosfet-switching-and-clippin-explain": {
+"seconds": 1.98,
+"text": "142314cf21"
+},
+"mosfet-switching-and-clippin-life": {
+"seconds": 3.86,
+"text": "a0f01ffb00"
+},
+"mosfet-switching-and-clippin-model": {
+"seconds": 7.53,
+"text": "914e90fd01"
+},
+"mosfet-switching-and-clippin-off": {
+"seconds": 3.99,
+"text": "1156b547ad"
+},
+"mosfet-switching-and-clippin-on": {
+"seconds": 3.54,
+"text": "c1d80224d2"
+},
+"mosfet-switching-and-clippin-predict": {
+"seconds": 3.05,
+"text": "bfd5de8af8"
+},
+"mosfet-switching-and-clippin-tiny": {
+"seconds": 2.45,
+"text": "b7f2410495"
+},
+"mosfet-switching-and-clippin-why": {
+"seconds": 5.08,
+"text": "62f9982973"
+},
+"nmos-inverter-transfer-alone": {
+"seconds": 6.95,
+"text": "37141a4790"
+},
+"nmos-inverter-transfer-ask": {
+"seconds": 4.1,
+"text": "8d73d14bff"
+},
+"nmos-inverter-transfer-ask-no": {
+"seconds": 4.35,
+"text": "669e5edf8c"
+},
+"nmos-inverter-transfer-ask-yes": {
+"seconds": 3.86,
+"text": "7d1d632b1b"
+},
+"nmos-inverter-transfer-build": {
+"seconds": 3.95,
+"text": "52763104a8"
+},
+"nmos-inverter-transfer-curve": {
+"seconds": 6.49,
+"text": "dc0e330337"
+},
+"nmos-inverter-transfer-explain": {
+"seconds": 4.16,
+"text": "c433c907e3"
+},
+"nmos-inverter-transfer-life": {
+"seconds": 6.7,
+"text": "0488c55411"
+},
+"nmos-inverter-transfer-model": {
+"seconds": 10.18,
+"text": "c1065dd34a"
+},
+"nmos-inverter-transfer-more": {
+"seconds": 2.69,
+"text": "7b932695ef"
+},
+"nmos-inverter-transfer-off": {
+"seconds": 5.57,
+"text": "4bdf5e10e2"
+},
+"nmos-inverter-transfer-on": {
+"seconds": 4.74,
+"text": "ed65696a13"
+},
+"nmos-inverter-transfer-predict": {
+"seconds": 3.18,
+"text": "154af044e4"
+},
+"nmos-inverter-transfer-why": {
+"seconds": 4.89,
+"text": "3a49acf13c"
+},
 "opamp-integrator-again0": {
 "seconds": 7.83,
 "text": "83ef65561a"
@@ -866,6 +2018,10 @@
 "opamp-integrator-again1": {
 "seconds": 7.66,
 "text": "aba6ba8777"
+},
+"opamp-integrator-alone": {
+"seconds": 8.75,
+"text": "ce2abceb3f"
 },
 "opamp-integrator-ask-engineer": {
 "seconds": 4.2,
@@ -1162,6 +2318,10 @@
 "rc-lowpass-again1": {
 "seconds": 6.08,
 "text": "35e68406c6"
+},
+"rc-lowpass-alone": {
+"seconds": 10.11,
+"text": "40ee72d9c0"
 },
 "rc-lowpass-ask-engineer": {
 "seconds": 4.59,
@@ -1551,6 +2711,54 @@
 "seconds": 5.5,
 "text": "a7406bb02d"
 },
+"resistive-divider-alone": {
+"seconds": 7.68,
+"text": "8c1e33058b"
+},
+"resistive-divider-ask": {
+"seconds": 3.73,
+"text": "3b7f02bc19"
+},
+"resistive-divider-ask-no": {
+"seconds": 2.92,
+"text": "ff681e7c9d"
+},
+"resistive-divider-ask-yes": {
+"seconds": 2.69,
+"text": "da38f81981"
+},
+"resistive-divider-build": {
+"seconds": 2.11,
+"text": "6a918065cc"
+},
+"resistive-divider-equal": {
+"seconds": 3.69,
+"text": "d5b99dad63"
+},
+"resistive-divider-explain": {
+"seconds": 2.82,
+"text": "b813ce20c2"
+},
+"resistive-divider-life": {
+"seconds": 3.46,
+"text": "327165451c"
+},
+"resistive-divider-model": {
+"seconds": 7.96,
+"text": "c230fcf4a4"
+},
+"resistive-divider-predict": {
+"seconds": 3.39,
+"text": "2a0e376a70"
+},
+"resistive-divider-share": {
+"seconds": 4.03,
+"text": "b61db94a1e"
+},
+"resistive-divider-why": {
+"seconds": 4.99,
+"text": "9f88020ab2"
+},
 "sample": {
 "seconds": 3.8,
 "text": "e9be90d0c9"
@@ -1863,9 +3071,285 @@
 "seconds": 2.52,
 "text": "63037859a7"
 },
+"square-wave-with-an-offset-alone": {
+"seconds": 5.38,
+"text": "d51cb558ac"
+},
+"square-wave-with-an-offset-ask": {
+"seconds": 5.44,
+"text": "dfaa0ee9bd"
+},
+"square-wave-with-an-offset-ask-no": {
+"seconds": 5.74,
+"text": "8f7a6f93b6"
+},
+"square-wave-with-an-offset-ask-yes": {
+"seconds": 5.76,
+"text": "f24924052b"
+},
+"square-wave-with-an-offset-build": {
+"seconds": 3.69,
+"text": "b88c87516d"
+},
+"square-wave-with-an-offset-explain": {
+"seconds": 3.71,
+"text": "499b2812bc"
+},
+"square-wave-with-an-offset-heat": {
+"seconds": 5.4,
+"text": "88dc54070c"
+},
+"square-wave-with-an-offset-high": {
+"seconds": 2.54,
+"text": "c29941f71f"
+},
+"square-wave-with-an-offset-life": {
+"seconds": 7.15,
+"text": "4b49e8ccba"
+},
+"square-wave-with-an-offset-low": {
+"seconds": 5.67,
+"text": "299faab334"
+},
+"square-wave-with-an-offset-model": {
+"seconds": 10.71,
+"text": "7a26d580f8"
+},
+"square-wave-with-an-offset-predict": {
+"seconds": 4.39,
+"text": "747a7c94c3"
+},
+"square-wave-with-an-offset-why": {
+"seconds": 5.72,
+"text": "3f693f1947"
+},
 "start-values": {
 "seconds": 4.07,
 "text": "984e4769dd"
+},
+"switching-a-square-wave-alone": {
+"seconds": 6.36,
+"text": "7285102b54"
+},
+"switching-a-square-wave-ask": {
+"seconds": 4.5,
+"text": "403847a008"
+},
+"switching-a-square-wave-ask-no": {
+"seconds": 3.8,
+"text": "45592682d5"
+},
+"switching-a-square-wave-ask-yes": {
+"seconds": 2.69,
+"text": "25a0b7aee1"
+},
+"switching-a-square-wave-build": {
+"seconds": 4.42,
+"text": "decc8ec4b4"
+},
+"switching-a-square-wave-explain": {
+"seconds": 2.22,
+"text": "4c4c281ac8"
+},
+"switching-a-square-wave-fast": {
+"seconds": 4.25,
+"text": "8fdaa7eb63"
+},
+"switching-a-square-wave-flip": {
+"seconds": 4.5,
+"text": "6057a85c85"
+},
+"switching-a-square-wave-life": {
+"seconds": 4.65,
+"text": "bc65b75cdb"
+},
+"switching-a-square-wave-model": {
+"seconds": 8.77,
+"text": "c986256b10"
+},
+"switching-a-square-wave-off": {
+"seconds": 5.1,
+"text": "ed77081a88"
+},
+"switching-a-square-wave-on": {
+"seconds": 4.67,
+"text": "c8a95b7971"
+},
+"switching-a-square-wave-predict": {
+"seconds": 6.08,
+"text": "43866bfe78"
+},
+"switching-a-square-wave-why": {
+"seconds": 4.82,
+"text": "62adc47f4c"
+},
+"transistor-as-a-switch-alone": {
+"seconds": 14.74,
+"text": "f290c48839"
+},
+"transistor-as-a-switch-ask": {
+"seconds": 5.27,
+"text": "6fb35c64a7"
+},
+"transistor-as-a-switch-ask-no": {
+"seconds": 4.22,
+"text": "11ff17ec53"
+},
+"transistor-as-a-switch-ask-yes": {
+"seconds": 3.67,
+"text": "90b794c8de"
+},
+"transistor-as-a-switch-between": {
+"seconds": 5.7,
+"text": "0a6297d5ab"
+},
+"transistor-as-a-switch-build": {
+"seconds": 4.71,
+"text": "62c433aef4"
+},
+"transistor-as-a-switch-explain": {
+"seconds": 3.37,
+"text": "89a73fcad2"
+},
+"transistor-as-a-switch-life": {
+"seconds": 5.82,
+"text": "942c4e2b18"
+},
+"transistor-as-a-switch-model": {
+"seconds": 8.87,
+"text": "097b2fb8d9"
+},
+"transistor-as-a-switch-off": {
+"seconds": 5.16,
+"text": "811084e8d5"
+},
+"transistor-as-a-switch-on": {
+"seconds": 5.06,
+"text": "8820b69ec6"
+},
+"transistor-as-a-switch-predict": {
+"seconds": 3.35,
+"text": "63136f0e64"
+},
+"transistor-as-a-switch-snap": {
+"seconds": 3.97,
+"text": "55ac8be7dd"
+},
+"transistor-as-a-switch-why": {
+"seconds": 6.06,
+"text": "e4869cfa43"
+},
+"twice-the-capacitor-alone": {
+"seconds": 13.23,
+"text": "9dbbf086c3"
+},
+"twice-the-capacitor-ask": {
+"seconds": 5.1,
+"text": "14b0505c52"
+},
+"twice-the-capacitor-ask-no": {
+"seconds": 3.93,
+"text": "94408245a2"
+},
+"twice-the-capacitor-ask-yes": {
+"seconds": 3.5,
+"text": "ae2caf2075"
+},
+"twice-the-capacitor-build": {
+"seconds": 4.35,
+"text": "205b407259"
+},
+"twice-the-capacitor-explain": {
+"seconds": 2.97,
+"text": "bb12f3aca7"
+},
+"twice-the-capacitor-huge": {
+"seconds": 2.73,
+"text": "b98171ae33"
+},
+"twice-the-capacitor-less": {
+"seconds": 4.22,
+"text": "5970859bc5"
+},
+"twice-the-capacitor-life": {
+"seconds": 5.7,
+"text": "e6a89a1299"
+},
+"twice-the-capacitor-model": {
+"seconds": 8.92,
+"text": "2967837d78"
+},
+"twice-the-capacitor-one": {
+"seconds": 5.8,
+"text": "0c31d2c627"
+},
+"twice-the-capacitor-predict": {
+"seconds": 5.67,
+"text": "50256b2445"
+},
+"twice-the-capacitor-two": {
+"seconds": 5.63,
+"text": "8f7636056c"
+},
+"twice-the-capacitor-why": {
+"seconds": 4.1,
+"text": "f87959c311"
+},
+"two-diodes-back-to-back-alone": {
+"seconds": 4.84,
+"text": "aa8e399478"
+},
+"two-diodes-back-to-back-ask": {
+"seconds": 4.42,
+"text": "70f30f2582"
+},
+"two-diodes-back-to-back-ask-no": {
+"seconds": 3.37,
+"text": "bf968b0028"
+},
+"two-diodes-back-to-back-ask-yes": {
+"seconds": 3.69,
+"text": "328d5f2320"
+},
+"two-diodes-back-to-back-big": {
+"seconds": 4.05,
+"text": "1e2bafbae9"
+},
+"two-diodes-back-to-back-build": {
+"seconds": 3.78,
+"text": "f757d7a486"
+},
+"two-diodes-back-to-back-down": {
+"seconds": 3.67,
+"text": "21f0b980dc"
+},
+"two-diodes-back-to-back-explain": {
+"seconds": 5.14,
+"text": "8c884a80c4"
+},
+"two-diodes-back-to-back-life": {
+"seconds": 5.59,
+"text": "96277968d3"
+},
+"two-diodes-back-to-back-model": {
+"seconds": 8.15,
+"text": "6f809d6c0f"
+},
+"two-diodes-back-to-back-predict": {
+"seconds": 4.54,
+"text": "502051c1a6"
+},
+"two-diodes-back-to-back-small": {
+"seconds": 4.27,
+"text": "a53ee2e06d"
+},
+"two-diodes-back-to-back-up": {
+"seconds": 2.37,
+"text": "3a0f40e532"
+},
+"two-diodes-back-to-back-why": {
+"seconds": 6.49,
+"text": "d86a441da9"
 },
 "viva-ack-agree": {
 "seconds": 2.6,
@@ -2154,5 +3638,61 @@
 "word9": {
 "seconds": 6.29,
 "text": "305e7ed6d6"
+},
+"zener-regulator-alone": {
+"seconds": 9.02,
+"text": "5512d3d38d"
+},
+"zener-regulator-ask": {
+"seconds": 3.95,
+"text": "5b2d2544d4"
+},
+"zener-regulator-ask-no": {
+"seconds": 3.8,
+"text": "2f25bd110a"
+},
+"zener-regulator-ask-yes": {
+"seconds": 3.14,
+"text": "60dac89afe"
+},
+"zener-regulator-build": {
+"seconds": 5.06,
+"text": "76d74ceac4"
+},
+"zener-regulator-explain": {
+"seconds": 6.29,
+"text": "c141c9c8dd"
+},
+"zener-regulator-heavy": {
+"seconds": 5.8,
+"text": "deb4ae4077"
+},
+"zener-regulator-life": {
+"seconds": 5.31,
+"text": "8a1ea2809f"
+},
+"zener-regulator-model": {
+"seconds": 9.79,
+"text": "9984931bb9"
+},
+"zener-regulator-predict": {
+"seconds": 3.18,
+"text": "aee27490fa"
+},
+"zener-regulator-r": {
+"seconds": 5.76,
+"text": "e92645b83c"
+},
+"zener-regulator-share": {
+"seconds": 5.21,
+"text": "85ca080aef"
+},
+"zener-regulator-why": {
+"seconds": 5.72,
+"text": "f8bd1d563c"
+},
+"zener-regulator-zener": {
+"seconds": 7.1,
+"text": "9d7cf34f11"
 }
 }
