@@ -154,7 +154,7 @@ def _rules_answer(ctx):
     if ctx.circuit is None:
         say = "Open a lab first. Pick one on the left, or say its name."
     elif rules.general(ctx):
-        say = rules.about(ctx)
+        say = rules.NO_ANSWER
     else:
         first = ctx.circuit.params[0].label
         say = f"I don't have a good answer to that. Try asking why the output looks like this, or tell me to change {first}."

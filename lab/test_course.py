@@ -230,6 +230,20 @@ class CourseTests(APITestCase):
         self.assertTrue(all(c["key"] and len(c["preview"]["out"]) == 64 for c in practice))
         self.assertEqual([x["title"] for x in labs if x["mode"] == "exam"], [EXAM["title"]])
 
+    def test_a_question_is_not_taken_for_an_order(self):
+        zener = next(c["key"] for x in self.home() for c in x["circuits"] if c["title"] == "Zener regulator")
+        for question in (
+            "In one sentence, why would a real zener get hot if I remove the load?",
+            "Why is my reading lower than the expected one?",
+            "Why does the scope show noise?",
+            "What should I write in my report about this?",
+            "Could I use a bigger capacitor instead of the zener?",
+        ):
+            with self.subTest(text=question, settings={}):
+                r = self.post(f"tutor/{zener}/ask", text=question, settings={}).json()
+                self.assertFalse(any({"mode", "set", "untaught"} & set(a) for a in r["actions"]), r["actions"])
+        self.assertIn("good answer", self.post(f"tutor/{zener}/ask", settings={}, text="Is this used in phone chargers?").json()["say"])
+
     def test_an_older_copy_of_a_lab_keeps_its_record_but_not_a_place_of_its_own(self):
         rc = Experiment.objects.get(title="RC low-pass filter")
         rc.pk = None

@@ -130,9 +130,19 @@ LABS = (
 )
 
 
+# "In one sentence, why does it get hot?" has a number, but nobody measured it.
+COUNTED = r"\b(in |give me |tell me )?(just |only |about )?(\d+|a|one|two|three|a few) (short |simple |more )?(sentences?|words?|lines?|things?|steps?|reasons?|examples?|minutes?|questions?|time)\b"
+
+
+# "Lower than the expected one" has no number either.
+PRONOUN = r"(?<!\bto )(?<!\bat )(?<!\bis )(?<!\bgot )(?<!\bread )(?<!\bchannel )(?<!\br )(?<!\bby )(?<!\bmeasured )\bone\b(?! (point|kilo|mega|milli|micro|volt|ohm|hertz|hz|k|v|hundred|thousand|farad|percent|period|wave))"
+
+
 def digits(text):
     """'two point two kilo ohms' -> '2.2 kilo ohms'. Good enough for spoken values."""
     text = text.lower().replace("μ", "u").replace("µ", "u").replace("microfarad", "micro farad").replace("kiloohm", "kilo ohm").replace("kilohertz", "kilo hertz")
+    text = re.sub(COUNTED, "", text)
+    text = re.sub(PRONOUN, "it", text)
     text = re.sub(r"\b(" + "|".join(WORDS) + r")\b", lambda m: str(WORDS[m[1]]), text)
     text = re.sub(r"(\d+)\s+point\s+(\d+)", r"\1.\2", text)
     text = re.sub(r"(\d+) 100\b", lambda m: str(int(m[1]) * 100), text)
@@ -187,7 +197,7 @@ def command(ctx):
     if not scope.works(ctx.circuit) and re.search(r"\b(scope|oscilloscope|measure)\b", t):
         return [call("enter_reading")]  # nothing moves here, so a meter is enough
     turn = scope.order(ctx.circuit, t, ctx.scope)
-    if turn:
+    if turn and not (turn[0] == "scope_open" and re.match(r"\s*(why|how|does|do|is|are)\b", t)):
         tool, details = turn
         return [call("scope_turn", **details) if tool == "scope_set" else call(tool, **details)]
     got = quantity(t)
@@ -201,7 +211,7 @@ def command(ctx):
                 target = got[0] * (1000 if fact.endswith("_ma") and got[0] < 0.1 else 1)
                 return [call("find_value", param=param, query=fact, value=target)]
     param = param_for(ctx, t, got[1] if got else "")
-    if param and not yes_no and not re.match(r"\s*(why|how (does|do|is|much|many))", t):
+    if param and not yes_no and not re.match(r"\s*(why|how (does|do|is|much|many))", t) and "instead" not in t:
         now = ctx.values[param]
         percent = re.search(r"by (\d+) ?(%|percent)", t)
         if percent:
@@ -223,6 +233,7 @@ def command(ctx):
             got = (got[0] * 1e-6, "f")  # "make it 100" can only mean microfarads here
         if got and re.search(r"=|\bto\b|\bset\b|\bmake\b|\bat\b|what if|try|chang|use|with|\bis\b", t):
             return [call("change_part", param=param, value=got[0])]
+    wonders = re.match(r"\s*(why|what|who|which|when|does|do|did|is|are|should|how(?! (do|can) i))\b", t)
     for words, tool in (
         (r"(open|go to|show|back to|fill in|enter|type).*(my |the )?(readings?|measurements?|table)", "enter_reading"),
         (r"pre.?lab|preliminary|warm.?up questions?", "open_prelab"),
@@ -240,13 +251,14 @@ def command(ctx):
         (r"\bhand\b|mouse|be the signal|camera", "hand_signal"),
         (r"teach me|lesson|explain (this|the) (circuit|lab)|how does (this|it) work|from the (start|beginning)", "play_lesson"),
     ):  # fmt: skip
-        if re.search(words, t):
+        if re.search(words, t) and not (wonders and tool not in ("play_lesson", "show_math")):
             return [call("no_lesson_yet" if general(ctx) and tool in TAUGHT else tool)]
     return None
 
 
 # What only the five taught circuits can do.
 TAUGHT = {"play_lesson", "resume_lesson", "show_math", "hand_signal", "hear_it", "quiz_me", "draw_a_guess", "find_the_fault", "start_viva"}
+NO_ANSWER = "I don't have a good answer to that. Ask me what a part does, or why the output looks like this."
 NOT_YET = "This circuit has no lesson of its own yet. Move a slider, open the scope, or ask me why something happens."
 PAGES = {
     "measure": "Type what you measured. I'll tell you if it fits.",
@@ -381,7 +393,10 @@ def topic(ctx):
         say = plain.meaning(t)
         if say:
             return {}, say, ""
-        if re.search(r"what (does|is) (this|it|the circuit)|what.*(for|do)\b.*(circuit|lab)|explain (this|it)|why|how does", t):
+        here = r"\b(this|it|output|load|circuit|wave|swing|gain|flat|clip|drops?|falls?|rises?|changes?|stays?|bend|cut|late|shift)\b"
+        if re.search(r"what (does|is) (this|it|the circuit)|what.*(for|do)\b.*(circuit|lab)|explain (this|it)|(don't|do not) (get|understand)", t) or (
+            re.search(r"\bwhy\b|how does", t) and (len(t.split()) < 5 or re.search(here, t)) and not re.search(r"\b(scope|report|exam|reading|you)\b", t)
+        ):
             return "out", about(ctx), ctx.circuit.why[1]
         return None
     own = next((q for q in TOPICS[key] if re.search(q[0], t)), None)
@@ -414,11 +429,14 @@ def small_talk(ctx):
     if re.search(r"\b(again|repeat|say that|what did you say)\b", t) and len(t.split()) < 7:
         last = next((x[7:] for x in reversed(ctx.turns) if x.startswith("Tutor: ")), "")
         return last or "Press play and I'll start from the beginning."
+    if re.search(r"who (made|built|wrote|created) (you|this)", t):
+        return "Özgür and Berkay built me for EE 471."
     if re.search(r"^(hi|hello|hey)\b|what can you do|who are you|^help", t):
         if ctx.circuit is None:
             return "I teach circuits by running them. Ask about a filter, a diode, a power supply, a transistor or an op-amp."
         return "Ask me why something happens, tell me to change a part, or give me a reading to judge."
-    if ctx.circuit and re.search(r"\b(set|change|make|increase|decrease|raise|lower|double|halve|swap|replace)\b", t):
+    wonders = re.search(r"lower than|^(why|how|does|do|is|are)\b", t)
+    if ctx.circuit and not wonders and re.search(r"\b(set|change|make|increase|decrease|raise|lower|double|halve|swap|replace)\b", t):
         if general(ctx) and not param_for(ctx, t):
             names = [p.label if p.label.isupper() or p.label[-1].isdigit() else f"the {p.label.lower()}" for p in ctx.circuit.params]
             return f"That part is fixed in this lab. You can change {' and '.join([', '.join(names[:-1]), names[-1]] if len(names) > 1 else names)}."

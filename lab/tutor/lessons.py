@@ -378,7 +378,7 @@ def spoken_lines():
             lines[f"{key}-oral-{q['id']}"] = q["q"]
     from . import evidence, rules, scope, viva, why, words
 
-    lines.update({f"desk-{page}": say for page, say in rules.PAGES.items()}, **{"desk-no-lesson": rules.NOT_YET})
+    lines.update({f"desk-{page}": say for page, say in rules.PAGES.items()}, **{"desk-no-lesson": rules.NOT_YET, "desk-no-answer": rules.NO_ANSWER})
     return {**lines, **scope.spoken_lines(), **viva.spoken_lines(), **words.spoken_lines(), **why.spoken_lines(), **evidence.spoken_lines()}
 
 
