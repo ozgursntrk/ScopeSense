@@ -1,6 +1,6 @@
 """Start ScopeSense on this computer: python bench.py
 
-Its own database, so nothing in the older ScopeSense data is touched. Port 8475.
+One app, one database (%LOCALAPPDATA%\\ScopeSense), port 8471. The Android app uses the same address.
 """
 
 import faulthandler
@@ -19,7 +19,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path.home() / "AppData/Local/ScopeSense"
-PORT = 8475
+PORT = 8471
+BEFORE = 8475  # an earlier version ran next to the old app on this port
 URL = f"http://127.0.0.1:{PORT}/"
 LOG = ROOT / "tmp/start.log"  # what happened at the last start, kept out of Git
 
@@ -51,14 +52,41 @@ def edition():
     return mark.hexdigest()[:12]
 
 
-def answering():
-    """The edition that answers on our port, "older" if it has none, or "" if it is not ScopeSense."""
+def answering(port=PORT):
+    """The edition that answers on a port, "older" if it has none, or "" if it is not ScopeSense."""
     try:
-        with urllib.request.urlopen(URL, timeout=4) as page:
-            ours = b"/static/bench/app.js" in page.read()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=4) as page:
+            text = page.read()
+            ours = b"/static/bench/app.js" in text or b"<title>ScopeSense" in text
             return (page.headers.get("X-ScopeSense") or "older") if ours else ""
     except OSError:
         return ""
+
+
+def close_older(port):
+    """End an older ScopeSense on this port. Only called after its page has identified itself."""
+    if os.name != "nt":
+        return False
+    table = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, errors="replace").stdout
+    pids = {row.split()[-1] for row in table.splitlines() if f"127.0.0.1:{port} " in row and row.split()[-1] != "0" and "0.0.0.0:0" in row}
+    for pid in pids:
+        subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True)
+    for _ in range(20):
+        if not listening(port):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def keep_a_copy(home):
+    """One untouched copy of the data from before the labs of the whole course were added."""
+    data, copy = home / "scope.sqlite3", home / "scope-before-course.sqlite3"
+    if data.exists() and not copy.exists():
+        import sqlite3
+
+        with sqlite3.connect(data) as old, sqlite3.connect(copy) as new:
+            old.backup(new)
+        print(f"Your earlier data stays. A copy of it is in {copy}")
 
 
 def signed(application, mark):
@@ -96,7 +124,7 @@ def prepare():
     os.chdir(ROOT)
     sys.path.insert(0, str(ROOT))
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "scope.settings")
-    os.environ.setdefault("SCOPE_HOME", str(HOME / "bench" if os.name == "nt" else ROOT / "tmp/bench"))
+    os.environ.setdefault("SCOPE_HOME", str(HOME if os.name == "nt" else ROOT / "tmp"))
     os.environ.setdefault("SCOPE_LIVE_STATIC", "1")
     if (HOME / "ngspice_fftw.exe").exists():
         os.environ.setdefault("NGSPICE", str(HOME / "ngspice_fftw.exe"))
@@ -143,12 +171,17 @@ def main():
         if not there:
             print(f"Another program already uses port {PORT}. Close it and start again.")
             return
-        if there != edition():
-            print("An older copy of ScopeSense is still running.\nClose its black window, then start this again.")
+        if there == edition():
+            print(f"It is already running in another window. Opening {URL}")
+            webbrowser.open(URL)
             return
-        print(f"It is already running in another window. Opening {URL}")
-        webbrowser.open(URL)
-        return
+        print("An older copy of ScopeSense is still running. Closing it.")
+        if not close_older(PORT):
+            print("That did not work. Close its black window, then start this again.")
+            return
+    if listening(BEFORE) and answering(BEFORE):
+        print("Closing the older copy on the other port.")
+        close_older(BEFORE)
     prepare()
     from django.core.management import call_command
     from waitress import serve
@@ -156,12 +189,14 @@ def main():
     from lab.tutor import brains
     from scope.wsgi import application
 
+    keep_a_copy(Path(os.environ["SCOPE_HOME"]))
     call_command("migrate", interactive=False, verbosity=0)
     with open(os.devnull, "w", encoding="utf-8") as quiet:
         call_command("demo", stdout=quiet)
+    call_command("manuals")
     print("\nWhat is switched on\n")
     status()
-    print(f"\nOpen {URL}\nSign in as student with password Scope471!\nClose this window to stop.\n", flush=True)
+    print(f"\nOpen {URL}\nSign in as student or instructor, password Scope471!\nClose this window to stop.\n", flush=True)
     threading.Thread(target=brains.QWEN.warm, daemon=True).start()
     if "--no-browser" not in sys.argv:
         threading.Thread(target=open_when_ready, daemon=True).start()
