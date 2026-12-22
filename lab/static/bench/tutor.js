@@ -144,6 +144,11 @@ export class Tutor {
     this.think(`“${text}”`);
     const turn = this.turn, lab = this.scene?.key;
     try {
+      if (this.scene?.exam) { // in an exam the server decides if there is a hint left, and logs it
+        const r = await call(`labs/${this.scene.meta.id}/ask`, { text });
+        if (this.turn === turn) this.say(r.answer, { quiet: true, source: r.source, steps: ['Used one hint'], chips: [] });
+        return;
+      }
       const r = await call(lab ? `tutor/${lab}/ask` : 'tutor/ask', {
         text, level: this.level === 'engineer' ? 'engineer' : 'simple', turns: this.turns.slice(-4), ...(lab ? { settings: this.scene.settings(), scope: this.scene.scopeState?.(), missing: this.scene.recall?.().missing?.idea } : {}),
       });

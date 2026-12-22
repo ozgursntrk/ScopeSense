@@ -1,6 +1,9 @@
-// One lab: the paper on top, one of three modes below it, the tutor underneath.
+// One circuit of a lab: the paper on top, the tools of the current mode below it, the tutor underneath.
+// Every circuit has questions, sliders, a scope, readings and a report. The five taught ones also have
+// a lesson and games. In an exam only the questions, the readings and handing in are left.
 
-import { Game, Oral, debrief, labCard, readingPanel } from './check.js';
+import { Game, Oral, debrief, labCard } from './check.js';
+import { Record, measureSheet, measureTray, prelabSheet, reportSheet, reportTray } from './desk.js';
 import { HandCamera } from './hand.js';
 import { math } from './math.js';
 import { call, el, esc, nice, notify, wait } from './net.js';
@@ -11,7 +14,20 @@ import { SoundBench } from './sound.js';
 import { Viva } from './viva.js';
 import { Recorder } from './voice.js';
 
-const MODES = [['learn', 'Learn'], ['try', 'Try'], ['scope', 'Scope'], ['play', 'Play'], ['check', 'Check']];
+const SHEETS = { prelab: [prelabSheet], measure: [measureSheet, measureTray], report: [reportSheet, reportTray] };
+const SAYS = { // [practice, exam], and the recording
+  prelab: [['These questions come before you build anything.', 'desk-prelab'], ['Answer these from what you know. One hint at most.', '']],
+  measure: [["Type what you measured. I'll tell you if it fits.", 'desk-measure'], ['Type what you measured. I save it, and I say nothing about it.', '']],
+  report: [['Write down what you found. The report collects your numbers.', 'desk-report'], ['When everything is in, hand it in.', '']],
+};
+
+// Which pages this circuit has, in the order of a real lab.
+export function modesOf(shelf, meta, lab) {
+  const exam = shelf.mode === 'exam' && !shelf.released, questions = meta.asks ? [['prelab', exam ? 'Questions' : 'Prelab']] : [], measure = meta.count ? [['measure', 'Measure']] : [];
+  if (exam) return [...questions, ...measure, ['report', 'Hand in']];
+  if (!lab.sim) return [...questions, ...measure, ['report', 'Report']];
+  return [...questions, ...(meta.taught ? [['learn', 'Learn']] : []), ['try', 'Try'], ...(lab.scope ? [['scope', 'Scope']] : []), ...(meta.taught ? [['play', 'Play']] : []), ...measure, ['report', 'Report']];
+}
 const HAND = { // what the tutor says when you become the signal, then when the camera finds you
   'rc-lowpass': ['You are the signal now. Move slowly, then shake it. Watch what gets through.', 'I can see your hand. Slow first, then fast.'],
   'diode-halfwave': ['You are the signal now. Try to pull the output below zero.', 'I can see your hand. Now pull it down, below zero.'],
@@ -41,10 +57,13 @@ const ICON = {
 };
 
 export class LabView {
-  constructor(lab, { tutor, name, game }) {
-    this.lab = lab; this.key = lab.key; this.tutor = tutor; this.name = name; this.hasGame = game;
+  constructor(lab, { shelf, meta, tutor, name, game }) {
+    this.lab = lab; this.shelf = shelf; this.meta = meta; this.key = lab.key; this.tutor = tutor; this.name = name; this.hasGame = game;
+    this.exam = shelf.mode === 'exam' && !shelf.released; this.taught = meta.taught; this.hasScope = lab.scope;
     this.sim = lab.sim; this.log = []; this.mode = null; this.lessonAt = 0; this.told = new Set();
     this.values = Object.fromEntries(lab.params.map((p) => [p.id, p.nominal]));
+    this.modes = modesOf(shelf, meta, lab);
+    this.record = new Record(this);
     this.node = el(`<section class="lab" data-key="${lab.key}">
       <div class="stage"><div class="sheet"></div>
         <p class="head"><span></span><b></b></p>
@@ -57,20 +76,21 @@ export class LabView {
     this.run.onclick = () => this.paper.release();
   }
 
-  mount(mode = 'learn') {
+  mount(mode) {
     this.paper = new Paper(this.node.querySelector('.sheet'), this.lab, {
       onPart: (part) => this.card(part),
       onHold: (on) => { this.run.hidden = !on; },
     });
     this.tutor.scene = this;
+    this.tutor.input.placeholder = this.exam ? 'Ask for a hint' : 'Ask anything';
     this.tutor.level = this.tutor.level || 'simple';
-    this.meter = setInterval(() => this.head(), 120);
+    if (this.sim) this.meter = setInterval(() => this.head(), 120);
     this.go(mode, true);
   }
 
   leave() {
     clearInterval(this.meter);
-    this.stopLesson(); this.endGame(); this.closeScope(); this.quiet(); this.closeMath();
+    this.stopLesson(); this.endGame(); this.closeScope(); this.closeSheet(); this.quiet(); this.closeMath();
     this.paper.destroy();
     this.tutor.scene = null;
     this.tutor.stop();
@@ -104,7 +124,7 @@ export class LabView {
       this.shown = this.shown === undefined ? h.value : this.shown + (h.value - this.shown) * 0.5;
       if (Math.abs(this.shown - h.value) < 0.004 * Math.max(1, Math.abs(h.value))) this.shown = h.value;
       value.textContent = `${(+this.shown).toFixed(2)} ${h.unit}`;
-    } else if (p.mode === 'guess' || p.mode === 'scope') {
+    } else if (p.mode === 'guess' || p.mode === 'scope' || p.mode === 'desk') {
       label.textContent = ''; value.textContent = '';
     } else if (p.mode === 'mystery') {
       label.textContent = p.probing ? p.probing.name : ''; value.textContent = p.probing ? p.probing.shows : '';
@@ -121,39 +141,90 @@ export class LabView {
       value.textContent = `${this.key === 'opamp-integrator' && s.out < -0.005 ? '−' : ''}${Math.abs(s.out).toFixed(2)} V`;
     }
     const slow = p.slowed;
-    this.stage.querySelector('.pace').textContent = p.mode === 'sound' ? 'Real speed' : p.mode === 'guess' || p.mode === 'mystery' || p.mode === 'scope' ? '' : this.key === 'bjt-bias' && p.mode === 'generator' ? '' : `Slowed ${(+slow.toPrecision(2)).toLocaleString('en-US')} times`;
+    this.stage.querySelector('.pace').textContent = p.mode === 'sound' ? 'Real speed' : p.mode === 'guess' || p.mode === 'mystery' || p.mode === 'scope' || p.mode === 'desk' || (this.lab.generic && !this.lab.moving) ? '' : this.key === 'bjt-bias' && p.mode === 'generator' ? '' : `Slowed ${(+slow.toPrecision(2)).toLocaleString('en-US')} times`;
   }
 
   // ---- modes
 
+  // The first page to open: the lesson if there is one, the sliders if not, the questions in an exam.
+  get front() { return this.modes.find(([id]) => id === 'learn' || id === 'try')?.[0] || this.modes[0][0]; }
+
   go(mode, first = false) {
+    if (!this.modes.some(([id]) => id === mode)) mode = this.front;
     if (mode === this.mode) return;
     const played = this.mode === 'play' && Object.entries(this.values).some(([id, v]) => v !== this.lab.params.find((p) => p.id === id).nominal);
-    this.stopLesson(); this.endGame(); this.closeScope(); this.quiet(); this.oral?.stop?.(); this.oral = null; this.closeCard();
+    this.stopLesson(); this.endGame(); this.closeScope(); this.closeSheet(); this.quiet(); this.oral?.stop?.(); this.oral = null; this.closeCard();
     if (played) this.perform([{ reset: true }]);
     this.paper.point(null); this.paper.forget(); this.paper.release();
     this.mode = mode;
     this.node.dataset.mode = mode;
     this.onMode?.(mode);
+    const desk = SHEETS[mode];
+    if (desk) this.paper.setMode('desk');
     const swap = () => {
       this.tray.innerHTML = '';
-      this.tray.append(mode === 'learn' ? this.learnTray() : mode === 'try' ? this.tryTray() : mode === 'scope' ? this.scopeTray() : mode === 'play' ? this.playTray() : this.checkTray());
+      if (this.mode !== mode) return;
+      if (desk) this.openSheet(mode);
+      else this.tray.append(mode === 'learn' ? this.learnTray() : mode === 'try' ? this.tryTray() : mode === 'scope' ? this.scopeTray() : this.playTray());
     };
     if (document.startViewTransition && !first) { const t = document.startViewTransition(swap); t.ready.catch(() => {}); t.finished.catch(() => {}); } else swap();
-    if (mode === 'learn') {
+    if (desk) {
+      const [say, clip] = SAYS[mode][this.exam ? 1 : 0];
+      this.tutor.say(this.record.closed ? this.gone : say, { clip, quiet: this.exam || this.told.has(mode), chips: this.exam ? [] : this.chips() });
+      this.told.add(mode);
+    } else if (mode === 'learn') {
       const past = this.recall(), go = { label: this.lessonAt ? 'Continue the lesson' : 'Start the lesson', run: () => this.play() };
       if (past.missing && !this.told.has('past')) {
         this.told.add('past');
         this.tutor.say(`Last time one idea was missing: ${past.missing.idea}. Want to try that question again?`, { quiet: true, chips: [{ label: 'Ask me again', run: () => this.startOral(past.missing.question) }, go] });
       } else this.tutor.say(this.lab.question, { quiet: true, chips: [go, ...this.chips().slice(0, 2)] });
-    } else if (mode === 'try') this.tutor.say('Drag a slider, or tell me what to change.', { quiet: true, chips: this.chips() });
+    } else if (mode === 'try') this.tutor.say(this.taught || this.told.has('try') ? 'Drag a slider, or tell me what to change.' : this.lab.question, { quiet: true, chips: this.chips() }), this.told.add('try');
     else if (mode === 'scope') this.openScope();
-    else if (mode === 'play') this.tutor.say('Three ways to find out if you really get it.', { clip: 'play', quiet: this.told.has('play'), chips: [] }), this.told.add('play');
-    else this.tutor.say("Type what your scope shows. I'll tell you what it proves.", { clip: `${this.told.has('check') ? '' : 'check'}`, quiet: this.told.has('check'), chips: this.chips() }), this.told.add('check');
+    else this.tutor.say('Three ways to find out if you really get it.', { clip: 'play', quiet: this.told.has('play'), chips: [] }), this.told.add('play');
   }
 
+  // ---- the sheets for questions, readings and the report
+
+  async openSheet(mode) {
+    this.closeSheet();
+    const box = (this.sheet = el(`<article class="desk ${mode}" aria-busy="true"></article>`)), [fill, tray] = SHEETS[mode];
+    this.stage.append(box);
+    try {
+      await fill(this, box);
+      if (this.sheet !== box) return;
+      if (tray) this.tray.replaceChildren(tray(this));
+      if (this.record.closed) this.tutor.say(this.gone, { quiet: true, chips: [] });
+    } catch (e) { box.textContent = e.message; }
+    box.removeAttribute('aria-busy');
+  }
+
+  get gone() { return this.exam ? 'This exam is handed in.' : 'The results are out. Compare your values with the expected ones.'; }
+
+  closeSheet() { this.saveNotes?.(); this.saveNotes = null; this.sheet?.remove(); this.sheet = null; this.node.classList.remove('answers'); }
+
+  // A right number can still come from the wrong wire. The five taught circuits know when.
+  async proves(i, r) {
+    const change = Object.entries(this.values).some(([id, v]) => v !== this.lab.params.find((p) => p.id === id).nominal);
+    if (!this.taught || i !== this.lab.reading || change) { this.tutor.say('Right. That fits.', { quiet: true, chips: this.chips() }); return; }
+    const c = await call(`tutor/${this.key}/check`, { reading: Math.abs(r.value), settings: {} }).catch(() => null);
+    if (!c) return;
+    Object.assign(this.log.at(-1), c);
+    this.paper.point(c.part);
+    this.tutor.say(`${c.title} ${c.say}`, { chips: c.next ? [{ label: c.next.label, run: () => this.prove(c.next) }, ...this.chips().slice(0, 1)] : this.chips() });
+  }
+
+  async prove({ param, value }) {
+    this.go('try');
+    await this.set({ [param]: value }, { keepOld: true });
+    this.tutor.say('Now the two are easy to tell apart. Measure again, here or on your bench.', { quiet: true, chips: this.chips() });
+  }
+
+  onHandIn() { this.record.data = null; const mode = this.mode; this.mode = null; this.onProgress?.(); this.go(mode, true); }
+
+  showCard() { labCard(this, this.name); this.tutor.say(debrief(this), { chips: this.chips() }); }
+
   chips() {
-    return CHIPS[this.key];
+    return CHIPS[this.key] || this.lab.chips || [];
   }
 
   // ---- learn
@@ -282,9 +353,9 @@ export class LabView {
 
   tryTray() {
     const bjt = this.key === 'bjt-bias';
-    const sources = [['generator', bjt ? 'At rest' : 'Generator'], ...(bjt ? [['wiggle', 'Small signal']] : []), ['hand', 'Your hand'], ...(VOICE[this.key] ? [['voice', 'A voice']] : [])];
+    const sources = this.lab.generic ? [] : [['generator', bjt ? 'At rest' : 'Generator'], ...(bjt ? [['wiggle', 'Small signal']] : []), ['hand', 'Your hand'], ...(VOICE[this.key] ? [['voice', 'A voice']] : [])];
     const t = el(`<div class="try">
-      <div class="sources" role="group" aria-label="Where the signal comes from">${sources.map(([id, n]) => `<button type="button" data-source="${id}" aria-pressed="${id === 'generator'}">${n}</button>`).join('')}</div>
+      ${this.lab.generic ? '' : `<div class="sources" role="group" aria-label="Where the signal comes from">${sources.map(([id, n]) => `<button type="button" data-source="${id}" aria-pressed="${id === 'generator'}">${n}</button>`).join('')}</div>`}
       <div class="sliders">${this.lab.params.map((p) => this.slider(p)).join('')}</div>
       <div class="extra"></div></div>`);
     t.querySelectorAll('[data-source]').forEach((b) => { b.onclick = () => this.source(b.dataset.source); });
@@ -300,7 +371,8 @@ export class LabView {
     reset.onclick = () => this.perform([{ reset: true }]);
     const m = el('<button type="button">Show the math</button>');
     m.onclick = () => this.openMath();
-    this.extra.append(reset, m);
+    this.extra.append(reset);
+    if (!this.lab.generic) this.extra.append(m);
   }
 
   slider(p) {
@@ -459,15 +531,22 @@ export class LabView {
     return s;
   }
 
-  scopeChips() {
+  scopeChips(book) {
     const first = this.scope?.measures?.[1];
-    this.tutor.offer([...(first ? [{ label: `Measure ${first.label.toLowerCase()}`, run: () => this.scope.measure(first.id) }] : []), "What's wrong with my picture?", 'What does the trigger do?']);
+    this.tutor.offer([...(book ? [book] : []), ...(first ? [{ label: `Measure ${first.label.toLowerCase()}`, run: () => this.scope.measure(first.id) }] : []), "What's wrong with my picture?", 'What does the trigger do?']);
   }
 
   scopeSaid(id, plan) { // the last sentence of a measurement, with the number from the cursors
     if (this.scope?.fix) { this.scope.fix.next(); this.tutor.say(plan.say, { clip: plan.clips?.say, chips: [] }); return; }
     this.tutor.say(plan.say, { clip: plan.clips?.say });
-    this.scopeChips();
+    this.scopeChips(this.bookable(plan.result));
+  }
+
+  // A number from the practice scope can go straight into the readings.
+  bookable(found) {
+    const metric = { Vpp: 'vpp' }[found?.unit];
+    if (!metric) return null;
+    return { label: `Write ${found.value} ${found.unit} down`, run: () => { this.noted = [metric, found.value]; this.go('measure'); } };
   }
 
   scopeState() { return this.mode === 'scope' && this.scope?.s ? this.scope.s : undefined; }
@@ -492,18 +571,6 @@ export class LabView {
   }
 
   closeScope() { this.scope?.destroy(); this.scope = null; }
-
-  // ---- check
-
-  checkTray() {
-    const t = el('<div class="check"></div>');
-    const more = el(`<div class="more"><button type="button" data-viva>Lab viva for two</button><button type="button" data-oral>Explain it alone</button><button type="button" data-card>My lab card</button></div>`);
-    more.querySelector('[data-viva]').onclick = () => this.startViva();
-    more.querySelector('[data-oral]').onclick = () => this.startOral();
-    more.querySelector('[data-card]').onclick = () => { labCard(this, this.name); this.tutor.say(debrief(this), { chips: this.chips() }); };
-    t.append(readingPanel(this), more);
-    return t;
-  }
 
   // ---- play
 
@@ -547,18 +614,22 @@ export class LabView {
   remember(more) { try { localStorage.setItem(`bench:${this.name}:${this.key}`, JSON.stringify({ ...this.recall(), ...more })); } catch { /* private window */ } }
 
   startOral(from) {
-    if (this.mode !== 'check') { this.told.add('check'); this.go('check', true); }
-    const box = this.tray.querySelector('.check');
-    this.oral = new Oral(this, box, () => { this.oral = null; this.tray.innerHTML = ''; this.tray.append(this.checkTray()); });
+    if (this.mode !== 'report') { this.told.add('report'); this.go('report', true); }
+    const box = el('<div class="oralbox"></div>');
+    this.closeSheet(); this.paper.setMode('generator'); this.tray.replaceChildren(box);
+    this.oral = new Oral(this, box, () => { this.oral = null; this.backToReport(); });
     this.oral.start(typeof from === 'string' ? from : null).catch((e) => notify(e.message));
   }
 
   startViva() {
-    if (this.mode !== 'check') { this.told.add('check'); this.go('check', true); }
+    if (this.mode !== 'report') { this.told.add('report'); this.go('report', true); }
     this.tutor.stop();
-    this.oral = new Viva(this, this.tray, () => { this.oral = null; this.tray.replaceChildren(this.checkTray()); });
+    this.closeSheet(); this.paper.setMode('generator');
+    this.oral = new Viva(this, this.tray, () => { this.oral = null; this.backToReport(); });
     this.oral.open();
   }
+
+  backToReport() { if (this.mode === 'report') { this.paper.setMode('desk'); this.openSheet('report'); } }
 
   startGame() { this.tutor.stop(); new Game(this).start().catch((e) => notify(e.message)); }
 
@@ -567,6 +638,7 @@ export class LabView {
   async perform(actions, { lesson = false } = {}) {
     let keepOld = false, handled = false;
     for (const a of actions) {
+      if (a.mode) { this.go(a.mode); handled = true; }
       if (a.build) this.paper.build();
       if (a.ghost) keepOld = true;
       if (a.point) this.paper.point(a.point, a.note);
@@ -657,4 +729,3 @@ export function closest(text, choices) {
   return best >= 0.5 && score.filter((q) => q === best).length === 1 ? score.indexOf(best) : -1;
 }
 
-export { MODES };

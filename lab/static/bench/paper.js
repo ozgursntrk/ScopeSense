@@ -2,6 +2,7 @@
 // so time runs left to right like on a scope. Everything that moves on screen moves from here.
 
 import { DRAWINGS } from './circuits.js';
+import { drawing } from './drawings.js';
 import { calm, clamp } from './net.js';
 
 const INK = '#16242b', SOFT = '#73857f', GRID = '#d3dfcf', GRID2 = '#bccdb8';
@@ -32,10 +33,11 @@ function along(path) {
 
 export class Paper {
   constructor(host, lab, { onPart, onHold } = {}) {
-    this.host = host; this.lab = lab; this.draw = DRAWINGS[lab.key];
+    this.host = host; this.lab = lab; this.draw = DRAWINGS[lab.key] || drawing(lab);
     this.onPart = onPart; this.onHold = onHold;
     this.values = Object.fromEntries(lab.params.map((p) => [p.id, p.nominal]));
     this.sim = lab.sim; this.old = null;
+    this.draw.fit?.(this.sim, this.values);
     this.phase = 0; this.t = 0; this.back = 0; this.held = false; this.holdAt = null;
     this.history = []; this.mode = 'generator'; this.hand = 0; this.want = 0; this.y = 0;
     this.built = 1; this.mix = 1; this.state = null; this.travel = this.draw.loops.map(() => 0);
@@ -48,7 +50,7 @@ export class Paper {
     this.seen = new ResizeObserver(() => this.size());
     this.seen.observe(host);
     this.size();
-    for (let i = 0; i < 700; i++) this.step(1 / 100); // start with a full sheet
+    for (let i = 0; i < 700 && this.sim; i++) this.step(1 / 100); // start with a full sheet
     this.last = performance.now();
     if (calm()) this.hold();
     this.tick = this.tick.bind(this);
@@ -73,6 +75,7 @@ export class Paper {
       if (p.text) html += `<text x="${p.text[0]}" y="${p.text[1]}" text-anchor="${p.text[2]}"></text>`;
       html += '</g>';
     }
+    if (this.draw.svg) html = `<g class="imported">${this.draw.svg.replace(/^[^<]*/, '')}</g>`;
     if (this.draw.fill) html = `<rect class="charge" x="${this.draw.fill.x}" width="${this.draw.fill.w}" y="220" height="0"/>` + html;
     this.front.innerHTML = html;
     this.charge = this.front.querySelector('.charge');
@@ -91,7 +94,7 @@ export class Paper {
 
   relabel() {
     for (const [id, p] of Object.entries(this.draw.parts)) {
-      if (p.text) this.front.querySelector(`[data-part="${id}"] text`).textContent = p.label(this.values);
+      if (p.text) this.front.querySelector(`[data-part="${id}"] text`).textContent = p.label(this.values) || '';
     }
   }
 
@@ -99,10 +102,10 @@ export class Paper {
     const W = this.host.clientWidth, H = this.host.clientHeight, [vw, vh] = this.draw.view;
     if (!W || !H) return;
     this.narrow = W < 720;
-    const room = this.narrow ? [W, H * 0.5] : [Math.min(W * (this.mode === 'scope' ? 0.35 : 0.43), 760), H];
+    const room = this.narrow ? [W - 32, H * 0.5 - 10] : [Math.min(W * (this.mode === 'scope' || this.mode === 'desk' ? 0.37 : 0.43), 760), H];
     this.s = Math.min(room[0] / vw, room[1] / vh);
-    this.ox = this.narrow ? (W - vw * this.s) / 2 : clamp((W - 1240) / 2, 18, this.mode === 'scope' ? 30 : 70);
-    this.oy = this.narrow ? 0 : (H - vh * this.s) / 2;
+    this.ox = this.narrow ? (W - vw * this.s) / 2 : clamp((W - 1240) / 2, 18, this.mode === 'scope' || this.mode === 'desk' ? 30 : 70);
+    this.oy = this.narrow ? 8 : (H - vh * this.s) / 2;
     for (const svg of [this.back1, this.front]) {
       Object.assign(svg.style, { left: `${this.ox}px`, top: `${this.oy}px`, width: `${vw * this.s}px`, height: `${vh * this.s}px` });
     }
@@ -132,15 +135,18 @@ export class Paper {
 
   get cycle() { // seconds on screen for one real period
     if (this.lab.key === 'rc-lowpass') return 1.8 * (1000 / this.values.f) ** 0.45;
+    if (this.draw.general) return this.sim.twice ? 2.4 : 1.9;
     return { 'opamp-integrator': 2.2 * (500 / this.values.f) ** 0.45, 'bridge-reservoir': 2.4 }[this.lab.key] || 1.9;
   }
 
-  get slowed() { return this.mode === 'generator' || this.mode === 'scope' ? this.cycle / this.sim.period : this.draw.slow || 1000; }
+  get slowed() { return this.mode === 'generator' || this.mode === 'scope' || this.mode === 'desk' ? this.cycle / this.sim.period : this.draw.slow || 1000; }
 
   sample(sim, phase) {
     const n = sim.in.length, x = phase * n, i = Math.floor(x) % n, j = (i + 1) % n, k = x - Math.floor(x);
     const mix = (a) => a[i] + (a[j] - a[i]) * k;
-    return { in: mix(sim.in), out: mix(sim.out), i: mix(sim.i), e: sim.emitter ?? 0 };
+    const s = { in: mix(sim.in), out: mix(sim.out), i: mix(sim.i), e: sim.emitter ?? 0 };
+    if (sim.nodes) { s.n = {}; const m = Object.values(sim.nodes)[0].length, q = Math.floor(phase * m) % m; for (const n in sim.nodes) s.n[n] = sim.nodes[n][q]; }
+    return s;
   }
 
   live(vin, dt) { // your hand is the input: solve the same circuit in real time
@@ -173,9 +179,10 @@ export class Paper {
   }
 
   step(dt) {
+    if (!this.sim) return;
     this.t += dt;
     let s;
-    if (this.mode === 'generator' || (this.mode === 'scope' && this.lab.key !== 'bjt-bias')) {
+    if (this.mode === 'generator' || this.mode === 'desk' || (this.mode === 'scope' && this.lab.key !== 'bjt-bias')) {
       this.phase = (this.phase + dt / this.cycle) % 1;
       s = this.sample(this.sim, this.phase);
       if (this.mix < 1) { // settle into the new circuit instead of jumping
@@ -229,6 +236,7 @@ export class Paper {
     if (keepOld) this.old = this.sim;
     this.was = this.sim; this.mix = 0;
     this.sim = sim; this.values = { ...values };
+    this.draw.fit?.(sim, this.values);
     this.recurve(); this.relabel();
   }
 
@@ -285,7 +293,7 @@ export class Paper {
     if (mode === this.mode) return;
     const was = this.mode;
     this.mode = mode; this.old = null; this.release();
-    if (was === 'scope' || mode === 'scope') this.size();
+    if ([was, mode].some((m) => m === 'scope' || m === 'desk')) this.size();
     if (mode === 'hand') {
       this.want = this.hand = this.lab.key === 'bjt-bias' ? this.sim.in[0] : 0;
       this.y = 0; this.recurve();
@@ -365,6 +373,7 @@ export class Paper {
     this.front.querySelector('.scribble')?.remove();
     if (!part) return;
     const p = this.draw.parts[part], n = this.draw.nodes[part];
+    if (!p && !n) return;
     const [x, y] = p ? p.at : n, [w, h] = p ? p.size : [56, 56];
     const tall = h > w * 1.3;
     const long = (tall ? h : w) + 22, thick = (tall ? w : h) * 0.72;
@@ -472,7 +481,8 @@ export class Paper {
     const s = (this.state = this.current()), top = Math.max(Math.abs(lo), Math.abs(hi)) / 1.2;
     c.clearRect(0, 0, W, H);
 
-    if (this.mode !== 'scope') this.paintChart(c, { now, still, gain, top });
+    const bare = this.mode === 'scope' || this.mode === 'desk', hot = this.draw.general ? this.draw.top : top;
+    if (!bare) this.paintChart(c, { now, still, gain, top });
     c.lineJoin = 'round'; c.lineCap = 'round';
 
     // wires, colored by their voltage right now
@@ -487,7 +497,7 @@ export class Paper {
     const names = Object.keys(this.draw.nets);
     names.forEach((n, k) => {
       const part = clamp(grow * names.length * 1.15 - k, 0, 1);
-      if (part) for (const pts of this.draw.nets[n]) wire(pts, voltColor((volts[n] || 0) / top), 3.5, part);
+      if (part) for (const pts of this.draw.nets[n]) wire(pts, voltColor((volts[n] || 0) / hot), 3.5, part);
     });
     if (grow < 1) return;
 
@@ -499,7 +509,7 @@ export class Paper {
     }
 
     // charge moving through the parts
-    this.draw.loops.forEach((l, k) => {
+    if (this.sim) this.draw.loops.forEach((l, k) => {
       const path = this.loops[k];
       c.fillStyle = INK;
       for (let q = 0; q < l.n; q++) {
@@ -526,8 +536,8 @@ export class Paper {
       if (name === 'in') { c.beginPath(); c.arc(x1, y, r - 2.5, 0, 7); c.fillStyle = '#f6f9f3'; c.fill(); }
     };
     if (this.mode === 'scope') this.cables(c, P);
-    else {
-      lead('in', s.in, SOFT, 1.5, this.mode === 'hand' ? 12 : 5.5);
+    else if (!bare && this.draw.leads.out) {
+      if (this.draw.leads.in) lead('in', s.in, SOFT, 1.5, this.mode === 'hand' ? 12 : 5.5);
       lead('out', s.out, voltColor(s.out / top), 2.5, 7.5);
     }
 
@@ -540,7 +550,7 @@ export class Paper {
     const lit = this.draw.gates?.(s) || {};
     for (const [id, g] of Object.entries(this.gates)) {
       const on = clamp(lit[id] || 0, 0, 1);
-      if (id === 'Q1') g.style.stroke = voltColor(on);
+      if (/^[QM]/.test(id)) g.style.stroke = voltColor(on);
       else g.style.fill = `rgba(${HOT.join()},${on * 0.9})`;
     }
   }
@@ -549,7 +559,7 @@ export class Paper {
     if (!this.jacks || this.narrow) return;
     for (const name of ['in', 'out']) {
       const to = this.jacks[name];
-      if (!to) continue;
+      if (!to || !this.draw.leads[name]) continue;
       const { from, side, by } = this.draw.leads[name], a = P(from), start = P(from), up = side === 'top', rail = up ? (name === 'in' ? 13 : 27) : this.H - 11, d = up ? 1 : -1, q = 14, x = to[0] - (name === 'in' ? 14 : 24);
       c.beginPath(); c.moveTo(...a);
       if (by) { const bx = P([by, 0])[0]; c.lineTo(bx - q, a[1]); c.quadraticCurveTo(bx, a[1], bx, a[1] + (rail < a[1] ? -q : q)); a[0] = bx; }

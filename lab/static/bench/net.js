@@ -12,9 +12,9 @@ export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function nice(v, unit = '') {
-  if (unit === 'F') return `${+(v * 1e6).toPrecision(3)} µF`;
-  if ((unit === 'Ω' || unit === 'Hz') && Math.abs(v) >= 1000) return `${+(v / 1000).toPrecision(3)} k${unit}`;
-  return `${+Number(v).toPrecision(3)} ${unit}`.trim();
+  const steps = { F: [[1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']], H: [[1, ''], [1e-3, 'm'], [1e-6, 'µ']], Ω: [[1e6, 'M'], [1e3, 'k']], Hz: [[1e6, 'M'], [1e3, 'k']] }[unit];
+  const [size, prefix] = steps?.find(([s]) => Math.abs(v) >= s * 0.9995) || [1, ''];
+  return `${+(v / size).toPrecision(3)} ${prefix}${unit}`.trim();
 }
 
 let account = JSON.parse(sessionStorage.getItem('account') || 'null');
@@ -41,7 +41,7 @@ export async function call(path, body) {
     dispatchEvent(new Event('signed-out'));
     throw Error('Your session ended. Sign in again.');
   }
-  if (res.ok && res.headers.get('content-type')?.startsWith('audio/')) return res.blob();
+  if (res.ok && /^(audio\/|application\/pdf)/.test(res.headers.get('content-type') || '')) return res.blob();
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Error(data.detail || 'That did not work. Try again.');
   return data;

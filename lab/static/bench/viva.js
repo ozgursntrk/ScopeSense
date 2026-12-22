@@ -15,7 +15,7 @@ export class Viva {
 
   evidence() {
     const { lab } = this;
-    const reads = lab.log.filter((l) => l.kind === 'reading' || (l.kind === 'scope' && ['output', 'output swing', 'ripple', 'collector voltage'].includes(l.name)))
+    const reads = lab.log.filter((l) => (l.kind === 'reading' && l.main !== false) || (l.kind === 'scope' && ['output', 'output swing', 'ripple', 'collector voltage'].includes(l.name)))
       .map((l) => ({ value: l.reading ?? l.value, settings: l.settings }));
     return { readings: reads.slice(-12), settings: lab.settings() };
   }

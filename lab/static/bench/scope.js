@@ -3,10 +3,10 @@
 
 import { calm, call, clamp, el, notify, wait } from './net.js';
 
-const steps = (from, to) => { const out = []; for (let e = -6; e < 3; e++) for (const m of [1, 2, 5]) { const v = +(m * 10 ** e).toPrecision(1); if (v >= from && v <= to) out.push(v); } return out; };
-const VOLTS = steps(0.01, 10), TIMES = steps(5e-6, 0.05);
+const steps = (from, to) => { const out = []; for (let e = -8; e < 3; e++) for (const m of [1, 2, 5]) { const v = +(m * 10 ** e).toPrecision(1); if (v >= from * 0.999 && v <= to) out.push(v); } return out; };
+const VOLTS = steps(0.002, 10), TIMES = steps(1e-7, 0.05);
 const INK = { 1: '#ffd84a', 2: '#5fd0ff' }, GLOW = { 1: 'rgba(255,216,74,.2)', 2: 'rgba(95,208,255,.2)' };
-const unit = (v, u) => { const a = Math.abs(v), [k, p] = a >= 1 || a === 0 ? [1, ''] : a >= 0.9995e-3 ? [1e3, 'm'] : [1e6, 'µ']; return `${+(v * k).toPrecision(3)} ${p}${u}`; };
+const unit = (v, u) => { const a = Math.abs(v), [k, p] = a >= 1 || a === 0 ? [1, ''] : a >= 0.9995e-3 ? [1e3, 'm'] : a >= 0.9995e-6 ? [1e6, 'µ'] : [1e9, 'n']; return `${+(v * k).toPrecision(3)} ${p}${u}`; };
 const near = (list, v) => list.reduce((b, q, k) => (Math.abs(Math.log(q / v)) < Math.abs(Math.log(list[b] / v)) ? k : b), 0);
 const fine = (x) => Math.round(x * 100) / 100;
 

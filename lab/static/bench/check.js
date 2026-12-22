@@ -87,9 +87,9 @@ export function photo(lab, use) {
         const c = box.querySelector('canvas');
         c.hidden = false; box.querySelector('img').hidden = true;
         overlay(c, r);
-        out.innerHTML = `<p><b>${nice(r.vpp)} Vpp</b> at <b>${nice(r.frequency, 'Hz')}</b></p>${r.notes.map((q) => `<p>${esc(q)}</p>`).join('')}<div><button type="button" data-again>Look at the photo</button><button type="button" class="main" data-use>Check this reading</button></div>`;
+        out.innerHTML = `<p><b>${nice(r.vpp)} Vpp</b> at <b>${nice(r.frequency, 'Hz')}</b></p>${r.notes.map((q) => `<p>${esc(q)}</p>`).join('')}<div><button type="button" data-again>Look at the photo</button><button type="button" class="main" data-use>Use this reading</button></div>`;
         out.querySelector('[data-again]').onclick = () => { c.hidden = true; box.querySelector('img').hidden = false; };
-        out.querySelector('[data-use]').onclick = () => { box.close(); use(r.vpp); };
+        out.querySelector('[data-use]').onclick = () => { box.close(); use(r.vpp, r); };
       } catch (x) { out.textContent = x.message; }
     });
   };
