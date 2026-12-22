@@ -551,6 +551,22 @@
 "seconds": 2.73,
 "text": "0268813da5"
 },
+"desk-measure": {
+"seconds": 2.65,
+"text": "4889da161f"
+},
+"desk-no-lesson": {
+"seconds": 6.59,
+"text": "754a56a541"
+},
+"desk-prelab": {
+"seconds": 2.54,
+"text": "48624ba7b3"
+},
+"desk-report": {
+"seconds": 3.22,
+"text": "fdec10c922"
+},
 "diode-halfwave-again0": {
 "seconds": 6.36,
 "text": "f4817fe6b6"
@@ -1387,6 +1403,130 @@
 "seconds": 3.31,
 "text": "b2dc97cfb9"
 },
+"reading-0": {
+"seconds": 6.12,
+"text": "ff9fb13137"
+},
+"reading-1": {
+"seconds": 2.73,
+"text": "d1c4f5f086"
+},
+"reading-10": {
+"seconds": 3.2,
+"text": "f96e449e54"
+},
+"reading-11": {
+"seconds": 3.56,
+"text": "1cb6b7e8bb"
+},
+"reading-12": {
+"seconds": 5.06,
+"text": "60fe5db007"
+},
+"reading-13": {
+"seconds": 3.8,
+"text": "f69ff506c7"
+},
+"reading-14": {
+"seconds": 3.52,
+"text": "29cf7f64c7"
+},
+"reading-15": {
+"seconds": 4.27,
+"text": "7a287c2a1d"
+},
+"reading-16": {
+"seconds": 5.27,
+"text": "0de1893507"
+},
+"reading-17": {
+"seconds": 4.69,
+"text": "61b2d80d60"
+},
+"reading-18": {
+"seconds": 3.52,
+"text": "b0e4aa76c0"
+},
+"reading-19": {
+"seconds": 4.54,
+"text": "2dc081fc31"
+},
+"reading-2": {
+"seconds": 5.4,
+"text": "12d1092389"
+},
+"reading-20": {
+"seconds": 5.16,
+"text": "ce3058e62d"
+},
+"reading-21": {
+"seconds": 4.12,
+"text": "2dc5b92583"
+},
+"reading-22": {
+"seconds": 7.19,
+"text": "1770810840"
+},
+"reading-23": {
+"seconds": 3.46,
+"text": "08490e071c"
+},
+"reading-24": {
+"seconds": 5.97,
+"text": "15beae1359"
+},
+"reading-25": {
+"seconds": 5.74,
+"text": "f90c55a280"
+},
+"reading-26": {
+"seconds": 6.02,
+"text": "a9327a6ea3"
+},
+"reading-27": {
+"seconds": 6.42,
+"text": "8b0f6fe0fe"
+},
+"reading-28": {
+"seconds": 5.82,
+"text": "b518d32015"
+},
+"reading-29": {
+"seconds": 4.5,
+"text": "64675e2a64"
+},
+"reading-3": {
+"seconds": 5.46,
+"text": "5a49f43a9d"
+},
+"reading-30": {
+"seconds": 4.5,
+"text": "b40596d3a5"
+},
+"reading-4": {
+"seconds": 4.12,
+"text": "0a16916175"
+},
+"reading-5": {
+"seconds": 5.44,
+"text": "0cee65d88a"
+},
+"reading-6": {
+"seconds": 5.18,
+"text": "8967fdf816"
+},
+"reading-7": {
+"seconds": 5.48,
+"text": "6012466780"
+},
+"reading-8": {
+"seconds": 3.9,
+"text": "de96dd8764"
+},
+"reading-9": {
+"seconds": 5.5,
+"text": "a7406bb02d"
+},
 "sample": {
 "seconds": 3.8,
 "text": "e9be90d0c9"
@@ -1726,6 +1866,122 @@
 "viva-open": {
 "seconds": 4.97,
 "text": "5b5878135f"
+},
+"why-0": {
+"seconds": 11.07,
+"text": "cf72f375e4"
+},
+"why-1": {
+"seconds": 9.41,
+"text": "ac18cb38d4"
+},
+"why-10": {
+"seconds": 8.81,
+"text": "0efe3201b7"
+},
+"why-11": {
+"seconds": 9.56,
+"text": "444b621619"
+},
+"why-12": {
+"seconds": 10.82,
+"text": "522e4e91a8"
+},
+"why-13": {
+"seconds": 8.79,
+"text": "22996839a0"
+},
+"why-14": {
+"seconds": 9.34,
+"text": "0de16b2838"
+},
+"why-15": {
+"seconds": 11.54,
+"text": "0123e0b6e1"
+},
+"why-16": {
+"seconds": 8.9,
+"text": "a41f7a86e5"
+},
+"why-17": {
+"seconds": 9.47,
+"text": "a46efe50e0"
+},
+"why-18": {
+"seconds": 9.3,
+"text": "ae0f7fd718"
+},
+"why-19": {
+"seconds": 9.96,
+"text": "873fdcb1bf"
+},
+"why-2": {
+"seconds": 8.43,
+"text": "33ed2e9309"
+},
+"why-20": {
+"seconds": 10.71,
+"text": "788fb00ced"
+},
+"why-21": {
+"seconds": 7.85,
+"text": "9a928817e2"
+},
+"why-22": {
+"seconds": 8.15,
+"text": "6b1a1b6c73"
+},
+"why-23": {
+"seconds": 8.85,
+"text": "b687d27c40"
+},
+"why-24": {
+"seconds": 9.64,
+"text": "39645e82d0"
+},
+"why-25": {
+"seconds": 12.63,
+"text": "a343a72b35"
+},
+"why-26": {
+"seconds": 8.6,
+"text": "5c0f7907a1"
+},
+"why-27": {
+"seconds": 8.17,
+"text": "0bd0e9d57c"
+},
+"why-28": {
+"seconds": 7.25,
+"text": "0022f79971"
+},
+"why-3": {
+"seconds": 7.83,
+"text": "b3b4e53de8"
+},
+"why-4": {
+"seconds": 7.42,
+"text": "acc5acb473"
+},
+"why-5": {
+"seconds": 11.67,
+"text": "fa6c603720"
+},
+"why-6": {
+"seconds": 9.41,
+"text": "d23589327c"
+},
+"why-7": {
+"seconds": 10.22,
+"text": "25a13b4b40"
+},
+"why-8": {
+"seconds": 9.28,
+"text": "3204d4bac9"
+},
+"why-9": {
+"seconds": 9.02,
+"text": "b6cdec201d"
 },
 "word0": {
 "seconds": 6.72,

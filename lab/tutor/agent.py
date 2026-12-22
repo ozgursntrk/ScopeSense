@@ -46,10 +46,9 @@ Tools:
 {tools}"""
 
 
-def _tool_lines():
-    return "\n".join(
-        f"- {t.name}({', '.join(t.uses)}): {t.what}" for t in TOOLS.values()
-    )
+def _tool_lines(ctx=None):
+    skip = rules.TAUGHT | {"check_reading", "no_lesson_yet"} if ctx and rules.general(ctx) else {"no_lesson_yet"}
+    return "\n".join(f"- {t.name}({', '.join(t.uses)}): {t.what}" for t in TOOLS.values() if t.name not in skip)
 
 
 def _numbers(value):
@@ -92,7 +91,7 @@ def known_numbers(ctx, steps):
     if ctx.circuit:
         for p in ctx.circuit.params:
             allowed.update((p.low, p.high, p.nominal))
-        allowed.update({1e-7, 10.0, 220e3, 1e3, 50.0, 2.0, 9.0})  # fixed parts printed on the schematic
+        allowed.update(ctx.circuit.fixed if rules.general(ctx) else {1e-7, 10.0, 220e3, 1e3, 50.0, 2.0, 9.0})  # parts printed on the schematic
     return allowed
 
 
@@ -116,6 +115,7 @@ def _brief(ctx, steps, note=""):
             "adjustable": {p.id: f"{p.label}, now {nice(ctx.values[p.id], p.unit)}, from {nice(p.low, p.unit)} to {nice(p.high, p.unit)}" for p in c.params},
             "parts": {k: v["name"] + ". " + v["is"] for k, v in c.parts.items()},
             "numbers_now": ctx.facts,
+            **({"about": " ".join([c.summary, *c.why]), "netlist": c.net, "scope_can_measure": [m[0] for m in scope.measures(c)]} if rules.general(ctx) else {}),
         }  # fmt: skip
         if ctx.scope is not None:
             state["oscilloscope"] = {scope.NAMES[k]: v for k, v in ctx.scope.items() if k in scope.NAMES}
@@ -153,6 +153,8 @@ def _rules_answer(ctx):
         return _pack(ctx, [step], short, more, SOURCE_RULES)
     if ctx.circuit is None:
         say = "Open a lab first. Pick one on the left, or say its name."
+    elif rules.general(ctx):
+        say = rules.about(ctx)
     else:
         first = ctx.circuit.params[0].label
         say = f"I don't have a good answer to that. Try asking why the output looks like this, or tell me to change {first}."
@@ -172,7 +174,7 @@ def answer(ctx):
         steps = [run(ctx, call) for call in plan]
         return _pack(ctx, steps, rules.after(ctx, steps), "", SOURCE_RULES)
 
-    system = SYSTEM.replace("{tools}", _tool_lines())
+    system = SYSTEM.replace("{tools}", _tool_lines(ctx))
     steps, note, source = [], "", ""
     for _ in range(MAX_STEPS + 2):
         call, name = brains.first(system, _brief(ctx, steps, note), SCHEMA)

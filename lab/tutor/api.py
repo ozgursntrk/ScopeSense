@@ -1,4 +1,4 @@
-"""Tutor endpoints. Students only, Practice only, and only the reviewed showcase labs."""
+"""Tutor endpoints. Students only, and Practice only: an open exam never reaches this code."""
 
 import json
 import random
@@ -10,12 +10,11 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
-from .. import policy, showcase
-from ..models import Measurement, Session
 from ..views import allowed
 from . import (
     agent,
     brains,
+    course,
     evidence,
     faults,
     game,
@@ -30,7 +29,7 @@ from . import (
 from .circuits import CIRCUITS
 from .tools import Context
 
-PHOTO_LABS = ("rc-lowpass", "diode-halfwave")
+FIVE_ONLY = ("transfer", "lesson", "check", "oral", "viva", "guess", "fault")
 VOICE_INDEX = Path(__file__).resolve().parent.parent / "static/bench/voice/index.json"
 
 
@@ -43,22 +42,10 @@ def voices():
 
 
 def open_labs(user):
-    """Showcase labs this student may explore. Exams and submitted work never appear here."""
+    """Circuits this student may explore. Exams and submitted work never appear here."""
     if user.is_staff:
         raise PermissionDenied("The tutor is for student accounts.")
-    done = set(
-        Session.objects.filter(student=user, submitted_at__isnull=False).values_list("lab_id", flat=True)
-    )
-    found = {}
-    for lab in allowed(user):
-        if lab.pk in done or lab.section_links.exists():
-            continue
-        key = showcase.key_for(lab, showcase.BENCH_KEYS)
-        if key in CIRCUITS:
-            pol = policy.effective_policy(lab)
-            if pol["allow_exploration"] and pol["results_released"]:
-                found[key] = lab
-    return found
+    return course.open_circuits(user)
 
 
 def _settings(circuit, data):
@@ -71,17 +58,11 @@ def _settings(circuit, data):
         raise ValueError("Settings must be numbers.") from ex
 
 
-def _card(key, lab, user):
-    circuit = CIRCUITS[key]
-    saved = Measurement.objects.filter(session__student=user, session__lab=lab).order_by("-pk").first()
-    return {
-        **circuit.describe(),
-        "id": lab.pk,
-        "course": lab.config.get("course", ""),
-        "sim": circuit.run(),
-        "preview": circuit.preview(),
-        "saved": saved and {"value": saved.value, "status": saved.status},
-    }
+def _card(key, lab):
+    """Everything the lab screen needs to draw one circuit and let it run."""
+    circuit = course.circuit_for(key, lab)
+    card = {**circuit.describe(), "id": lab.pk, "sim": circuit.run(), "scope": scope.works(circuit)}
+    return card if key in CIRCUITS else {**card, "svg": course.sketch(circuit.net)}
 
 
 def _endpoint(view):
@@ -100,17 +81,30 @@ def _endpoint(view):
 @api_view(["GET"])
 @_endpoint
 def home(request):
-    labs = open_labs(request.user)
+    if request.user.is_staff:
+        raise PermissionDenied("This page is for student accounts.")
     return Response(
         {
             "name": request.user.first_name or request.user.username,
-            "labs": [_card(key, labs[key], request.user) for key in CIRCUITS if key in labs],
+            "labs": course.home(request.user),
             "voices": voices(),
             "game": game.available(),
             "speaks": speech.can_speak(),
             "brain": next((b.name for b in brains.BRAINS if b.available), agent.SOURCE_RULES),
         }
     )
+
+
+@api_view(["GET"])
+@_endpoint
+def drawing(request, pk):
+    """What an exam may show: the circuit itself. No waves, no numbers, no sliders."""
+    lab = allowed(request.user).filter(pk=pk).first()
+    if request.user.is_staff or lab is None:
+        raise PermissionDenied("This lab is not open.")
+    circuit = course.LabCircuit(lab)
+    shown = {k: v for k, v in circuit.describe().items() if k in ("title", "source", "moving", "wave", "hertz", "elements", "generic")}
+    return Response({**shown, "key": f"exam{pk}", "id": pk, "question": "", "params": [], "parts": circuit.parts, "sim": None, "scope": False, "svg": course.sketch(circuit.net)})
 
 
 @api_view(["POST"])
@@ -120,7 +114,7 @@ def ask(request, key=None):
     labs, d = open_labs(request.user), request.data
     if key is not None and key not in labs:
         raise PermissionDenied("This lab is not open for practice.")
-    circuit = CIRCUITS[key] if key else None
+    circuit = course.circuit_for(key, labs[key]) if key else None
     turns = d.get("turns") if isinstance(d.get("turns"), list) else []
     ctx = Context(
         circuit=circuit,
@@ -144,7 +138,16 @@ def lab(request, key, action):
     labs, d = open_labs(request.user), request.data
     if key not in labs:
         raise PermissionDenied("This lab is not open for practice.")
-    circuit = CIRCUITS[key]
+    circuit = course.circuit_for(key, labs[key])
+    if action == "open":
+        return Response(_card(key, labs[key]))
+    if action == "meaning":
+        try:
+            return Response(speech.voiced(evidence.meaning(labs[key], int(d.get("idx", -1)), d.get("value"))))
+        except TypeError as ex:
+            raise ValueError("Choose a reading and a value.") from ex
+    if key not in CIRCUITS and action in FIVE_ONLY:
+        raise ValueError("This circuit has no lesson of its own yet.")
     if action == "simulate":
         values = _settings(circuit, d)
         return Response({"settings": values, **circuit.run(values)})
@@ -164,8 +167,8 @@ def lab(request, key, action):
         return Response(evidence.check(circuit, _settings(circuit, d), reading))
     if action == "photo":
         file = request.FILES.get("file")
-        if key not in PHOTO_LABS or file is None:
-            raise ValueError("Choose a photo of a scope screen, for the filter or the rectifier.")
+        if file is None:
+            raise ValueError("Choose a photo of a scope screen.")
         if file.size > 12_000_000:
             raise ValueError("Use a photo under 12 MB.")
         raw = file.read()
@@ -189,7 +192,7 @@ def lab(request, key, action):
         if d.get("state"):
             return Response({"wrong": scope.look(circuit, w, scope.state(d["state"]))})
         return Response({"waves": w, "power_on": scope.POWER_ON, "tidy": scope.tidy(circuit, w),
-                         "measures": [{"id": m[0], "label": m[1]} for m in scope.MEASURES[key]]})  # fmt: skip
+                         "measures": [{"id": m[0], "label": m[1]} for m in scope.measures(circuit)]})  # fmt: skip
     if action == "viva":
         readings = viva.evidence_of(circuit, d.get("readings"), _settings(circuit, d))
         if d.get("question"):

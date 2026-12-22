@@ -34,12 +34,12 @@ class Context:
 
 
 def nice(value, unit):
-    if unit == "F":
-        return f"{value * 1e6:.3g} µF"
-    for size, prefix in ((1e6, "M"), (1e3, "k"), (1, "")):
-        if abs(value) >= size and unit in ("Ω", "Hz"):
-            return f"{value / size:.3g} {prefix}{unit}"
-    return f"{value:.3g} {unit}"
+    steps = {
+        "F": ((1e-6, "µ"), (1e-9, "n"), (1e-12, "p")), "H": ((1, ""), (1e-3, "m"), (1e-6, "µ")),
+        "Ω": ((1e6, "M"), (1e3, "k")), "Hz": ((1e6, "M"), (1e3, "k")),
+    }.get(unit, ())  # fmt: skip
+    size, prefix = next(((s, p) for s, p in steps if abs(value) >= s * 0.9995), (1, ""))
+    return f"{value / size:.3g} {prefix}{unit}"
 
 
 class Tool:
@@ -123,6 +123,8 @@ class CheckReading(Tool):
     uses = ("value",)
 
     def run(self, ctx, call):
+        if getattr(ctx.circuit, "generic", False):
+            raise ValueError("Readings of this circuit are checked on the Measure page.")
         r = check(ctx.circuit, ctx.values, float(call["value"]))
         return Step(
             "Compared the reading with every node",
@@ -163,7 +165,7 @@ class ScopeMeasure(Tool):
         which = str(call.get("query") or "setup")
         plan = scope.measure(ctx.circuit, ctx.values, scope.state(ctx.scope), which)
         ctx.scope = plan["end"]
-        label = "Set up the scope" if which == "setup" else f"Measured {next(m[1] for m in scope.MEASURES[ctx.circuit.key] if m[0] == which).lower()} with cursors"
+        label = "Set up the scope" if which == "setup" else f"Measured {next(m[1] for m in scope.measures(ctx.circuit) if m[0] == which).lower()} with cursors"
         return Step(label, {**plan["facts"], "scope_said": plan["say"]}, [{"scope": which}])
 
 
@@ -251,6 +253,10 @@ TOOLS = {
         Show("start_viva", "Start the lab viva: a spoken exam for two lab partners.", "Opened the lab viva", {"viva": True}),
         Show("find_the_fault", "Start the fault hunt: one hidden fault, two measurements.", "Hid a fault", {"fault": True}),
         Show("beat_the_net", "Start the student versus neural network game.", "Opened the waveform game", {"net": True}),
+        Show("enter_reading", "Open the table where the student types readings and gets them checked.", "Opened your readings", {"mode": "measure"}),
+        Show("open_prelab", "Open the questions that come before the lab.", "Opened the pre-lab", {"mode": "prelab"}),
+        Show("open_report", "Open the report of this lab.", "Opened the report", {"mode": "report"}),
+        Show("no_lesson_yet", "Say that this circuit has no lesson, game or spoken exam.", "", {"untaught": True}),
         Show("reset", "Put every part back to the reviewed value.", "Reset the circuit", {"reset": True}),
         Show("freeze", "Freeze the signal on screen.", "Froze the signal", {"hold": "here"}),
         Show("run", "Let a frozen signal move again.", "Let the signal run", {"play": True}),

@@ -150,14 +150,18 @@ def quantity(text):
     return found
 
 
+def general(ctx):
+    """A circuit without a hand-made lesson. Its words come from its own parts."""
+    return ctx.circuit is not None and getattr(ctx.circuit, "generic", False)
+
+
 def param_for(ctx, text, unit=""):
-    options = PARAMS[ctx.circuit.key]
-    if unit in ("hz", "hertz") and "f" in options:
-        return "f"
-    if unit.startswith("v") and "a" in options:
-        return "a"
-    if unit.startswith("f") and "c" in options:
-        return "c"
+    options = PARAMS.get(ctx.circuit.key) or ctx.circuit.words
+    for start, names in (("h", ("f", "frequency")), ("v", ("a", "amplitude")), ("f", ("c",))):
+        if unit.startswith(start):
+            hit = next((n for n in names if n in options), None)
+            if hit:
+                return hit
     return next((p for p, words in options.items() if re.search(words, text)), None)
 
 
@@ -174,19 +178,25 @@ def command(ctx):
                     plan.append(call("play_lesson"))
                 return plan
         return None
+    if general(ctx) and re.search(r"teach me|\blesson", t):
+        key = next((key for key, words in LABS if re.search(words, t)), None)
+        if key:  # another circuit has the lesson they want
+            return [call("open_lab", query=key), call("play_lesson")]
     if re.search(r"\bviva\b|both of us|(question|examine|ask|test) (us|me and|both)|oral exam", t):
-        return [call("start_viva")]
+        return [call("no_lesson_yet" if general(ctx) else "start_viva")]
+    if not scope.works(ctx.circuit) and re.search(r"\b(scope|oscilloscope|measure)\b", t):
+        return [call("enter_reading")]  # nothing moves here, so a meter is enough
     turn = scope.order(ctx.circuit, t, ctx.scope)
     if turn:
         tool, details = turn
         return [call("scope_turn", **details) if tool == "scope_set" else call(tool, **details)]
     got = quantity(t)
     if got and re.search(r"\b(measured?|read|reading|got|get|see|scope (says|shows))\b", t) and re.search(r"\bi\b|scope|my", t):
-        return [call("check_reading", value=got[0])]
+        return [call("enter_reading" if general(ctx) else "check_reading", value=got[0])]
     if got and yes_no and re.search(r"right|correct|ok\b|okay|normal|expected|good", t):
-        return [call("check_reading", value=got[0])]
+        return [call("enter_reading" if general(ctx) else "check_reading", value=got[0])]
     if got and re.search(r"find|which|what (value|resist)|need|want|so that|give|make|set|get", t):
-        for words, param, fact in GOALS[ctx.circuit.key]:
+        for words, param, fact in GOALS.get(ctx.circuit.key, ()):
             if re.search(words, t):
                 target = got[0] * (1000 if fact.endswith("_ma") and got[0] < 0.1 else 1)
                 return [call("find_value", param=param, query=fact, value=target)]
@@ -214,6 +224,9 @@ def command(ctx):
         if got and re.search(r"=|\bto\b|\bset\b|\bmake\b|\bat\b|what if|try|chang|use|with|\bis\b", t):
             return [call("change_part", param=param, value=got[0])]
     for words, tool in (
+        (r"(open|go to|show|back to|fill in|enter|type).*(my |the )?(readings?|measurements?|table)", "enter_reading"),
+        (r"pre.?lab|preliminary|warm.?up questions?", "open_prelab"),
+        (r"(open|go to|show|write|finish|download).*report|hand (it )?in", "open_report"),
         (r"\breset|start over|go back|undo|original", "reset"),
         (r"freeze|pause|hold on|^stop\b|stop (it|the signal)", "freeze"),
         (r"(continue|resume|back to|go on with)( the lesson)?$|^(continue|go on|next)$", "resume_lesson"),
@@ -228,10 +241,18 @@ def command(ctx):
         (r"teach me|lesson|explain (this|the) (circuit|lab)|how does (this|it) work|from the (start|beginning)", "play_lesson"),
     ):  # fmt: skip
         if re.search(words, t):
-            return [call(tool)]
+            return [call("no_lesson_yet" if general(ctx) and tool in TAUGHT else tool)]
     return None
 
 
+# What only the five taught circuits can do.
+TAUGHT = {"play_lesson", "resume_lesson", "show_math", "hand_signal", "hear_it", "quiz_me", "draw_a_guess", "find_the_fault", "start_viva"}
+NOT_YET = "This circuit has no lesson of its own yet. Move a slider, open the scope, or ask me why something happens."
+PAGES = {
+    "measure": "Type what you measured. I'll tell you if it fits.",
+    "prelab": "These questions come before you build anything.",
+    "report": "Write down what you found. The report collects your numbers.",
+}
 SCOPE_SAYS = {
     "open": "Here is a scope, wired to this circuit.",
     "break": "I turned something it shouldn't be. Find it.",
@@ -247,6 +268,10 @@ def after(ctx, steps):
         last = steps[-1].actions[0] if steps and steps[-1].actions else {}
         if "scope" in last:
             return SCOPE_SAYS[last["scope"]]
+        if "mode" in last:
+            return PAGES[last["mode"]]
+        if "untaught" in last:
+            return NOT_YET
         if "viva" in last:
             return "Both of you, then. I'll ask about your own numbers."
         if last.get("lesson") == "resume":
@@ -275,6 +300,8 @@ def after(ctx, steps):
         return f"I can't get there with that part alone. It reaches from {f['reachable_low']:.3g} to {f['reachable_high']:.3g}."
     if "handout" in f:
         return f["handout"][:220]
+    if general(ctx):
+        return changed(ctx, f)
     k = ctx.circuit.key
     p = next((p for p in ctx.circuit.params if p.label == f.get("part")), None)
     label = p and (p.label if p.label[1:2].isupper() or p.label[-1].isdigit() else f"the {p.label.lower()}")
@@ -296,6 +323,28 @@ def after(ctx, steps):
     return f"{start}the collector rests at {f['collector_v']:.2f} V.{tail}{limit}"
 
 
+def changed(ctx, f):
+    """What a changed part did to the thing this lab measures first."""
+    p = next((p for p in ctx.circuit.params if p.label == f.get("part")), None)
+    start = f"With {p.label if p.label[-1].isdigit() or p.label.isupper() else 'the ' + p.label.lower()} at {nice(f['part_now'], p.unit)}, " if p else ""
+    h, was = ctx.circuit.run(ctx.values)["headline"], None
+    say = f"{start}{h['label'][0].lower() + h['label'][1:]} is {h['value']:g} {UNIT[h['unit']]}."
+    if h["unit"] == "Vpp":
+        was = f.get("output_vpp_before")
+        verb = "stays at" if was is None else "shrinks to" if f["output_vpp"] < was else "grows to"
+        say = f"{start}the output {verb} {f['output_vpp']:.3g} volts, peak to peak."
+    return say + (" " + f["note"] if f.get("note") else "")
+
+
+UNIT = {"Vpp": "volts, peak to peak", "V": "volts", "dB": "decibels", "°": "degrees", "Hz": "hertz"}
+
+
+def about(ctx):
+    """The fallback for a circuit without its own topics: what it is for, and what it does right now."""
+    h, name = ctx.circuit.run(ctx.values)["headline"], ctx.circuit.run(ctx.values)["headline"]["label"]
+    return ctx.circuit.why[0] or f"{ctx.circuit.summary} Right now, {name[0].lower() + name[1:]} is {h['value']:g} {UNIT[h['unit']]}."
+
+
 def topic(ctx):
     """An answer to a question, or None."""
     if ctx.circuit is None:
@@ -313,21 +362,28 @@ def topic(ctx):
         return {}, "I have nothing on record yet. Say quiz me, and I'll remember what was missing.", ""
     if re.search(r"(lab|hand|work).?(sheet|out|book)|manual|same as in (class|the lab|my lab)|course lab", t):
         return {}, plain.START, ""
-    say = plain.compared(key, LABS, t) or plain.another_way(key, ctx.turns, t)
+    say = None if general(ctx) else plain.compared(key, LABS, t) or plain.another_way(key, ctx.turns, t)
     if say:
         return {}, say, ""
     values = {**facts, "lag": -facts.get("phase_deg", 0), "ratio": ctx.values.get("rc", 0) / 1000}
     asked = re.match(r"what (does|do|is) (the )?(.+?)( do here| do| for)?[?.!]*$", ctx.question.strip().lower())
     if asked:  # a click on "Ask about it" names the part exactly
         for part, info in ctx.circuit.parts.items():
-            if info["name"].lower() == asked[3]:
+            if asked[3] in (info["name"].lower(), part.lower()) and not (general(ctx) and part == "out"):
                 return part, info["is"], ""
     if re.match(
         r"(how (much|big|high|large|tall)|what('s| is)) (is )?(the |my )?(output|ripple|collector|voltage)"
         r"( voltage| peak| now| right now| at the moment)*[?.! ]*$", t,
-    ) and not t.startswith(("what is the output", "what is the collector")):  # fmt: skip
+    ) and (general(ctx) or not t.startswith(("what is the output", "what is the collector"))):  # fmt: skip
         h = ctx.circuit.run(ctx.values)["headline"]
-        return "out", f"The {h['label'].lower()} is {h['value']:g} volts{', peak to peak' if h['unit'] == 'Vpp' else ''}.", ""
+        return "out", f"The {h['label'].lower()} is {h['value']:g} {UNIT[h['unit']]}.", ""
+    if general(ctx):
+        say = plain.meaning(t)
+        if say:
+            return {}, say, ""
+        if re.search(r"what (does|is) (this|it|the circuit)|what.*(for|do)\b.*(circuit|lab)|explain (this|it)|why|how does", t):
+            return "out", about(ctx), ctx.circuit.why[1]
+        return None
     own = next((q for q in TOPICS[key] if re.search(q[0], t)), None)
     if re.search(r"real (life|world)|used for|useful|application|why (do|would) (we|i|you|anyone|people) (need|use|want)", t):
         own = next((q for q in TOPICS[key] if "real" in q[0]), own)
@@ -363,7 +419,10 @@ def small_talk(ctx):
             return "I teach circuits by running them. Ask about a filter, a diode, a power supply, a transistor or an op-amp."
         return "Ask me why something happens, tell me to change a part, or give me a reading to judge."
     if ctx.circuit and re.search(r"\b(set|change|make|increase|decrease|raise|lower|double|halve|swap|replace)\b", t):
-        words, answer = FIXED[ctx.circuit.key]
+        if general(ctx) and not param_for(ctx, t):
+            names = [p.label if p.label.isupper() or p.label[-1].isdigit() else f"the {p.label.lower()}" for p in ctx.circuit.params]
+            return f"That part is fixed in this lab. You can change {' and '.join([', '.join(names[:-1]), names[-1]] if len(names) > 1 else names)}."
+        words, answer = FIXED.get(ctx.circuit.key, (r"(?!)", ""))
         if re.search(words, t) and not param_for(ctx, re.sub(words, "", t)):
             return answer
     return None

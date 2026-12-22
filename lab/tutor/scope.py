@@ -9,9 +9,9 @@ import re
 
 import numpy as np
 
-STEPS = [m * 10**e for e in range(-6, 2) for m in (1, 2, 5)]
-VOLTS = [round(v, 9) for v in STEPS if 0.01 <= v <= 10]
-TIMES = [round(t, 12) for t in STEPS if 5e-6 <= t <= 0.05]
+STEPS = [m * 10**e for e in range(-8, 2) for m in (1, 2, 5)]
+VOLTS = [round(v, 9) for v in STEPS if 0.00199 <= v <= 10]
+TIMES = [round(t, 12) for t in STEPS if 0.99e-7 <= t <= 0.05]
 WIDE, FINE = 10, 0.01  # divisions across, and how finely a cursor moves
 WIGGLE = 0.2  # volts, the small signal on the base of the transistor
 
@@ -22,7 +22,7 @@ POWER_ON = {
 }  # fmt: skip
 CHOICES = {"c1": ("DC", "AC"), "c2": ("DC", "AC"), "cur": ("off", "time", "volts")}
 NUMBERS = {
-    "v1": (0.01, 10), "v2": (0.01, 10), "p1": (-40, 40), "p2": (-40, 40), "t": (5e-6, 0.05), "h": (-50, 50),
+    "v1": (0.002, 10), "v2": (0.002, 10), "p1": (-40, 40), "p2": (-40, 40), "t": (1e-7, 0.05), "h": (-50, 50),
     "level": (-60, 60), "a": (-5, 5), "b": (-5, 5),
 }  # fmt: skip
 
@@ -69,10 +69,17 @@ def waves(circuit, values):
         middle, drawn = (out.max() + out.min()) / 2, np.ptp(out)
         if drawn and abs(tall / drawn - 1) < 0.1:
             w["2"] = (middle + (out - middle) * tall / drawn).round(5).tolist()
-    if circuit.key == "bridge-reservoir":
+    if getattr(circuit, "generic", False):
+        w["every"] = sim["period"] / (2 if sim["twice"] else 1)
+    if circuit.key == "bridge-reservoir" or getattr(circuit, "floating", False):
         # The source floats. A second ground clip there would short a diode, so channel 1 stays empty.
         w.update({"1": None, "every": sim["period"] / 2, "names": ["", "Output"]})
     return w
+
+
+def works(circuit):
+    """A scope needs something that moves. A pure DC circuit has nothing to trigger on."""
+    return getattr(circuit, "moving", True)
 
 
 # ---- reading the screen
@@ -186,7 +193,7 @@ def look(circuit, w, s):
         if s[f"x{n}"] != 1:
             found.append(("probe", f"x{n}"))
         v = np.asarray(w[str(n)])
-        if s[f"c{n}"] == "AC" and circuit.key in ("diode-halfwave", "bjt-bias") and abs(v.mean()) > 0.1 * np.ptp(v):
+        if s[f"c{n}"] == "AC" and (circuit.key in ("diode-halfwave", "bjt-bias") or getattr(circuit, "generic", False)) and abs(v.mean()) > 0.1 * np.ptp(v):
             found.append(("ac", f"c{n}"))
     order = list(PROBLEMS)
     found.sort(key=lambda f: order.index(f[0]))
@@ -342,6 +349,8 @@ def _swing(p):
     v = _g(p.height(2))
     if p.circuit.key == "opamp-integrator":
         return p.done(f"The ramp swings {v:g} volts, from top to bottom.", "output swing", v, "Vpp")
+    if getattr(p.circuit, "generic", False):
+        return p.done(f"The output swings {v:g} volts, from top to bottom.", "output swing", v, "Vpp")
     return p.done(f"The output is {v:g} volts, from top to bottom. 2 volts went in.", "output", v, "Vpp")
 
 
@@ -382,6 +391,8 @@ def _peak(p):
     p.move("b", "to_ground", b=p.y(2, 0))
     p.move("a", "to_top", a=p.y(2, top))
     v = _g(cursors(p.s)["volts"])
+    if top <= 0:
+        return p.done(f"The top of the output sits {v:g} volts below zero.", "output top", -v, "V")
     return p.done(f"The output climbs to {v:g} volts above zero.", "output peak", v, "V")
 
 
@@ -498,17 +509,28 @@ MEASURES = {
 }  # fmt: skip
 
 
+ANY = [
+    ("output", "The output", r"output|height|swing|amplitude|vpp|volt|how (big|tall|high)", _swing),
+    ("top", "The highest point", r"peak|top|high|level", _peak),
+    ("period", "One wave", r"period|frequen|one wave|how (fast|long|often)", _period),
+]
+
+
+def measures(circuit):
+    return MEASURES.get(circuit.key, ANY)
+
+
 def measure(circuit, values, s, which):
     w = waves(circuit, values)
     if which == "setup":
         steps, end = _setup(circuit, w, s)
         say = LINES["ready"] if steps else "Nothing to fix. " + LINES["ready"]
         return {"steps": steps, "say": say, "end": end, "result": None, "facts": {}}
-    found = next((m for m in MEASURES[circuit.key] if m[0] == which), None)
+    found = next((m for m in measures(circuit) if m[0] == which), None)
     if found is None:
-        raise ValueError(f"I can measure {', '.join(m[0] for m in MEASURES[circuit.key])} here.")
+        raise ValueError(f"I can measure {', '.join(m[0] for m in measures(circuit))} here.")
     if which in ("gain", "output", "rest", "peak", "drop") and np.ptp(w["2"]) < 0.02:
-        flat = next((m for m in MEASURES[circuit.key] if m[0] == "rest"), None)
+        flat = next((m for m in measures(circuit) if m[0] == "rest"), None)
         if flat is None or which != "rest":
             return {"steps": [], "say": "The output is flat, so there is nothing to put cursors on. Change the circuit first.", "end": s, "result": None, "facts": {}}
     return found[3](Plan(circuit, values, w, s))
@@ -663,7 +685,7 @@ def order(circuit, t, s):
 
 def _which(circuit, t):
     t = re.sub(r"\b(output|input)\b(?=.*\b(late|delay|lag|gain|ripple|slope)\b)", "", t)
-    for which, _, words, _ in MEASURES[circuit.key]:
+    for which, _, words, _ in measures(circuit):
         if re.search(words, t):
             return "scope_measure", {"query": which}
     return None
