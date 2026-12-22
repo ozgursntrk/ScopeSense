@@ -202,7 +202,7 @@ async function route(first) {
     if (from) view.querySelector('.stage')?.style.setProperty('view-transition-name', 'sheet');
     if (!first) await refresh();
     if (mine !== trip) return;
-    await change(() => {
+    await (first ? (render) => render() : change)(() => { // the first screen never waits for an animation
       home();
       const c = from && data.labs.flatMap((l) => l.circuits.map((q) => [l, q])).find(([, q]) => q.id === from);
       const node = c && view.querySelector(`[data-lab="${c[0].id}"] [data-n="${c[1].n}"]`);
