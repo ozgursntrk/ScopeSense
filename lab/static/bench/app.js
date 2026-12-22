@@ -36,7 +36,7 @@ class Strip {
     x.strokeStyle = '#d3dfcf'; x.lineWidth = 1;
     for (let q = w - shift; q > 0; q -= step) { x.beginPath(); x.moveTo(q, 0); x.lineTo(q, h); x.stroke(); }
     for (let q = mid % step; q < h; q += step) { x.beginPath(); x.moveTo(0, q); x.lineTo(w, q); x.stroke(); }
-    const line = (a) => { x.beginPath(); for (let q = 0; q <= w; q += 3) { const p = (((this.t - (w - q) / this.speed) / this.cycle) % 1 + 1) % 1; x.lineTo(q, mid - a[Math.floor(p * n) % n] * k); } x.stroke(); };
+    const line = (a) => { x.beginPath(); for (let q = 0; q <= w; q += 3) { const p = ((((this.t - (w - q) / this.speed) / this.cycle) % 1 + 1) % 1) * n, i = Math.floor(p), f = p - i; x.lineTo(q, mid - (a[i % n] * (1 - f) + a[(i + 1) % n] * f) * k); } x.stroke(); };
     x.lineJoin = 'round';
     x.strokeStyle = '#73857f'; x.lineWidth = 1.75; line(this.sim.in);
     const g = x.createLinearGradient(0, mid - this.volts * k * 0.8, 0, mid + this.volts * k * 0.8);
