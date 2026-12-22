@@ -231,7 +231,7 @@ class NightBenchMetricsTests(SimpleTestCase):
             self.assertAlmostEqual(summary["net_accuracy"], 6 / 9, places=6)
             self.assertEqual(summary["figure_recall"], 0.5)
             self.assertEqual(summary["simulation_rate_raw"], 0.0)
-            self.assertGreater(summary["mean_seconds"], 0.0)
+            self.assertGreaterEqual(summary["mean_seconds"], 0.0)  # a mocked page can take less than the clock can show
 
     def test_wrong_confident_and_missing_value_invention(self):
         ref = _tiny_reference("?")
