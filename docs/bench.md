@@ -26,7 +26,7 @@ Five circuits also have **Play**: a longer lesson in two voices, a voice through
 
 ## Study
 
-`studies.py` holds a lesson and three questions for each circuit, written by hand. `test_study.py` runs every number in them through ngspice: the answer to each question, the values a lesson sets, the parts it points at, and that the model answer contains the ideas we listen for. A fingerprint of the netlist and the generator switches the written session off when somebody changes the circuit.
+`studies.py` holds a lesson and three questions for each circuit, written by hand. `test_study.py` checks them against ngspice and the drawings: the answer to each question, a sample of the numbers a lesson says, the values it sets, the parts it points at, and that the model answer contains the ideas we listen for. A fingerprint of the netlist and the generator switches the written session off when somebody changes the circuit.
 
 `study.py` runs the session. The questions travel to the browser, the answers stay in a signed token. When a session starts, the server also asks a bigger model for three questions that fit this student. The model gets the teacher's notes, the student's readings, and a table of changes that ngspice has already run. It answers with the number of a run, not with a value. A question is thrown away if it names a number nobody measured, gives its own answer away, or asks for a change you can't see. What is thrown away, or comes too late, is replaced by the written question.
 

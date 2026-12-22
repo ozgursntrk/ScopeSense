@@ -6,7 +6,7 @@ predict  what changes, what the tutor asks, why the answer is what it is. The st
 explain  one question to answer in your own words, and the ideas a good answer contains
 alone    new values and a number to find without help. `fact` names the ngspice result that decides
 
-test_study.py runs every number in here through ngspice.
+test_study.py checks every answer in here with ngspice.
 """
 
 from hashlib import sha1
