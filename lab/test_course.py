@@ -230,6 +230,16 @@ class CourseTests(APITestCase):
         self.assertTrue(all(c["key"] and len(c["preview"]["out"]) == 64 for c in practice))
         self.assertEqual([x["title"] for x in labs if x["mode"] == "exam"], [EXAM["title"]])
 
+    def test_an_older_copy_of_a_lab_keeps_its_record_but_not_a_place_of_its_own(self):
+        rc = Experiment.objects.get(title="RC low-pass filter")
+        rc.pk = None
+        rc.save()
+        self.post(f"labs/{rc.pk}/measure", idx=0, value="1.69")
+        labs = self.home()
+        self.assertEqual(sum(x["title"] == "RC low-pass filter" for x in labs), 1)
+        copy = next(c for c in labs[-1]["circuits"] if c["id"] == rc.pk)
+        self.assertEqual((labs[-1]["title"], copy["title"], copy["right"]), ("More circuits", "RC low-pass filter (2)", 1))
+
     def test_creating_the_course_twice_changes_nothing(self):
         before = (LabAssignment.objects.count(), Experiment.objects.count())
         self.assertFalse(manuals.place(self.teacher, manuals.LABS[0]))

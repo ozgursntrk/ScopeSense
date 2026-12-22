@@ -136,7 +136,7 @@ const PLANS = Object.fromEntries([
   ['V1 in cm|VCM cm 0|VCC vcc 0|VEE vee 0|RB1 in b1|RB2 cm b2|RC1 vcc c1|RC2 vcc out|Q1 c1 b1 tail|Q2 out b2 tail|RREF 0 ref|Q3 ref ref e3|Q4 tail ref e4|RE3 e3 vee|RE4 e4 vee', {
     view: [620, 620],
     parts: {
-      V1: [60, 176, 60, 266], VCM: [60, 266, 60, 356], RB1: [60, 176, 201, 176], RB2: [520, 176, 399, 176], RC1: [248, 40, 248, 152, 'l'], RC2: [352, 40, 352, 152],
+      V1: [60, 176, 60, 266], VCM: [60, 266, 60, 356], RB1: [60, 176, 201, 176], RB2: [520, 176, 399, 176, 'd'], RC1: [248, 40, 248, 152, 'l'], RC2: [352, 40, 352, 152],
       RREF: [142, 304, 142, 414], RE3: [142, 462, 142, 580, 'l'], RE4: [300, 462, 300, 580],
     },
     legs: { Q1: { at: [230, 176] }, Q2: { at: [370, 176], flip: true }, Q3: { at: [160, 438], flip: true }, Q4: { at: [282, 438] } },
@@ -235,7 +235,7 @@ export function drawing(lab) {
     wire(b, [[m[0] + u[0] * half, m[1] + u[1] * half], [x1, y1]]);
     const off = size[0] / 2 + (kind === 'V' ? 4 : 0), left = side === 'l';
     const text = slant ? [m[0] + (left ? -24 : 24), m[1] + (m[1] < 210 ? -8 : 18), left ? 'end' : 'start']
-      : up ? [m[0] + (left ? -off : off), m[1] + 6, left ? 'end' : 'start'] : [m[0], m[1] - size[1] / 2 - 5, 'middle'];
+      : up ? [m[0] + (left ? -off : off), m[1] + 6, left ? 'end' : 'start'] : [m[0], side === 'd' ? m[1] + size[1] / 2 + 18 : m[1] - size[1] / 2 - 5, 'middle'];
     parts[n] = {
       d, at: m, size, text, note: up ? [m[0] + (left ? off : -off), m[1] + 6, left ? 'start' : 'end'] : [m[0], m[1] + size[1] / 2 + 22, 'middle'],
       label: (v) => (n === lab.source && lab.moving ? (v.frequency ?? lab.hertz) && nice(v.frequency ?? lab.hertz, 'Hz') : kind === 'D' ? (zener ? `${n} 4.7 V` : n) : kind === 'V' ? value[n] && volt(value[n]) : `${n} ${nice(now(n, v), { R: 'Ω', C: 'F', L: 'H' }[kind])}`),

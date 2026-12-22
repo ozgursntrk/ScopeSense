@@ -80,7 +80,8 @@ button.icon svg { width: 24px; height: 24px; }
 .runs a { position: relative; text-decoration: none; border-left: 1.5px solid var(--ink); overflow: hidden; }
 .runs a:nth-child(n+5) { border-top: 1.5px solid var(--ink); }
 .runs canvas { position: absolute; inset: 32px 0 0; width: 100%; height: calc(100% - 32px); }
-.runs b { position: relative; display: flex; align-items: center; height: 32px; padding: 0 12px; font-size: 15px; font-weight: 560; background: var(--sheet); border-bottom: 1.5px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .2s; }
+.runs b { position: relative; display: flex; align-items: center; height: 32px; padding: 0 12px; font-size: 15px; font-weight: 560; background: var(--sheet); border-bottom: 1.5px solid var(--line); white-space: nowrap; transition: background .2s; }
+.runs b span { overflow: hidden; text-overflow: ellipsis; }
 .runs i { position: absolute; inset: 32px 0 0; display: grid; place-items: center; color: var(--soft); }
 .runs i svg { width: 28px; height: 28px; }
 .runs a.done b::after, .circuits a.done::after { content: ''; flex: none; width: 13px; height: 6px; margin: -3px 0 0 auto; border-left: 2.5px solid var(--good); border-bottom: 2.5px solid var(--good); transform: rotate(-45deg); }

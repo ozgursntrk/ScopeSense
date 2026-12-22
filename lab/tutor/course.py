@@ -249,6 +249,8 @@ def shelves(user, light=False):
     ]  # fmt: skip
     policies = {e.pk: policy.effective_policy(e) for e in alone}
     first = [e for e in alone if policies[e.pk]["mode"] == "exam" or e.title == BASICS[0] or e.title not in _seeded()]
+    named = {e.title: e for e in reversed(first)}  # a second copy, like an import, goes to the other circuits with its record
+    first = [e for e in first if named[e.title] is e or policies[e.pk]["mode"] == "exam"]
     rest = [e for e in alone if e not in first]
     single = [(f"e{e.pk}", None, policies[e.pk], [(e, None)]) for e in first]
     more = [(MORE, None, policies[rest[0].pk], [(e, None) for e in rest])] if rest else []
@@ -319,6 +321,7 @@ def home(user):
     open_now = {lab.pk: k for k, lab in keys(shelf, user).items()}
     sessions = {s.lab_id: s for s in Session.objects.filter(student=user).prefetch_related("entries")}
     labs, locked = [], _under_exam(shelf, user)
+    alone = {rows[0][0].title for lab_id, a, _, rows in shelf if a is None and lab_id != MORE}
     for lab_id, a, pol, rows in shelf:
         hidden = pol["mode"] == "exam" and not pol["results_released"] and pol["hide_expected"]
         circuits = []
@@ -328,7 +331,7 @@ def home(user):
             key, closed = open_now.get(lab.pk), pol["mode"] != "exam" and lab.netlist.strip() in locked
             circuits.append({
                 "n": n, "id": lab.pk, "section": section and section.pk,
-                "title": (section and section.title) or lab.title,
+                "title": (section and section.title) or lab.title + (" (2)" if lab_id == MORE and lab.title in alone else ""),
                 "hook": CIRCUITS[key].question if key in CIRCUITS else lab.config.get("hook") or EXTRA.get(lab.title, (lab.summary,))[0],
                 "course": lab.config.get("course", ""),
                 "key": key, "taught": key in CIRCUITS,

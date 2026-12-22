@@ -123,7 +123,7 @@ function row(lab) {
   const status = lab.submitted_at ? (lab.released ? 'Results are out' : 'Handed in') : `${lab.circuits.reduce((n, c) => n + reached(c), 0)} of ${lab.count} readings${lab.mode === 'exam' ? '' : ' right'}`;
   const rules = exam ? `${p.max_attempts ? `${p.max_attempts} attempts per reading. ` : ''}${p.max_hints ? `${p.max_hints} hint${p.max_hints > 1 ? 's' : ''}. ` : 'No hints. '}No expected values.` : '';
   return `<li class="shelf ${exam ? 'exam' : ''}" data-lab="${lab.id}"><a class="name" href="${at(lab, nextIn(lab))}">${lab.number ? `<small>${esc(lab.number)}</small>` : ''}<h3>${esc(lab.title)}</h3><p>${status}${rules ? `. ${rules}` : ''}</p></a>
-    <div class="runs" style="--cols:${Math.min(4, lab.circuits.length)}">${lab.circuits.map((c) => (c.closed ? `<a class="shut" aria-disabled="true"><b>${esc(c.title)}</b><i>Closed until you hand in the exam</i></a>` : `<a href="${at(lab, c.n)}" data-n="${c.n}" ${c.key ? `data-key="${c.key}"` : ''} class="${c.count && reached(c) >= c.count ? 'done' : ''}">${c.preview ? '<canvas aria-hidden="true"></canvas>' : `<i>${PEN}</i>`}<b>${esc(c.title)}</b></a>`)).join('')}</div></li>`;
+    <div class="runs" style="--cols:${Math.min(4, lab.circuits.length)}">${lab.circuits.map((c) => (c.closed ? `<a class="shut" aria-disabled="true"><b><span>${esc(c.title)}</span></b><i>Closed until you hand in the exam</i></a>` : `<a href="${at(lab, c.n)}" data-n="${c.n}" ${c.key ? `data-key="${c.key}"` : ''} class="${c.count && reached(c) >= c.count ? 'done' : ''}">${c.preview ? '<canvas aria-hidden="true"></canvas>' : `<i>${PEN}</i>`}<b><span>${esc(c.title)}</span></b></a>`)).join('')}</div></li>`;
 }
 
 let seen = null;
