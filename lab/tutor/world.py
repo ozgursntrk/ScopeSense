@@ -333,7 +333,8 @@ class World:
             note = self.notes.get(p.lab.pk)
             if note and note.missing and all(f["key"] != p.key for f in found):
                 add(p, "again", f"One idea was missing: {_soft(note.missing)}.")
-        fresh = [p for p in there if p.lab.pk not in self.notes and all(f["key"] != p.key for f in found)]
+        seen = {f["title"] for f in found}  # an import or a library copy may share its title with a circuit of the course
+        fresh = [p for p in there if p.lab.pk not in self.notes and p.right < max(1, len(p.lab.readings)) and not (p.title in seen or seen.add(p.title))]
         fresh.sort(key=lambda p: (not p.rows, not p.home.number, p.n))  # what you started, then the first circuit of each experiment
         del found[2:]
         for p in fresh[: 3 - len(found)]:

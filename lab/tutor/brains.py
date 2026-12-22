@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import os
 import re
 import threading
@@ -12,6 +13,7 @@ import requests
 from django.conf import settings
 
 LOCK = threading.Lock()
+log = logging.getLogger(__name__)  # what went wrong, never what was asked and never a key
 
 
 class BrainError(Exception):
@@ -41,7 +43,9 @@ class Brain:
                 raise BrainError("not an object")
             return answer
         except (requests.RequestException, KeyError, IndexError, TypeError, ValueError, BrainError) as ex:
-            self.down_until = time.monotonic() + (getattr(ex, "rest", None) or self.rest)
+            if not deep:  # a long plan that failed says nothing about short questions
+                self.down_until = time.monotonic() + (getattr(ex, "rest", None) or self.rest)
+            log.warning("%s could not answer: %s %s", self.name, type(ex).__name__, _reason(ex))
             raise BrainError(f"{self.name}: {type(ex).__name__}") from ex
 
     @property
@@ -93,10 +97,14 @@ class Gemini(Brain):
                 continue
             try:
                 return self._send(name, parts, config, system)
+            except requests.Timeout:
+                self.cool[name] = time.monotonic() + 60
+                log.warning("%s took too long", name)
             except requests.HTTPError as ex:  # over its quota, unknown, or busy: the next one may work
                 if ex.response is None or ex.response.status_code not in (404, 429, 500, 503):
                     raise
                 self.cool[name] = time.monotonic() + _patience(ex.response)
+                log.warning("%s: %s, resting %.0f s", name, _reason(ex), _patience(ex.response))
         error = BrainError("every Gemini model is out of its quota for now")
         error.rest = max(1, min((self.cool.get(n, 0) for n in names), default=60) - time.monotonic())
         raise error
@@ -136,6 +144,17 @@ class Gemini(Brain):
             {"temperature": 0},
         )  # fmt: skip
         return text.strip().strip('"')
+
+
+def _reason(ex):
+    """The service's own words for a refusal, shortened."""
+    response = getattr(ex, "response", None)
+    if response is None:
+        return str(ex)[:160]
+    try:
+        return f"{response.status_code} {response.json()['error']['message'][:160]}"
+    except (ValueError, KeyError, TypeError):
+        return str(response.status_code)
 
 
 def _patience(response):

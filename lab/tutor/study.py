@@ -6,6 +6,7 @@ part of its plan that does not hold is replaced by the written one.
 """
 
 import json
+import logging
 import re
 
 from django.core import signing
@@ -18,6 +19,7 @@ from .lessons import ORAL
 from .studies import ALONE, STUDIES, as_written
 from .tools import nice
 
+log = logging.getLogger(__name__)
 SALT = "study"
 ROUND = 1  # the round of guess.ROUNDS that a session uses
 UNITS = {"output_vpp": "Vpp", "gain_db": "dB", "phase_deg": "°"}
@@ -201,6 +203,8 @@ def deep(circuit, lab, world, note):
         good = check(circuit, menu, got.get(name))
         if good:
             plan[name], kept = good, kept + 1
+        else:
+            log.warning("%s: the %s question of %s was replaced: %s", p.title, name, source, json.dumps(got.get(name), ensure_ascii=False)[:400])
     why = " ".join(str(got.get("why") or "").split())
     if not kept:
         return None
