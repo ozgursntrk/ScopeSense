@@ -348,7 +348,7 @@ select { height: 46px; padding: 0 10px; border: 1.5px solid var(--ink); border-r
 .knob i { position: absolute; left: 50%; top: 3px; width: 3.5px; height: 32%; margin-left: -1.75px; border-radius: 2px; background: #f6f9f3; }
 .ch1 .knob i { background: #ffd84a; } .ch2 .knob i { background: #5fd0ff; }
 .knob:focus-visible { outline-offset: 3px; }
-.hand { position: absolute; z-index: 3; border: 5px solid var(--pen); box-shadow: 0 0 0 1.5px var(--ink), inset 0 0 0 1.5px var(--ink); pointer-events: none; transition: left .38s var(--ease), top .38s var(--ease), width .3s var(--ease), height .3s var(--ease), border-radius .3s; }
+.hand { position: absolute; z-index: 3; border: 4.5px solid var(--pen); box-shadow: 0 0 0 1.5px var(--ink), inset 0 0 0 1.5px var(--ink); pointer-events: none; transition: left .38s var(--ease), top .38s var(--ease), width .3s var(--ease), height .3s var(--ease), border-radius .3s; }
 .scope.single .ch1 { opacity: .5; }
 .bench { display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; min-height: 56px; }
 .bench p { font-weight: 560; }

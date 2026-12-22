@@ -47,11 +47,11 @@ def _rc(f, v, got):
     close = abs(got - f["input_vpp"]) <= 0.18 * f["input_vpp"]
     return [
         _q("number", "C1", f"2 volts went in. Your output is {got:g}. Why did it not all arrive?", [
-            ("time", "The capacitor needs time to charge", r"charg|time|slow|fill|store", "What does a capacitor need, before its voltage can change?"),
-            ("turn", "The input turns around before it is full", r"turn|revers|before|too (fast|quick)|chang(es|ing) direction|goes back|fast|never (reach|get)|frequen", "And what is the input doing, while the capacitor is still filling?"),
+            ("time", "The capacitor needs time to charge", r"charg|time|slow|fill|store|takes (a |some )?(while|long)|wait|until .*full", "What does a capacitor need, before its voltage can change?"),
+            ("turn", "The input turns around before it is full", r"turn|revers|before|too (fast|quick)|chang(es|ing) direction|goes back|fast|quick|follow|keep up|catch up|never (reach|get)|frequen", "And what is the input doing, while the capacitor is still filling?"),
         ], "The capacitor needs time to charge through the resistor. The input turns around before it gets there."),
         _q("proof", "in", f"{got:g} is close to 2. How do you know your probe was not on the input?" if close else f"How do you know that {got:g} volts came from the output, and not from another wire?", [
-            ("test", "Change something and measure again", r"chang|rais|increas|different|another|again|second|both|compar|frequen|channel|two", "What could you change, so that the two wires stop looking alike?"),
+            ("test", "Change something and measure again", r"chang|rais|increas|different|another|again|second|both|compare\b|frequen|channel|two", "What could you change, so that the two wires stop looking alike?"),
             ("tell", "The output changes, the input stays", r"input.*(stay|same|not change|constant|still 2)|output.*(chang|drop|shr|small|less|fall|decreas|low|differ)|only the output|(small|shr|drop|late|delay|shift)", "If you raise the frequency, which one moves, and which one stays?"),
         ], "Raise the frequency and measure again. The input stays at 2 volts. The output gets smaller. So if your number moves, you were on the output."),
         _q("predict", "V1", f"Now I {'raise the frequency to 5 kilohertz' if up else 'lower the frequency to 200 hertz'}. What happens to the output, and why?", [
@@ -76,7 +76,7 @@ def _diode(f, v, got):
         ], "The diode did. It needs around half a volt to open, and that part never reaches the resistor."),
         _q("flat", "R1", "While the input is below zero, your output is flat. Why?", [
             ("block", "The diode blocks", r"block|revers|\boff\b|clos|shut|stop|not? (conduct|let|pass|flow)|doesn'?t (conduct|let|pass|flow)", "What does the diode do, when the current wants to go backwards?"),
-            ("zero", "No current, so no voltage across R1", r"no current|zero current|current (is|becomes) (zero|0)|no voltage|without current|resist|ohm", "And if no current flows, what is the voltage across the resistor?"),
+            ("zero", "No current, so no voltage across R1", r"no current|zero current|current (is|becomes|gets) (zero|0)|no voltage|without current|current (doesn'?t|does not|can'?t|cannot) (flow|pass)|nothing flows|ohm|zero volt", "And if no current flows, what is the voltage across the resistor?"),
         ], "The diode blocks in that direction. No current flows through the resistor, so there is no voltage across it."),
         _q("predict", "V1", f"Now I {'raise' if up else 'lower'} the input peak to {to} {'volts' if up else 'volt'}. What happens to the output, and what does the diode take?", [
             ("way", f"The output gets {'bigger' if up else 'smaller'}", BIGGER if up else SMALLER, "Bigger or smaller than now?"),

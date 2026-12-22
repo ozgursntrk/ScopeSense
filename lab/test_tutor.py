@@ -491,6 +491,52 @@ class VivaTests(Silent, SimpleTestCase):
                         r = viva.listen(c, ev, q["id"], q["model"])
                         self.assertEqual(r["missing"], [])
 
+    def test_ordinary_student_sentences_are_understood_without_a_model(self):
+        for c, qid, text, wanted in (
+            (RC, "number", "because it takes a while until the capacitor is full", {"time"}),
+            (RC, "number", "the resistor eats some of the voltage", set()),
+            (RC, "number", "before it can fill up the signal already goes the other way", {"time", "turn"}),
+            (RC, "number", "capacitor cannot follow the input quickly enough", {"turn"}),
+            (RC, "number", "some voltage drops on the resistor because there is current", set()),
+            (RC, "proof", "we can look at both channels at the same time", {"test"}),
+            (RC, "proof", "if I go to a higher frequency the output will be lower but input is the same", {"test", "tell"}),
+            (RC, "proof", "the output is delayed compared to the input", {"tell"}),
+            (RC, "proof", "I just know it", set()),
+            (RC, "predict", "it goes down since there is hardly any time left for charging", {"way", "why"}),
+            (RC, "predict", "it stays the same I think", set()),
+            (RC, "predict", "amplitude decreases", {"way"}),
+            (RC, "predict", "it will become bigger because frequency is higher", set()),
+            (RC, "late", "the resistor and the capacitor together", {"parts"}),
+            (RC, "late", "R times C, if I increase it the delay increases", {"parts", "more"}),
+            (DIODE, "number", "the diode takes it, it needs that to open", {"diode", "open"}),
+            (DIODE, "number", "diode has zero point seven volts drop", {"diode", "open"}),
+            (DIODE, "number", "the resistor", set()),
+            (DIODE, "flat", "the diode does not let anything through in that direction", {"block"}),
+            (DIODE, "flat", "diode is reverse biased so there is no current", {"block", "zero"}),
+            (DIODE, "flat", "because the resistor is too small", set()),
+            (DIODE, "predict", "output becomes smaller but the diode still needs its half volt", {"way", "same"}),
+            (DIODE, "steady", "a capacitor parallel to the resistor, it keeps the voltage", {"cap", "hold"}),
+            (BRIDGE, "number", "the diodes are off and the capacitor is discharging over the load", {"shut", "drain"}),
+            (BRIDGE, "number", "the capacitor is losing its charge", {"drain"}),
+            (BRIDGE, "twice", "one hundred times because the bridge uses the negative half too", {"hundred", "both"}),
+            (BRIDGE, "twice", "fifty times", set()),
+            (BRIDGE, "predict", "more ripple since the load pulls more current", {"way", "why"}),
+            (BRIDGE, "clip", "grounds are connected to each other inside so we make a short circuit", {"same", "short"}),
+            (BJT, "number", "the rest is on RC because current flows through it", {"rc", "current"}),
+            (BJT, "partner", "they are both right, it depends on where you put the black wire", {"both", "ground"}),
+            (BJT, "partner", "we are right", set()),
+            (BJT, "predict", "it falls because more current means more drop over the collector resistor", {"way", "why"}),
+            (BJT, "middle", "so that the signal can go up and also down", {"room"}),
+            (BJT, "middle", "otherwise it will be clipped", {"clip"}),
+            (OPAMP, "number", "constant current charges the capacitor linearly", {"steady", "fill"}),
+            (OPAMP, "down", "because we use the inverting input", {"minus"}),
+            (OPAMP, "down", "op amp wants to keep virtual ground at zero so it pulls the output", {"hold"}),
+            (OPAMP, "predict", "it becomes half because it has less time to rise", {"way", "time"}),
+            (OPAMP, "leak", "offset would accumulate and it saturates", {"drift", "rail"}),
+        ):  # fmt: skip
+            with self.subTest(lab=c.key, q=qid, text=text):
+                self.assertEqual({h["id"] for h in self.ask(c, qid, text)["heard"]}, wanted)
+
     def test_it_asks_about_the_reading_they_took(self):
         ev = viva.evidence_of(RC, [{"value": 0.61, "settings": {"f": 5000}}], RC.settings())
         first = viva.questions(RC, ev)[0]

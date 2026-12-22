@@ -199,7 +199,7 @@ export class Scope {
     const to = at && this.node.querySelector(at === 'auto' ? '[data-auto]' : ['a', 'b'].includes(at) ? '.tube' : `[data-at="${at}"], [data-toggle="${at}"]`);
     this.hand.hidden = !to; this.hand.dataset.at = at || '';
     if (!to || to === this.tube) { this.hand.hidden = true; return wait(120); }
-    const r = to.getBoundingClientRect(), o = this.node.getBoundingClientRect(), pad = 6;
+    const r = to.getBoundingClientRect(), o = this.node.getBoundingClientRect(), pad = 4;
     Object.assign(this.hand.style, { left: `${r.left - o.left - pad}px`, top: `${r.top - o.top - pad}px`, width: `${r.width + 2 * pad}px`, height: `${r.height + 2 * pad}px`, borderRadius: to.classList.contains('knob') ? '50%' : '12px' });
     return wait(calm() ? 0 : 420);
   }
