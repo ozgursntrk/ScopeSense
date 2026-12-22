@@ -58,7 +58,7 @@ Open **Experiment 1, Half-wave rectifier**. In **Measure**, **Use a photo**, pic
 
 **Who writes the study questions?** We wrote a lesson and three questions for every circuit, and tests run their numbers through ngspice. With internet, Gemini writes three questions for this student from the student's own record. If one of them fails a check, ours takes its place.
 
-**How good is the tutor?** We ask it the same 60 questions after each change. It got 34 right before the last rewrite and AFTER_SCORE after it. We wrote the questions and decided what counts as right ourselves, so this measures progress, not learning.
+**How good is the tutor?** We ask it the same 60 questions after each change. It got 34 right before the last rewrite and 55 after it. We wrote the questions and decided what counts as right ourselves, so this measures progress, not learning.
 
 **Does the camera or microphone send anything out?** The camera never does. A spoken question goes to Google only when Gemini is switched on. Otherwise it stays on this computer.
 

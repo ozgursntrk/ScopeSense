@@ -143,7 +143,7 @@ export class Study {
       } catch (x) { notify(x.message); }
       b.disabled = false;
     };
-    if (!hush) this.tutor.say(s.ask, { quiet, chips: [{ label: 'Measure it on the scope', run: () => this.view.go('scope') }, { label: 'Why is that wrong?', ask: `Why is ${s.typed} wrong for ${s.label}?` }] });
+    if (!hush) this.tutor.say(s.ask, { quiet: quiet && !navigator.userActivation?.hasBeenActive, chips: [{ label: 'Measure it on the scope', run: () => this.view.go('scope') }, { label: 'Why is that wrong?', ask: `Why is ${s.typed} wrong for ${s.label}?` }] });
     box.querySelector('input').focus({ preventScroll: true });
   }
 
