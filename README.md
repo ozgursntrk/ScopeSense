@@ -4,13 +4,13 @@
 
 ScopeSense is a talking electronics lab. Pick a circuit and the tutor draws it, explains it out loud and runs it. Change a part by voice, become the signal with your own hand, send your voice through a filter, watch the tutor operate an oscilloscope and repair the settings it broke, catch a hidden fault with two measurements, and take a spoken exam with your lab partner about the numbers you measured.
 
-**Start here:** double-click **Start Bench.cmd**, sign in as **student** with **Scope471!**. See [how the bench works](docs/bench.md).
+**Start here:** double-click **Start ScopeSense.cmd**, sign in as **student** with **Scope471!**. See [how the bench works](docs/bench.md).
 
 The rest of this page describes the older app, now at `/classic/`: instructor tools, exams, handout import and the full lab library.
 
 ## Run on this PC
 
-1. Double-click **Start ScopeSense.cmd**. The local server and model service use loopback only. If the server is already running the launcher opens it again at [127.0.0.1:8471](http://127.0.0.1:8471/).
+1. Double-click **Start Classic.cmd**. The local server and model service use loopback only. If the server is already running the launcher opens it again at [127.0.0.1:8471](http://127.0.0.1:8471/).
 2. Select **Student** or **Instructor**. Demo usernames are **student** and **instructor**, with **Scope471!** for both. These public demo accounts are intended for local testing. Sign in again after a restart.
 3. For Android, install **ScopeSense.apk** on a test device. With USB debugging enabled and this computer authorized, run **Connect Android.cmd**. It forwards port 8471 for the current USB connection. Use the default address in the app. Disconnecting USB ends forwarding. No inbound firewall rule is required.
 

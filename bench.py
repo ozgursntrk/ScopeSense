@@ -1,9 +1,10 @@
-"""Start the student bench on this computer: python bench.py
+"""Start ScopeSense on this computer: python bench.py
 
 Its own database, so nothing in the older ScopeSense data is touched. Port 8475.
 """
 
 import faulthandler
+import hashlib
 import os
 import socket
 import subprocess
@@ -42,18 +43,39 @@ class Both:
         return getattr(self.screen, name)
 
 
-def is_bench():
-    """Is it this app that answers on the port, and not another program?"""
+def edition():
+    """A fingerprint of this folder's Python code, to notice an older copy that is still running."""
+    mark = hashlib.sha1(str(ROOT).lower().encode())
+    for file in sorted([ROOT / "bench.py", *ROOT.glob("lab/**/*.py"), *ROOT.glob("scope/*.py")]):
+        mark.update(file.read_bytes())
+    return mark.hexdigest()[:12]
+
+
+def answering():
+    """The edition that answers on our port, "older" if it has none, or "" if it is not ScopeSense."""
     try:
         with urllib.request.urlopen(URL, timeout=4) as page:
-            return b"/static/bench/app.js" in page.read()
+            ours = b"/static/bench/app.js" in page.read()
+            return (page.headers.get("X-ScopeSense") or "older") if ours else ""
     except OSError:
-        return False
+        return ""
+
+
+def signed(application, mark):
+    """The same app, with its edition in every answer."""
+
+    def wrapped(environ, start_response):
+        def start(status, headers, *rest):
+            return start_response(status, [*headers, ("X-ScopeSense", mark)], *rest)
+
+        return application(environ, start)
+
+    return wrapped
 
 
 def open_when_ready():
     for _ in range(240):
-        if is_bench():
+        if answering():
             print(f"Ready. Your browser opens {URL} now.\nIf it does not, copy that address into Chrome.", flush=True)
             webbrowser.open(URL)
             return
@@ -117,8 +139,12 @@ def status():
 def main():
     print(f"ScopeSense, new version. Starting, {datetime.now():%d.%m.%Y %H:%M:%S}\n", flush=True)
     if listening(PORT):
-        if not is_bench():
+        there = answering()
+        if not there:
             print(f"Another program already uses port {PORT}. Close it and start again.")
+            return
+        if there != edition():
+            print("An older copy of ScopeSense is still running.\nClose its black window, then start this again.")
             return
         print(f"It is already running in another window. Opening {URL}")
         webbrowser.open(URL)
@@ -133,13 +159,13 @@ def main():
     call_command("migrate", interactive=False, verbosity=0)
     with open(os.devnull, "w", encoding="utf-8") as quiet:
         call_command("demo", stdout=quiet)
-    print("\nScopeSense bench\n")
+    print("\nWhat is switched on\n")
     status()
     print(f"\nOpen {URL}\nSign in as student with password Scope471!\nClose this window to stop.\n", flush=True)
     threading.Thread(target=brains.QWEN.warm, daemon=True).start()
     if "--no-browser" not in sys.argv:
         threading.Thread(target=open_when_ready, daemon=True).start()
-    serve(application, host="127.0.0.1", port=PORT, threads=8, max_request_body_size=14 * 1024 * 1024)
+    serve(signed(application, edition()), host="127.0.0.1", port=PORT, threads=8, max_request_body_size=14 * 1024 * 1024)
 
 
 if __name__ == "__main__":

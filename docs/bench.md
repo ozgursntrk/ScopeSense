@@ -4,7 +4,7 @@ The student app at `/`. Five circuits from the course labs, each with **Learn**,
 
 ## Run it
 
-Double-click **Start Bench.cmd** (port 8475, its own database). The window lists what is switched on. Everything works with no model and no network; a model makes the tutor better at open questions.
+Double-click **Start ScopeSense.cmd** (port 8475, its own database). The window lists what is switched on. Everything works with no model and no network; a model makes the tutor better at open questions.
 
 | Optional | How |
 | --- | --- |

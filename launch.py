@@ -18,7 +18,7 @@ os.environ.update(
     YOLO_CONFIG_DIR=str(base / "yolo"),
     YOLO_OFFLINE="true",
 )
-url = "http://127.0.0.1:8471/"
+url = "http://127.0.0.1:8471/classic/"
 
 
 def active(port):
