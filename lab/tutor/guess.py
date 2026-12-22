@@ -81,7 +81,7 @@ def deal(key, number):
 def differs(a, b):
     """Is the change big enough to draw?"""
     a, b = np.asarray(a), np.asarray(b)
-    return float(np.sqrt(np.mean((a - b) ** 2))) > 0.08 * max(np.ptp(a), np.ptp(b), 0.2 * np.abs(a).max(), 1e-3)
+    return bool(np.sqrt(np.mean((a - b) ** 2)) > 0.08 * max(np.ptp(a), np.ptp(b), 0.2 * np.abs(a).max(), 1e-3))
 
 
 def compare(key, number, points):
