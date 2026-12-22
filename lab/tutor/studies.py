@@ -321,7 +321,7 @@ STUDIES = {
         "lesson": [
             ("build", [{"build": True}], "The strong amplifier again. This time we ask how slow a signal it can still amplify."),
             ("mid", [{"point": "CE", "note": "like a wire"}], "At ten kilohertz all three capacitors behave like wires. The gain is over one hundred."),
-            ("slow", [{"set": {"frequency": 100}}, {"point": "out"}], "Now a slow signal, one hundred hertz. The gain is down to nineteen."),
+            ("slow", [{"ghost": True}, {"set": {"frequency": 100}}, {"point": "out"}], "Now a slow signal, one hundred hertz. The gain is down to nineteen."),
             ("blame", [{"point": "CE", "note": "no wire any more"}], "This capacitor is to blame. For a slow signal it is no wire any more, so R E is back in the way."),
             ("ask", [{"point": "CE"}], "Your turn. How do you get the slow signals back?",
              _ask(["A bigger capacitor", "A smaller capacitor", "A bigger RE"], 0, "Yes. Ten times the capacitance reaches ten times lower.", "With a bigger capacitor. Ten times the capacitance reaches ten times lower.")),
