@@ -1,37 +1,43 @@
-# Monday demo, 4 minutes
+# Monday demo, 5 minutes
 
-One laptop, browser full screen (F11), voice on, signed in as **student**, home screen open. Both of you stand at the laptop. Press the yellow button once before you start, so the browser asks for the microphone early.
+One laptop, browser full screen (F11), voice on, signed in as **student**, home screen open. Both of you stand at the laptop. Press the yellow button once before you start, so the browser asks for the microphone early. Keep a second browser window signed in as **instructor**.
 
 | Time | Do | Say |
 | --- | --- | --- |
-| 0:00 | Home screen. Five traces are running. | "Last time you told us to do more with the topics of this course. So we built one thing properly: a lab tutor that talks, runs experiments, uses the instruments, and then asks us questions." |
-| 0:15 | Open **RC low-pass filter**, press play in **Learn**. Let two sentences run, then cut in: "why is the output late?" | "You can interrupt it. It knows what is on the screen." |
-| 0:45 | **Scope**. | "This is how a scope looks when you switch it on. Most students lose their first ten minutes here." |
-| 0:55 | Say or type "set it up for me". Let it finish. | Say nothing. It explains each knob while it turns it. |
-| 1:25 | "Measure the delay." Press **Show the commands**. | "It reads the number off the cursors, like we do. And these are the commands a real Rigol scope would get for the same moves." |
-| 1:50 | **Mess it up, I'll fix it**. One of you repairs round one. | "Now it broke the settings, and we have to repair them." |
-| 2:15 | **Check**. Type 2, then 1.69. Then **Lab viva for two**. | "We measured the wrong wire first. Watch what it does with that." |
-| 2:30 | First question. Partner A gives half an answer: "the capacitor needs time to charge". Partner B adds: "the input turns around before it is full". | "It passed the missing half to my partner." |
-| 3:00 | Next question: it asks about the wrong first number. Answer it. Then **Finish here**. | "This card shows who explained what, in our own words. A report written by an AI can't do that." |
-| 3:30 | Stop. | "Speech, agents with tools, a circuit simulator, PyTorch, hand tracking, Django, automatic tests. Which part would you like to see grow?" |
+| 0:00 | Home screen. Scroll once to the bottom and back. | "This is our lab assistant. All eight EE315 experiments are in it, for practice and for the exam. Last time you told us to do more with the topics of this course, so an AI tutor now sits under every page." |
+| 0:20 | **Experiment 2, Zener regulator, Prelab**. Type 0.036. Open one hint. Type 15m. | "You start with the questions, like in a real lab." |
+| 0:45 | **Measure**. Type 4.65, then 0.19. | "I type what I measured. The first one is right. The second one is wrong, and it tells me why: I measured half of the swing. That is the mistake from our proposal." |
+| 1:15 | Type or say "double RL", then "why?". | "It runs a new simulation and explains it. The numbers come from ngspice, never from the language model." |
+| 1:40 | Back, **RC low-pass filter, Scope**. "Set it up for me." Let it finish. | Say nothing. It explains each knob while it turns it. |
+| 2:10 | "Measure the delay." Press **Show the commands**. | "It reads the number off the cursors, like we do. And these are the commands a real Rigol scope would get." |
+| 2:35 | **Measure**. Type 2, then 1.69. Then **Report, Lab viva for two**. | "We measured the wrong wire first. Watch what it does with that." |
+| 2:50 | First question. Partner A gives half an answer: "the capacitor needs time to charge". Partner B adds: "the input turns around before it is full". | "It passed the missing half to my partner." |
+| 3:20 | Next question: it asks about the wrong first number. Answer it. Then **Finish here**. | "This card shows who explained what, in our own words. A report written by an AI can't do that." |
+| 3:45 | Home, **Mock exam, Measure**. Type any number. Ask "what should it be?". | "Same lab, exam mode. It saves the number and gives nothing away. The server holds the answers back, not the page." |
+| 4:10 | Instructor window. **See the class**, then point at **Give as exam** and **Release the results**. | "The instructor sees what the class got wrong, and turns any lab into an exam." |
+| 4:30 | Stop. | "Speech, agents with tools, a circuit simulator, PyTorch, hand tracking, Django, automatic tests. Which part would you like to see grow?" |
 
 Practice the two viva answers out loud, with your real voices, at least three times. If the microphone hears a word wrong, touch the text box: the timer stops and you can fix it.
 
+Type a number in the mock exam only on the day itself, or use up to three attempts for each reading. To start clean, let the instructor press **Back to practice** and then **Give as exam** again.
+
 ## If you have more time
 
-**The ripple.** Open **Bridge with a reservoir** and say "measure the ripple". It zooms in, loses the trace, and explains why AC coupling brings it back.
+**Teach me.** On the home screen say "teach me how a diode works". It opens the lab and starts the lesson. Cut in with "why?".
+
+**Mess it up, I'll fix it.** In **Scope**. It breaks the settings, and you repair them.
+
+**The ripple.** Open **Experiment 2, Bridge with a 22 µF capacitor** and say "measure the ripple". It zooms in, loses the trace, and explains why AC coupling brings it back.
 
 **You are the signal.** In **Try**, **Your hand**. Slow goes through, fast doesn't.
 
-**Draw your guess.** In **Play**. You draw the output, then the real one appears on top.
+**Draw your guess** and **Find the fault.** In **Play**. If you skip the second measurement, the tutor may say "Right, but lucky." Say: "It checks if the evidence proves the answer."
 
-**Find the fault.** In **Play**, measure the output, then the current, then accuse a part. If you skip the second measurement, the tutor may say "Right, but lucky." Say: "It checks if the evidence proves the answer."
-
-**Beat the neural net.** One round against our PyTorch model.
+**A PDF becomes a lab.** Instructor, **Import a lab from PDF**. Have the import finished before you start.
 
 ### Your own lab photo
 
-Open **Half-wave rectifier**. Say "set the input to 1 volt". In **Check**, **Use a photo**, pick the scope photo from your proposal. Enter 500 mV, 250 µs, yellow, then **Check this reading**. The tutor answers "That looks like the full input", which is the exact mistake from your proposal slide. In our test the photo gave 1.97 Vpp, and the scope itself printed 2.06. Say that the photo reading is about 5% off.
+Open **Experiment 1, Half-wave rectifier**. In **Measure**, **Use a photo**, pick the scope photo from your proposal. Enter 500 mV, 250 µs, yellow. Look at the rows it filled in and check one. In our test the photo gave 1.97 Vpp, and the scope itself printed 2.06. Say that the photo reading is about 5% off.
 
 ## If something fails
 
@@ -58,4 +64,6 @@ Open **Half-wave rectifier**. Say "set the input to 1 volt". In **Check**, **Use
 
 **Did you test it with students?** Say what is true on Monday. Do not claim learning results we have not measured.
 
-**Is it finished?** Not yet: the phone app still uses the older screens, and so do exams.
+**Where do the labs come from?** We wrote the netlists of the eight manuals by hand and checked them with ngspice. A new PDF can be imported, and an instructor reviews it before students see it.
+
+**Is it finished?** Not yet: the phone app still uses the older screens. Five of the 33 practice circuits have a narrated lesson and games. The others have the tutor, the scope and everything else.

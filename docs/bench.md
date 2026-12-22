@@ -1,10 +1,10 @@
 # The bench
 
-The student app at `/`. Five circuits from the course labs, each with **Learn**, **Try**, **Scope**, **Play** and **Check**, and one tutor under every screen. The older app is at `/classic/` for instructors, exams and the other labs.
+How the app at `/` works. The first screen lists every lab: **Exam** on top, **Practice** below. A circuit has the pages of a real lab, **Prelab, Try, Scope, Measure, Report**, and one tutor under all of them. The instructor signs in at the same address. The workshop at `/classic/` imports and edits labs.
 
 ## Run it
 
-Double-click **Start ScopeSense.cmd** (port 8475, its own database). The window lists what is switched on. Everything works with no model and no network; a model makes the tutor better at open questions.
+Double-click **Start ScopeSense.cmd** (port 8471, the database in `%LOCALAPPDATA%\ScopeSense`). The window lists what is switched on. Everything works with no model and no network; a model makes the tutor better at open questions.
 
 | Optional | How |
 | --- | --- |
@@ -14,6 +14,20 @@ Double-click **Start ScopeSense.cmd** (port 8475, its own database). The window 
 | Azure Speech | `ENABLE_AZURE=1` with a key and region. Off by default. |
 
 **Test the tutor.cmd** asks the models 30 student sentences and 12 viva answers, and counts what they got right.
+
+## Every circuit is alive
+
+`lab/manuals.py` holds the eight EE315 experiments, written by hand from the manuals: netlist, readings, questions, and what each load or part change does. `python manage.py manuals` adds them to a database, and leaves them alone when they are already there. ngspice computes every expected value.
+
+`course.py` turns any published lab into a circuit you can use: sliders for its parts, the wave of every node, the practice scope, and an explanation of what a part does. This includes labs that an instructor imported from a PDF. Circuits from the manuals are drawn by hand in `drawings.js`. Any other netlist gets the automatic drawing.
+
+Five circuits also have **Learn** and **Play**: a narrated lesson, your own hand or voice as the signal, the games, and the spoken exam. These are the RC low-pass filter, half-wave rectifier, bridge with a capacitor, voltage-divider bias and op-amp integrator.
+
+## Checking a reading
+
+The student types a number. The server compares it with ngspice, stores it, and answers right, close or wrong. For a wrong one, `evidence.meaning` asks what else in this circuit has that value: half of the swing, the input, the drop across the transistor, a factor of ten from the probe, a wrong prefix, a wrong sign. The sentence names the likely cause and what to do next. It does not give the expected value.
+
+In an exam the server saves the number and says nothing. `policy.py` decides what may leave the server, and `lab/test_course.py` checks that no expected value, wave or explanation does.
 
 ## How the tutor works
 
@@ -79,7 +93,7 @@ Hand tracking is MediaPipe Hands 0.4 (Apache 2.0), run in the browser. No pictur
 ## Tests
 
 ```
-python manage.py test lab.test_tutor
+python manage.py test lab.test_tutor lab.test_course
 node tools/test_bench.js --shots shots
 ```
 

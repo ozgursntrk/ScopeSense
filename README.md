@@ -2,40 +2,47 @@
 
 **EE 471 · Özgür Şentürk and Berkay Avcı**
 
-ScopeSense is a talking electronics lab. Pick a circuit and the tutor draws it, explains it out loud and runs it. Change a part by voice, become the signal with your own hand, send your voice through a filter, watch the tutor operate an oscilloscope and repair the settings it broke, catch a hidden fault with two measurements, and take a spoken exam with your lab partner about the numbers you measured.
-
-**Start here:** double-click **Start ScopeSense.cmd**, sign in as **student** with **Scope471!**. See [how the bench works](docs/bench.md).
-
-The rest of this page describes the older app, now at `/classic/`: instructor tools, exams, handout import and the full lab library.
+ScopeSense is an AI-assisted lab assistant for our electronics labs. It holds all eight EE315 experiments and the RC lab: 33 practice circuits and a mock exam. You do the lab in the order of a real one. Answer the prelab questions, try the circuit, measure, type your readings and get them checked, then hand in one report. A tutor with a voice sits under every page. It explains, changes parts when you ask, operates an oscilloscope, and tells you what you probably did wrong when a reading does not fit.
 
 ## Run on this PC
 
-1. Double-click **Start Classic.cmd**. The local server and model service use loopback only. If the server is already running the launcher opens it again at [127.0.0.1:8471](http://127.0.0.1:8471/).
-2. Select **Student** or **Instructor**. Demo usernames are **student** and **instructor**, with **Scope471!** for both. These public demo accounts are intended for local testing. Sign in again after a restart.
-3. For Android, install **ScopeSense.apk** on a test device. With USB debugging enabled and this computer authorized, run **Connect Android.cmd**. It forwards port 8471 for the current USB connection. Use the default address in the app. Disconnecting USB ends forwarding. No inbound firewall rule is required.
+1. Double-click **Start ScopeSense.cmd**. It opens [127.0.0.1:8471](http://127.0.0.1:8471/). Everything runs on this computer. If an older copy is still running, it is closed first.
+2. Sign in as **student** or **instructor**. The password is **Scope471!** for both. These public demo accounts are for local testing.
+3. For Android, install **ScopeSense.apk** on a test device. With USB debugging enabled and this computer authorized, run **Connect Android.cmd**. It forwards port 8471 for the current USB connection. The phone app still uses its older screens.
 
-The launcher uses the Python environment, SQLite file, ngspice executable, JDK, SDK, Gradle cache, Ollama and Vosk models in **%LOCALAPPDATA%\ScopeSense**. The repository contains the two trained PyTorch models. Starting the Windows app does not require Docker, a cloud account or a paid API. The APK uses Android's development signing key.
+The launcher uses the Python environment, SQLite file, ngspice executable, JDK, SDK, Gradle cache, Ollama and Vosk models in **%LOCALAPPDATA%\ScopeSense**. The first start with this version makes one copy of the database, **scope-before-course.sqlite3**, before it adds the course labs. It does not need Docker, a cloud account or a paid API.
 
-## Try the RC experiment
+## Practice and Exam
 
-| Step | Action | Expected result |
+| | Practice | Exam |
 | --- | --- | --- |
-| Prepare | In the instructor workspace, open **New experiment** and select **examples/RC-handout.pdf**. | Review the original next to the circuit. Correct the netlist and numeric answer if needed. |
-| Simulate | Choose **Run ngspice & redraw**. Review the values and check the approval box before publishing. | A 1 kΩ and 100 nF low-pass at 1 kHz with 1 V peak produces approximately 1.693 Vpp, −1.445 dB and −32.14°. |
-| Pre-lab | As student, open the bundled RC lab. Try a wrong answer and request the three levels of help. | Concept, method and worked solution become available in order. The instructor sees how many steps were opened. |
-| Measure | Check 1690 mV, 1.8 V and 2 V in the output swing row. | Inside, borderline and outside. Each attempt is logged. The instructor summary uses only the latest reading. |
-| Capture | Upload **examples/scope.png**. Check 0.5 V/div, 0.0005 s/div, yellow trace, 10 × 8 grid and 50% zero line. Select **Extract & compare**. | The overlay shows the trace and reference. A deviation over 12% from the displayed Vpp blocks saving that trace. |
-| Diagnose | Upload **normal.csv**, **offset.csv**, **noisy.csv** or **clipping.csv** from examples. | The first two columns contain seconds and volts. Each successful import replaces the current trace. |
-| Explore | Add measured gain points in **Circuit & Bode**, then change R1 to 2.2k. | The temporary run gives about 1.172 Vpp. The approved reference stays intact. |
-| Cross-check | Export ASC, edit it in LTspice and import it again. Use **Run LTspice** on Windows. | The chart compares the working circuit to the published reference. The numeric RMS error compares both engines on the working circuit. |
-| Discuss | Ask where the output probe goes, or ask “What if R1 = 2.2k?” | The assistant uses instrument metrics and local handout excerpts. A component edit triggers a new simulation. |
-| Report | Add your interpretation, request feedback and download the draft PDF. | The report contains available readings, errors, plotted data and your text. Missing readings remain pending. |
+| Questions | Checked at once. Two hints, then the solution. | Saved. One hint, no solution. |
+| Readings | Checked at once. A wrong one gets its likely cause, like "That looks like half of the swing." | Saved. Three attempts. Nothing about right or wrong. |
+| Expected values | On request | Hidden until the instructor releases the results |
+| Tutor | Full help, scope, lessons and games | One conceptual hint |
+| End | A PDF report for the whole lab | Hand in once, then it is closed |
 
-All bundled examples and test captures are synthetic. The divider has a 5 V bias and a 0.5 V peak ripple. The diode limiter uses a nonlinear model and a 2 V peak input. Its AC sweep is a small-signal result near the bias point.
+The server enforces the exam rules, not the page. While an exam is open, the same circuit is closed for practice.
+
+The **instructor** page lists every lab. **Give as exam** turns a lab into an exam, **See the class** shows each student and the most missed reading, and **Release the results** opens the expected values. **Import a lab from PDF** leads to the workshop at `/classic/`, where new handouts are read, reviewed and published.
+
+## Try it
+
+| Step | Do | What you should see |
+| --- | --- | --- |
+| Prelab | **Experiment 2, Zener regulator, Prelab**. Type 0.036, then 15m. | A hint after the wrong answer, then "right". |
+| Try | Say or type "double RL", then "why?". | A new ngspice run, and the reason. |
+| Measure | Type 4.65, 0.19 and 36 in the first three rows. | Right. Half of the swing. Ten times off, check the probe. |
+| Scope | Open the **RC low-pass filter, Scope**. "Set it up for me", then "measure the delay". | The tutor turns the knobs and reads about 89 µs off the cursors. |
+| Photo or file | **Measure, Use a photo** with **examples/scope.png** (0.5 V, 0.5 ms), or a CSV file from **examples**. | The rows are filled in. Check them yourself. |
+| Report | Write two sentences, then **Download the report (PDF)**. | Readings, errors, plots and your text for the whole lab. |
+| Exam | Open the **Mock exam**. | The same pages with nothing given away. |
+
+How the tutor works, what is simulated and what is not: [docs/bench.md](docs/bench.md).
 
 ## Import a new handout
 
-1. Sign in as an instructor. Open **New experiment → Import whole handout**. Use a PDF with 1–50 pages, up to 12 MB.
+1. Sign in as an instructor and choose **Import a lab from PDF**. In the workshop open **New experiment → Import whole handout**. Use a PDF with 1–50 pages, up to 12 MB.
 2. Choose **Offline** for printed SPICE rows and supported BJT label layouts. **Local vision** adds up to six likely figure pages using Ollama. **Reviewed examples** only loads known editions. **Gemini** sends the whole file to Google after confirmation and may incur charges. Only use documents you have permission to share.
 3. Select a file. You can leave the review and choose **Resume** from New experiment in the same tab. A recent import can be reused for ten minutes on the same server. Reopen the same file to restore page previews after a browser reload.
 4. Review **Lab steps** and click **View p.** to inspect a diagram. Enter requested values, verify the drive and probe, and use **Correct wiring and drive** or **Apply & simulate locally**. These actions use local ngspice. Compare each setting with the document. A successful simulation can still contain a wiring error.

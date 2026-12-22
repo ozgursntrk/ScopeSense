@@ -33,6 +33,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe manage.py migrate
 .\.venv\Scripts\python.exe manage.py demo
+.\.venv\Scripts\python.exe manage.py manuals
 .\.venv\Scripts\python.exe -m waitress --listen=127.0.0.1:8471 scope.wsgi:application
 ~~~
 
